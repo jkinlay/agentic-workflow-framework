@@ -14,6 +14,7 @@ from agentic import ValidationError, operating as op
 from agentic.budgeting import codex_jsonl_usage, codex_usage, fresh_settings
 from agentic.canonical import sha256
 from agentic.providers.github_review_host import HostDriver
+from agentic.safeio import run_bounded
 from test_operating import governance
 import test_awf242_pre_a3 as fixtures
 
@@ -152,14 +153,25 @@ class HostUsageTailTests(unittest.TestCase):
                               dict(type='turn.started'),
                               dict(type='turn.completed', usage=dict(input_tokens=70, output_tokens=30))]
                     raw = b'\n'.join(json.dumps(e).encode() for e in events) + b'\n' + tail
-                    program = ('import sys,time; sys.stdout.buffer.write(' + repr(raw) +
+                    ready = self.root / 'stdout-ready'
+                    program = ('import pathlib,sys,time; sys.stdout.buffer.write(' + repr(raw) +
                         '); sys.stdout.buffer.flush(); ' +
-                        ('time.sleep(30)' if cancelled else 'raise SystemExit(3)'))
+                        ('pathlib.Path(' + repr(str(ready)) + ').touch(); time.sleep(30)'
+                         if cancelled else 'raise SystemExit(3)'))
+                    def cancel_after_output(*args, **kwargs):
+                        if cancelled:
+                            # The host timer may fire during Python startup.
+                            # Deliver its cancellation only after stdout is flushed.
+                            event = kwargs['cancel_event']
+                            kwargs['cancel_event'] = SimpleNamespace(
+                                is_set=lambda: ready.exists() and event.is_set())
+                        return run_bounded(*args, **kwargs)
                     driver.run = lambda name, args, **kw: HostDriver.run(driver, name,
                         ['-B', '-c', program], **kw)
                     run = str(uuid.uuid4())
                     with mock.patch('agentic.providers.github_review_host.review_qualification.validate_config_qualification'), \
-                         mock.patch('agentic.providers.github_review_host.enforce_pinned_awf_skill'):
+                         mock.patch('agentic.providers.github_review_host.enforce_pinned_awf_skill'), \
+                         mock.patch('agentic.providers.github_review_host.run_bounded', side_effect=cancel_after_output):
                         with self.assertRaises(ValidationError):
                             driver.agent('critic', self.candidate, [], run, ['fixture.txt'])
                     with driver.budgeting._ledger()._transaction() as db:
