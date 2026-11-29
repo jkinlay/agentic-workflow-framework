@@ -11,6 +11,7 @@ import uuid
 from ..budget_enrollment import encoded, require
 from ..reservation_estimator import estimate_reservation
 from ..token_limiter import digest, token_count
+from ..pre_run_budgeting import has_budget_override
 from .codex_token_limiter import CodexTokenLimiter
 
 
@@ -27,7 +28,7 @@ without model work. Receipt authentication remains the independent host port.
         require(isinstance(argv, list) and argv and argv[0] == 'exec'
                 and '--ephemeral' in argv and '--json' in argv
                 and not any(arg in ('resume', '--resume', 'fork') for arg in argv)
-                and not any('rollout_budget' in arg for arg in argv),
+                and not has_budget_override(argv),
                 'Budget launch requires fresh arguments without budget overrides')
         models = [argv[i + 1] for i, arg in enumerate(argv[:-1]) if arg in ('--model', '-m')]
         efforts = [arg.split('=', 1)[1].strip('"') for arg in argv

@@ -17,6 +17,7 @@ from agentic.canonical import canonical, loads
 from agentic.token_limiter import AttemptJournal, digest
 from agentic.providers.codex_subprocess_limiter import CodexSubprocessLimiter
 from agentic.providers.github_review_host import HostDriver
+from agentic.pre_run_budgeting import validate_argv
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -52,6 +53,74 @@ class IntegrationTests(unittest.TestCase):
     def observe(self):
         return self.limiter.admission(self.binding, self.selected,
             dict(reservation_tokens=None), argv=self.argv, cwd=self.root)
+
+    def test_round1_huge_integer_preserves_off_startup_and_unknown_on_usage(self):
+        adapter = runpy.run_path(str(ROOT / '.agentic/adapters/reference_controller_adapter.py'))
+        for accounting in (False, True):
+            with self.subTest(accounting=accounting):
+                directory = self.root / ('accounting' if accounting else 'off')
+                directory.mkdir()
+                if accounting:
+                    (directory / 'dispatch.json').write_text(json.dumps(dict(budget_admission={})))
+                runner = adapter['_SubprocessRunner']()
+                program = ('import sys; sys.stdin.read(); '
+                    'print(\'{"integer":\' + "9" * 5000 + "}", flush=True); '
+                    'print(\'{"type":"thread.started","thread_id":"synthetic-thread"}\', flush=True); '
+                    'print(\'{"type":"turn.completed","usage":{"input_tokens":70,"output_tokens":30}}\', flush=True)')
+                record = runner.launch([sys.executable, '-B', '-c', program],
+                    cwd=directory, env=dict(os.environ, PYTHONINTMAXSTRDIGITS='4300'),
+                    timeout=10, stdin='', handoff_path=directory / 'dispatch.handoff.json',
+                    terminal_proof_path=directory / 'dispatch.terminal.json', launch_nonce='synthetic-nonce')
+                terminal = runner.observe(record, timeout=10)
+                retained = {name: Path(record[name]).read_bytes()
+                    for name in ('startup_proof_path', 'terminal_proof_path')}
+                startup = runner.observe_startup(record, timeout=0)
+                if accounting:
+                    self.assertEqual('RUNNING', startup['status'])
+                    self.assertEqual('synthetic-thread', startup['session_id'])
+                    self.assertIsNone(terminal['actual_tokens'])
+                    self.assertEqual(100, terminal['lower_bound_tokens'])
+                else:
+                    self.assertEqual(dict(pid=record['pid'], launch_nonce='synthetic-nonce',
+                        status='COMPLETED', returncode=0, terminal=True), startup)
+                    self.assertEqual(startup, terminal)
+                    self.assertEqual(retained['startup_proof_path'], retained['terminal_proof_path'])
+                self.assertEqual(retained, {name: Path(record[name]).read_bytes() for name in retained})
+                self.assertFalse(runner._processes)
+
+    def test_round1_directory_containing_rollout_budget_is_accepted(self):
+        for flags in (['--cd', str(self.root / 'rollout_budget-research')],
+                      ['--config', 'label="rollout_budget"'],
+                      ['--config=unrelated_rollout_budget_name=true']):
+            with self.subTest(flags=flags):
+                argv = self.argv[:-1] + flags + ['-']
+                validate_argv(argv, self.selected)
+                applied = self.limiter._context(self.selected, 100, argv, self.root)['argv']
+                for arg in flags:
+                    self.assertIn(arg, applied)
+
+    def test_round1_budget_configuration_override_forms_are_refused(self):
+        keys = ('features.rollout_budget.enabled', 'features.rollout_budget.limit_tokens',
+                'features."rollout_budget".limit_tokens')
+        for key in keys:
+            assignment = key + '=1'
+            for flags in (['-c', assignment], ['--config', assignment],
+                          ['--config=' + assignment], ['-c' + assignment], ['-c=' + assignment]):
+                with self.subTest(flags=flags):
+                    argv = self.argv[:-1] + flags + ['-']
+                    with self.assertRaises(ValidationError):
+                        validate_argv(argv, self.selected)
+                    with self.assertRaises(ValidationError):
+                        self.limiter._context(self.selected, 100, argv, self.root)
+        for flags in (['--enable', 'rollout_budget'], ['--disable', 'rollout_budget'],
+                      ['--enable=rollout_budget'], ['--disable=rollout_budget'],
+                      ['--config', 'features={rollout_budget={enabled=true}}']):
+            with self.subTest(flags=flags):
+                argv = self.argv[:-1] + flags + ['-']
+                with self.assertRaises(ValidationError):
+                    validate_argv(argv, self.selected)
+                with self.assertRaises(ValidationError):
+                    self.limiter._context(self.selected, 100, argv, self.root)
 
     def test_absent_receipt_keeps_legacy_unknown_estimate(self):
         observed = self.observe()

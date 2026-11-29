@@ -9,6 +9,7 @@ across restarts. Quota checks and the new reservation share the ledger write loc
 from copy import deepcopy
 import json
 from pathlib import Path
+import tomllib
 
 from .budget_enrollment import encoded, require
 from .reservation_estimator import estimate_reservation
@@ -87,10 +88,44 @@ def prepare_launch(context, admission):
     return plan
 
 
+def has_budget_override(argv):
+    """Inspect Codex configuration keys, leaving ordinary argument values alone."""
+    def budget_key(value):
+        return isinstance(value, dict) and any(
+            'rollout_budget' in key.split('.')
+            or budget_key(child) for key, child in value.items())
+
+    for index, arg in enumerate(argv):
+        if arg in ('--enable', '--disable'):
+            if index + 1 < len(argv) and argv[index + 1] == 'rollout_budget':
+                return True
+        elif arg in ('--enable=rollout_budget', '--disable=rollout_budget'):
+            return True
+        assignment = None
+        if arg in ('-c', '--config') and index + 1 < len(argv):
+            assignment = argv[index + 1]
+        elif arg.startswith('--config='):
+            assignment = arg[len('--config='):]
+        elif arg.startswith('-c') and len(arg) > 2:
+            assignment = arg[2:].removeprefix('=')
+        if assignment is not None:
+            key = assignment.split('=', 1)[0].strip()
+            if 'rollout_budget' in [part.strip().strip('\"\'') for part in key.split('.')]:
+                return True
+            try:
+                # Includes parent-table overrides such as features={...}.
+                if budget_key(tomllib.loads(assignment)):
+                    return True
+            except tomllib.TOMLDecodeError:
+                pass  # Codex validates other configuration values at startup.
+    return False
+
+
 def validate_argv(argv, reservation):
     require(isinstance(argv, list) and argv and argv[0] == 'exec' and argv[-1] == '-'
         and '--ephemeral' in argv and '--json' in argv
-        and not any(arg in ('resume', '--resume', 'fork') or 'rollout_budget' in arg for arg in argv),
+        and not any(arg in ('resume', '--resume', 'fork') for arg in argv)
+        and not has_budget_override(argv),
         'PRE_RUN_LAUNCH_INVALID: fresh subprocess arguments required without budget overrides')
     models = [argv[i+1] for i, arg in enumerate(argv[:-1]) if arg in ('--model', '-m')]
     efforts = [arg.split('=', 1)[1].strip('"') for arg in argv if arg.startswith('model_reasoning_effort=')]
