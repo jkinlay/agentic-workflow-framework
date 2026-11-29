@@ -1,7 +1,8 @@
 """Read-only reporting observations over existing controller and routing state."""
-from contextlib import contextmanager
+from contextlib import contextmanager, ExitStack
 from copy import deepcopy
 from pathlib import Path
+import os
 import sqlite3
 
 from .. import ValidationError
@@ -10,6 +11,173 @@ from ..budget_enrollment import validate_binding
 from ..canonical import loads, timestamp
 from ..controller_state import protected_state_path
 from .delivery import require
+
+
+def _usage_image(path, roots):
+    """Copy bounded rollback-mode bytes without taking a SQLite read lock."""
+    from .usage_entry import _file, _sqlite_header
+    path = _file(path, roots)
+
+    def signature(stat):
+        return (stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns)
+
+    def check():
+        _sqlite_header(path, 'USAGE_CONSISTENT_SNAPSHOT_REQUIRED')
+        for suffix in ('-journal', '-wal', '-shm'):
+            sidecar = Path(str(path) + suffix)
+            if sidecar.exists():
+                _file(sidecar, roots)
+                raise ValidationError('USAGE_STORE_RECOVERY_REQUIRED' if suffix == '-journal'
+                                      else 'USAGE_CONSISTENT_SNAPSHOT_REQUIRED')
+
+    check()
+    before = signature(path.stat())
+    with path.open('rb') as stream:
+        image = stream.read(64 * 1024 * 1024 + 1)
+        held = signature(os.fstat(stream.fileno()))
+    require(len(image) <= 64 * 1024 * 1024, 'USAGE_DATABASE_WINDOW_TOO_LARGE')
+    check()
+    # Windows fstat exposes change-time where stat may expose creation-time;
+    # compare their common identity/write fields, and path ctime separately.
+    require(before[:4] == held[:4] and before == signature(_file(path, roots).stat()),
+            'USAGE_SNAPSHOT_CHANGED')
+    return before, image
+
+
+def _usage_images(paths, roots):
+    # Two identical, ordered full collections have a common unchanged interval
+    # between them. File identity/timestamps also catch replacement and ABA
+    # updates. Writers need no reader locks and may commit with timeout zero.
+    # Trusted hosts must preserve file continuity; hostile timestamp restoration
+    # is not authenticated by this consistency check.
+    for attempt in range(3):
+        try:
+            first = [_usage_image(path, roots) for path in paths]
+            second = [_usage_image(path, roots) for path in paths]
+            require(first == second, 'USAGE_SNAPSHOT_CHANGED')
+            return [image for _, image in first]
+        except ValidationError as exc:
+            if str(exc) not in ('USAGE_SNAPSHOT_CHANGED', 'USAGE_STORE_RECOVERY_REQUIRED') or attempt == 2:
+                raise
+
+
+@contextmanager
+def _usage_database(image):
+    """Validate only private in-memory bytes; SQLite never opens a source."""
+    db = sqlite3.connect(':memory:', isolation_level=None)
+    db.row_factory = sqlite3.Row
+    try:
+        db.deserialize(image)
+        db.execute('PRAGMA temp_store=MEMORY')
+        db.execute('PRAGMA query_only=ON')
+        require(db.execute('PRAGMA journal_mode').fetchone()[0] == 'memory',
+                'USAGE_CONSISTENT_SNAPSHOT_REQUIRED')
+        require(db.execute('PRAGMA quick_check').fetchone()[0] == 'ok', 'USAGE_DATABASE_INTEGRITY')
+        yield db
+    finally:
+        db.close()
+
+
+def _usage_rows(db, query, parameters=()):
+    rows = db.execute(query, parameters).fetchmany(100001)
+    require(len(rows) <= 100000, 'USAGE_DATABASE_WINDOW_TOO_LARGE')
+    return [dict(row) for row in rows]
+
+
+def _usage_metadata(db):
+    """Validate slice-4 chains and calibration inside the already held read."""
+    from .usage_store import _schema, VALIDATORS
+    from .usage_contracts import record_digest, validate_chain
+    _schema(db)
+    rows = _usage_rows(db, 'SELECT scope_digest,kind,payload FROM usage_records '
+                           'ORDER BY scope_digest,kind,revision LIMIT 100001')
+    chains = {}
+    for row in rows:
+        require(row['kind'] in VALIDATORS, 'USAGE_STORE_RECORD_KIND')
+        chains.setdefault((row['scope_digest'], row['kind']), []).append(loads(row['payload']))
+    result = dict(estimates=[], forecasts=[])
+    for (scope_digest, kind), records in chains.items():
+        chain = validate_chain(records, VALIDATORS[kind])
+        require(all(record_digest(r['scope']) == scope_digest for r in chain), 'USAGE_STORE_SCOPE')
+        result['estimates' if kind == 'ticket_estimate' else 'forecasts'].extend(chain)
+    estimates = {e['record_id']: e for e in result['estimates']}
+    for value in result['forecasts']:
+        estimate = estimates.get(value['estimate_id'])
+        require(estimate is not None and record_digest(estimate) == value['estimate_digest']
+                and estimate['scope'] == value['scope'], 'USAGE_STORE_ESTIMATE_BINDING')
+        calibration = db.execute('SELECT payload FROM usage_calibrations WHERE record_id=?',
+                                 (value['record_id'],)).fetchone()
+        require(calibration is not None and record_digest(loads(calibration[0])) == value['settings_digest'],
+                'USAGE_STORE_CALIBRATION_REQUIRED')
+    return result
+
+
+def usage_snapshot(*, ledger, enrollments, metadata, operating, records,
+                   attributions=(), worktree_roots=(), attribution_store=None):
+    """Dormant trusted-host port: one admitted, team-visible usage projection.
+
+    The host supplies protected paths, accepted scope/ticket/coverage records
+    and frozen run-start attributions. This validates consistency, not source
+    authenticity. OFF or an absent source returns None without opening files;
+    present but unusable sources retain a sanitized refusal, never partial joins.
+    No ledger/store constructors, recovery, migration or automatic discovery.
+    """
+    from ..budgeting import protected_state_roots
+    from .settings import effective_reporting
+    if effective_reporting(operating)['mode'] == 'off':
+        return None
+    settings = resolve_settings(operating)
+    if settings['accounting_enabled'] is not True or any(p is None for p in (ledger, enrollments, metadata)):
+        return None
+    from .usage_contracts import closed, text
+    from .usage_entry import _enrollments
+    from .usage_sections import attributed_report
+    scope = None
+    try:
+        records, attributions = deepcopy(records), deepcopy(list(attributions))
+        closed(records, {'version', 'scope', 'tickets', 'coverage_start', 'coverage_gaps'})
+        require(type(records['version']) is int and records['version'] == 1, 'USAGE_INPUT_VERSION')
+        closed(records['scope'], {'project_id', 'repository_id', 'tenant_id'})
+        for value in records['scope'].values():
+            text(value)
+        scope = records['scope']
+        require(isinstance(records['tickets'], list) and len(records['tickets']) <= 100000
+                and len(attributions) <= 100000, 'USAGE_INPUT_TICKETS')
+        roots = protected_state_roots(*worktree_roots)
+        images = _usage_images((ledger, enrollments, metadata) + ((attribution_store,) if attribution_store is not None else ()), roots)
+        with ExitStack() as stack:
+            databases = [stack.enter_context(_usage_database(image)) for image in images]
+            ledger_db, enrollment_db, metadata_db = databases[:3]
+            if attribution_store is not None:
+                from .usage_live import run_attributions
+                attributions = [a for a in run_attributions(databases[3])
+                                if all(a['scope'][key] == scope[key] for key in scope)]
+            rows = _usage_rows(ledger_db, 'SELECT * FROM model_runs WHERE project_id=? ORDER BY run_id LIMIT 100001',
+                               (scope['project_id'],))
+            bindings = _usage_rows(enrollment_db, 'SELECT run_id,binding FROM budget_enrollments LIMIT 100001')
+            _enrollments(rows, bindings, project_id=scope['project_id'])
+            retained = _usage_metadata(metadata_db)
+        # A store may contain other projects. Only exact admitted scope enters
+        # the projection; same-scope unknown ticket identities still refuse.
+        retained = {k: [r for r in values if all(r['scope'][f] == scope[f] for f in scope)]
+                    for k, values in retained.items()}
+        report = attributed_report(rows, records['tickets'], attributions=attributions, **retained,
+            coverage_start=records['coverage_start'], coverage_gaps=records['coverage_gaps'], **scope)
+        report['scope'].update(scope)
+        report.update(trust_basis='Protected canonical ledger, enrollment and metadata; consistency checked; '
+                      'source authentication remains the host responsibility', as_of=None,
+                      forecast_methods=sorted({r['method'] for t in report['tickets']
+                                               for r in t['forecast_history']['revisions']}))
+        for ticket in report['tickets']:
+            ticket['estimate_history'] = [{k: e[k] for k in
+                ('revision', 'made_at', 'time_value', 'time_unit', 'difficulty')}
+                for e in ticket['estimate_history']]
+        return dict(status='AVAILABLE', scope=deepcopy(scope), report=report)
+    except (OSError, sqlite3.Error, ValidationError, ValueError, TypeError, KeyError, OverflowError) as exc:
+        # Validation messages from these readers are fixed codes. OS/SQLite
+        # text can contain protected paths, so never include it in a report.
+        reason = str(exc) if isinstance(exc, ValidationError) and str(exc).startswith('USAGE_') else 'USAGE_SNAPSHOT_UNAVAILABLE'
+        return dict(status='UNAVAILABLE', scope=deepcopy(scope), reason=reason)
 
 
 @contextmanager

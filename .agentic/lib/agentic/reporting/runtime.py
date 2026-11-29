@@ -17,7 +17,7 @@ from ..canonical import canonical, fingerprint, loads, timestamp
 from ..operating_calendar import effective_calendar, next_review_presentation
 from .bodies import prepare_body, render_body
 from .bounded import DeliveryBudget, MAX_ADVANCES, source_timeout
-from .compose import compose_report, describe, number
+from .compose import compose_report, describe, number, usage_section
 from .delivery import DeliveryOutbox, delivery_intent, require, same_destination
 from .events import approval_event, withdrawal_event, due_periods, owner_events, readiness_events, utc
 from .settings import effective_reporting
@@ -204,7 +204,7 @@ def _body(kind, binding, now, calendar, context, period=None, action=None):
         if context.get('previous_daily_end'):
             supplied['previous_daily_end'] = context['previous_daily_end']
         body = compose_report(kind, supplied, binding, verify_sources=lambda value, accepted: value,
-                              verify_link=context.get('verify_link'))
+                              verify_link=context.get('verify_link'), usage_snapshot=context.get('usage_snapshot'))
         data = deepcopy(body['data'])
     else:
         data = dict(project=binding['project'], observed_at=now, timezone=calendar['timezone'],
@@ -253,6 +253,8 @@ def _body(kind, binding, now, calendar, context, period=None, action=None):
             data['sections']['Changes since the previous report'] = data['sections'].get('Changes since the previous report', '') + '\nGates: ' + describe(context['gates'])
     if kind == 'eod' and context.get('accounting_summary') is not None and not supplied:
         data['sections']['Usage (tokens)'] = describe(context['accounting_summary'])
+    if not supplied:
+        usage_section(kind, data, context.get('usage_snapshot'), binding)
     if action is not None:
         record = action['record']['action']
         resolved = action['kind'] == 'owner-action-resolved'

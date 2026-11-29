@@ -500,9 +500,20 @@ def version_problems(source):
         independent_revision = schema.name in {
             "activation-status.schema.json", "operating-config.schema.json",
             "operating-epics.schema.json"}
+        # Usage records have a pinned domain revision, independent of the
+        # framework schema revision. Unknown contracts still use the latter.
+        usage_revision = {
+            "run-attribution.schema.json": 1,
+            "ticket-attribution-observation.schema.json": 1,
+            "ticket-estimate.schema.json": 1,
+            "token-forecast.schema.json": 1,
+        }.get(schema.name)
         for field in ("schema_version", "version"):
             prop = value.get("properties", {}).get(field, {})
-            if (schema_revision is not None and not independent_revision
+            if field == "version" and usage_revision is not None:
+                if type(prop.get("const")) is not int or prop["const"] != usage_revision:
+                    problems.append(f"schema constant disagreement: {schema.relative_to(source).as_posix()}#{field}")
+            elif (schema_revision is not None and not independent_revision
                     and "const" in prop and prop["const"] != schema_revision):
                 problems.append(f"schema constant disagreement: {schema.relative_to(source).as_posix()}#{field}")
     return problems
