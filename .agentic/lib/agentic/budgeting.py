@@ -165,9 +165,18 @@ def codex_jsonl_usage(raw, *, stream_complete=True):
     """
     from .canonical import loads
     def events():
+        completions = set()
         for line in raw.splitlines():
             try:
-                yield loads(line.decode('utf-8', 'strict'))
+                event = loads(line.decode('utf-8', 'strict'))
+                if isinstance(event, dict) and event.get('type') == 'turn.completed':
+                    identity = hashlib.sha256(json.dumps(event, sort_keys=True,
+                        separators=(',', ':')).encode('utf-8')).digest()
+                    if identity in completions:
+                        yield None  # Replay poisons the total, without another delta.
+                        continue
+                    completions.add(identity)
+                yield event
             except (ValueError, UnicodeError, TypeError, RecursionError):
                 yield None
     return codex_usage_observation(events(), stream_complete=stream_complete)
