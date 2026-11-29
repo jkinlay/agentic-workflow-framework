@@ -2874,6 +2874,17 @@
   },
   {
     "path": "scripts/generate_examples.py",
+    "context": "generate",
+    "line": 634,
+    "call": "specification_path.write_text(specification_example(), encoding='utf-8', newline='\\n')",
+    "fingerprint": "254a8e9714134c6d8a504078f4d3203955236e869fda7d54892da3c609d1b385",
+    "object": "generated synthetic Markdown specification",
+    "created_by_us": "AWF-318 slice 1",
+    "disposition": "OUT-OF-SCOPE",
+    "justification": "Explicit generator-owned Markdown output; the existing reviewed write helper serializes JSON only and cannot emit raw Markdown without changing its reviewed call; no installation/runtime race-hardening claim."
+  },
+  {
+    "path": "scripts/generate_examples.py",
     "context": "main",
     "line": 539,
     "call": "tempfile.TemporaryDirectory(prefix='awf-generate-examples-')",

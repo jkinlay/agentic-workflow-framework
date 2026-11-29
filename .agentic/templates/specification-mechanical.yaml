@@ -1,0 +1,30 @@
+{
+  "template_for": "specification-mechanical",
+  "status": "UNFILLED",
+  "instructions": "Replace all draft values, extract record, then validate shape AND semantics. This wrapper cannot satisfy a runtime record schema.",
+  "record": {
+    "format": "awf-spec-mechanical-1",
+    "status": "FAIL",
+    "execution_authority": false,
+    "checker": {
+      "id": "awf-spec-check-1",
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "document_schema_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "report_schema_sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+    },
+    "policy_identity": "CORE_CHECK_ONLY",
+    "inputs": [],
+    "checks": [
+      {
+        "id": "SC-INPUT",
+        "status": "FAIL",
+        "criterion": "C-04",
+        "locations": [],
+        "message": "UNFILLED"
+      }
+    ],
+    "finding_seeds": [],
+    "counts": null,
+    "external_versions": []
+  }
+}
