@@ -20,6 +20,20 @@ from ..safeio import run_bounded
 from ..token_limiter import digest, sha256_text, token_count
 
 
+def codex_usage_complete(observation, *, usage_complete):
+    """Require observed exit, normal stdout EOF and error-free completed turns.
+
+    usage_complete includes the parser's sticky read/decode/turn errors. Missing
+    transport evidence and unexpected exception paths never establish a total.
+    This dependency-free predicate is also embedded in the detached watcher.
+    """
+    return (type(getattr(observation, 'returncode', None)) is int
+            and getattr(observation, 'stdout_eof', False) is True
+            and getattr(observation, 'stdout_read_error', True) is False
+            and getattr(observation, 'completion_error', True) is False
+            and usage_complete is True)
+
+
 class CodexLimiterHost(Protocol):
     """Implement only in protected infrastructure, never from worker assertions.
 
@@ -158,19 +172,18 @@ class CodexTokenLimiter:
             self._cancellations[attempt_id] = cancellation
         decoder = _CodexEvents(self, attempt_id)
         success = False
+        transport = None
         try:
             result = run_bounded(argv, stdin=prompt, cwd=cwd, policy=CODEX_LOG_RUNNER_POLICY,
                 cancel_event=cancellation, stream_sink=decoder.feed, retain_stdout=False)
-            success = result.returncode == 0
+            transport = result
+            success = type(result.returncode) is int and result.returncode == 0
         except (OSError, ValidationError) as exc:
-            # Cancellation/timeout drains owned stdout. Other transport/limit
-            # failures cannot establish a complete stream, even while idle.
-            if not isinstance(exc, ValidationError) or not str(exc).startswith(
-                    ('SUBPROCESS_CANCELLED:', 'SUBPROCESS_TIMEOUT:')):
-                decoder._record(b'unobserved-tail', unknown=True)
+            transport = exc
             self.stop(attempt_id, reason='PROCESS_FAILURE')
         finally:
-            decoder.end()
+            complete = decoder.end(stream_complete=False, transport=transport)
+            success = success and complete
             with self._lock:
                 self._cancellations.pop(attempt_id, None)
         return self.finish(attempt_id, success=success)
@@ -248,6 +261,20 @@ class _CodexEvents:
         if self.unknown or self.total > plan['reservation_tokens']:
             self.limiter.stop(self.attempt_id, reason='USAGE_UNKNOWN' if self.unknown else 'TOKEN_LIMIT')
 
-    def end(self):
+    def end(self, *, stream_complete=True, transport=None):
+        """Finalize after the owned process exits and stdout has been drained.
+
+        JSONL's final object can be complete without a newline at EOF. The
+        caller must establish observed termination and drained stdout, or pass
+        stream_complete=False. Counters from incomplete transport are diagnostic.
+        """
         if self.pending:
-            self._record(b'truncated', unknown=True)
+            raw = bytes(self.pending)
+            self.pending.clear()
+            self._record(raw)
+        if transport is not None:
+            stream_complete = codex_usage_complete(transport,
+                usage_complete=self.complete and not self.open and not self.unknown)
+        if not stream_complete:
+            self._record(b'unobserved-tail', unknown=True)
+        return stream_complete and self.complete and not self.open and not self.unknown

@@ -10,7 +10,7 @@ The machine manifest excludes itself and this human-readable file to avoid recur
 | `.agentic/NOTICE` | `778aa28d13e57cd0626adeb12099588fe0cf5e3eaa40e059b2409e855931ac57` |
 | `.agentic/PROJECT_CONFIG.yaml` | `9388c6e028ef1726f83fce22860f9b9a11eb4a8464b4bd4dadabfa26ee4938e9` |
 | `.agentic/SPECIFICATION.md` | `8aa89f86cabd9c5a0e2deafe3ce6d9864122f8ad99fd3965ef8c413b52ada1eb` |
-| `.agentic/adapters/reference_controller_adapter.py` | `e37fd1beadbfb597703479c5df4b8f4742d3bbd7792e54ec7bbe3bd080f14737` |
+| `.agentic/adapters/reference_controller_adapter.py` | `583c4306cf5aaeffb577694457fa59b13e405f82c670bb97bf2513bac1c364c8` |
 | `.agentic/adapters/slack_reporting_adapter.py` | `9d23cc278f97892231a3488bf14b739e641f27be079d3925001f4ab3c750c0fd` |
 | `.agentic/adapters/teams_reporting_adapter.py` | `fed76c9ec296c5337d8c8005139d512a89d996e552e363d1aed27d8c91840eed` |
 | `.agentic/benchmarks/native/EVALUATION-v1.8.2.md` | `4de70e8687980cf62c2073afc1bd3013b5c55dfd0c5d10474a5ec61f20740cc2` |
@@ -103,7 +103,7 @@ The machine manifest excludes itself and this human-readable file to avoid recur
 | `.agentic/lib/agentic/adoption_status.py` | `31c682fc4062a57e5d9392ba11a2dcf5431ea8a90b1195efe1be3f4b02ae4118` |
 | `.agentic/lib/agentic/authorization.py` | `384c79da1fd7c50c3a869d73b0b6df0387e32025e5d6a17062988f98a0c93355` |
 | `.agentic/lib/agentic/budget_enrollment.py` | `2812e66849da2a18f694df06bb3d463eff1748bfa265d2a82b2dc0075781b532` |
-| `.agentic/lib/agentic/budgeting.py` | `21f9671cbf1d183ad2464097ce19f1a44880a04114bcad6a03b6bc52a3430c4d` |
+| `.agentic/lib/agentic/budgeting.py` | `a2cc3f3d726aa2cc6187a87d260c0595db0525c8ee7101168fb4a8c725062ad2` |
 | `.agentic/lib/agentic/canonical.py` | `7904e88f0b78cbb0aca973c85e73e36a5d33d6eb8ae311799cd0b61ca1bff567` |
 | `.agentic/lib/agentic/child_process.py` | `85ffd76c4c103c98c3a75f407a8a88b85df4997b94ade132839d8aaee6fd7b93` |
 | `.agentic/lib/agentic/cli.py` | `d05ce869d80ee13ed0466c0a164f0a50471917c3c3e550554c3383c18df907c7` |
@@ -156,9 +156,9 @@ The machine manifest excludes itself and this human-readable file to avoid recur
 | `.agentic/lib/agentic/provider_identity.py` | `a55d90de249de96bba39bc9c3e08239d024bbf368ab99fc8d83671318fa66141` |
 | `.agentic/lib/agentic/providers/__init__.py` | `5734fc333fbc07016e01b8f7c1ecc8e1159f27a9a69f8736e4b9479506c58012` |
 | `.agentic/lib/agentic/providers/codex_subprocess_limiter.py` | `9a3266d4db725d94fcb43110743d91afa33adf165fc51343765eac2b12b219b6` |
-| `.agentic/lib/agentic/providers/codex_token_limiter.py` | `45672df3562219766fcdbae670219ea130eae4959abc7a655cdb554db0a2a02e` |
+| `.agentic/lib/agentic/providers/codex_token_limiter.py` | `409c9ee726fb320da04e98415acd8c4709b32a637e8fd0b7f0ae16acbf9b526f` |
 | `.agentic/lib/agentic/providers/github.py` | `0228ed2d7c57617052ef97209c6ae357b893d3151dd97df267ab2a86d4e2f12d` |
-| `.agentic/lib/agentic/providers/github_review_host.py` | `e78e58faaa7b9c541f65dc7d5c3e0e022ab9e0db6b63a4d3c6dbd3a062c1e17b` |
+| `.agentic/lib/agentic/providers/github_review_host.py` | `4263cf4fa8cb51413e90362da60768fa6279bb887f06363b85525384c8af4e27` |
 | `.agentic/lib/agentic/providers/github_reviewer_removal.py` | `6bdbe9065e3ffe29561113e5c267b4cb033b9e01855b4597e09ec8056f3cbf8e` |
 | `.agentic/lib/agentic/providers/github_status.py` | `7822e3513c5254c4231f1186cf89849e35b229090c564b4fc65e1ea4c89bbcdc` |
 | `.agentic/lib/agentic/publication.py` | `efee34da1076a136ebeea5a7baf2364dba533a3b727070c380689c2bfa65f9cb` |
@@ -197,7 +197,7 @@ The machine manifest excludes itself and this human-readable file to avoid recur
 | `.agentic/lib/agentic/runtime_commands.py` | `45cb03cf7f2348e266cef0d7d74f5e8d9fb81a429bd49da48f45e9227d8d5e9e` |
 | `.agentic/lib/agentic/runtime_provision.py` | `bb13c4dc3a47556cf26da8f763ca983d6ce5ea951c899472080bbfd287ccf3a8` |
 | `.agentic/lib/agentic/runtime_tags.py` | `f8119f049548c026ea11718a17bf75779ee416905a3732628ee07ee40fc6d1ed` |
-| `.agentic/lib/agentic/safeio.py` | `686f09d2bbd8e1f9d54a9fedd8246ee88913befbb46b15a8051d22389427b313` |
+| `.agentic/lib/agentic/safeio.py` | `8782ac7be60f17d80d5f070389d2b4cc13e1b7d8c1df177e946ea14e5d157292` |
 | `.agentic/lib/agentic/self_test_shards.py` | `87c3976c4ff0619a169960dc600ae3de2c7ad2c3d48cef527afba88e6b51bd3b` |
 | `.agentic/lib/agentic/shared_owner_policy.py` | `836edfd5c4f0f2adf2fa013fcc4b54a041a1b5be547a74f077450b495776a417` |
 | `.agentic/lib/agentic/status_report.py` | `e1125f60932ecfbcec14417c10b89049c480f97b8d5d70b3b1902db4f2a08b22` |
@@ -496,9 +496,11 @@ The machine manifest excludes itself and this human-readable file to avoid recur
 | `.agentic/tests/test_awf312_junction_state.py` | `b2a728e23314891f65e9997268ecae467acb51728904be6c9cabb682240479aa` |
 | `.agentic/tests/test_awf315_defaults.py` | `b7b3f9b934d8914ccaebd50e54e5532103d2d0a55a115b0103138f7df4087450` |
 | `.agentic/tests/test_awf315_integration.py` | `d4f9dfeed03254bec5b4355eadd21ff257083a045a906614d4d3a81743922936` |
-| `.agentic/tests/test_awf315_limiter.py` | `3d1b03763ae1ee839cda36f7ea474aaf91c7647000bdbcd2b98b47cb7bff0312` |
+| `.agentic/tests/test_awf315_limiter.py` | `30a772ee77e1af230346715655c7d110c6995e9f3cc7847c17be4b98a6c18f0f` |
 | `.agentic/tests/test_awf315_pre_run.py` | `e122dd84619a1ae38936fd687822192590f027fd067a5154037315cc2aa27a95` |
-| `.agentic/tests/test_awf315_usage_tail.py` | `ee6f80654eef41261b06b3294d96c5ed31e94d633713400bdc192d1c3b3dfdef` |
+| `.agentic/tests/test_awf315_stream_completion.py` | `c8e2f48f6478513309f58b18d8a824da063ee6bfada9ad7c3b010acdebf08271` |
+| `.agentic/tests/test_awf315_termination.py` | `15cd56b3210dcc9b6d4045c62dba0fa2a5d3e1222913c7f42a174be6c55e8710` |
+| `.agentic/tests/test_awf315_usage_tail.py` | `d4791ea864363bd91ff9aff244bbe9779ad96d4d2d9b4d7aae6078a034be4168` |
 | `.agentic/tests/test_awf34_configured_allowance_closure.py` | `0c7e09f71c688cc7cfb39fad09eeaa71e31254734fa358a7bee6348ab67174b5` |
 | `.agentic/tests/test_awf36_automation_fixtures.py` | `b458c1df63a738f95d9ef26d2de1d3f815894784ea795bc737bd3acf8c63d0aa` |
 | `.agentic/tests/test_awf36_controller_automation.py` | `5284c37e0a30eb346bf64b1ca1978a354aef4275267382be63667be9ee109d6d` |

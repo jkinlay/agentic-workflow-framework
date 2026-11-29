@@ -158,7 +158,11 @@ def codex_usage_observation(events, *, stream_complete=True):
 
 
 def codex_jsonl_usage(raw, *, stream_complete=True):
-    """An unparseable final record poisons the total, retaining only counters."""
+    """Parse a final object without a newline only with complete transport.
+
+    The caller establishes an observed integer returncode and drained stdout,
+    or passes stream_complete=False. An unparseable tail always poisons the total.
+    """
     from .canonical import loads
     def events():
         for line in raw.splitlines():
