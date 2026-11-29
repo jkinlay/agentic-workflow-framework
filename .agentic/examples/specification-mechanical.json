@@ -1,0 +1,106 @@
+{
+  "format": "awf-spec-mechanical-1",
+  "status": "PASS",
+  "execution_authority": false,
+  "policy_identity": "CORE_CHECK_ONLY",
+  "checker": {
+    "id": "awf-spec-check-1",
+    "sha256": "263014a372ff81a64700efeeade8959b7422bfafd60df45c97d4369e5c48d134",
+    "document_schema_sha256": "a9c4b46d9713c13781b0d3ed571570b1fd19966a5a5fab446c09b28fcdc9dcbb",
+    "report_schema_sha256": "130bf55732b57d076a3aebac8b1d9d2fe85f0d53d552dc9316f19fe6e140c30e"
+  },
+  "inputs": [
+    {
+      "path": "specification.md",
+      "sha256": "985d9e64067f67edd4cca49d7c7bfefeedbaa64b3283c6777497f9ed45342fad",
+      "bytes": 4281
+    }
+  ],
+  "checks": [
+    {
+      "id": "SC-INPUT",
+      "status": "PASS",
+      "criterion": "C-04",
+      "locations": [],
+      "message": "mechanical invariant satisfied"
+    },
+    {
+      "id": "SC-FORMAT",
+      "status": "PASS",
+      "criterion": "C-04",
+      "locations": [],
+      "message": "mechanical invariant satisfied"
+    },
+    {
+      "id": "SC-IDS",
+      "status": "PASS",
+      "criterion": "C-11",
+      "locations": [],
+      "message": "mechanical invariant satisfied"
+    },
+    {
+      "id": "SC-TRACE",
+      "status": "PASS",
+      "criterion": "C-11",
+      "locations": [],
+      "message": "mechanical invariant satisfied"
+    },
+    {
+      "id": "SC-WORK",
+      "status": "PASS",
+      "criterion": "C-11",
+      "locations": [],
+      "message": "mechanical invariant satisfied"
+    },
+    {
+      "id": "SC-GLOSSARY",
+      "status": "PASS",
+      "criterion": "C-04",
+      "locations": [],
+      "message": "mechanical invariant satisfied"
+    },
+    {
+      "id": "SC-SCHEMAS",
+      "status": "PASS",
+      "criterion": "C-04",
+      "locations": [],
+      "message": "mechanical invariant satisfied"
+    },
+    {
+      "id": "SC-DIGESTS",
+      "status": "PASS",
+      "criterion": "C-04",
+      "locations": [],
+      "message": "mechanical invariant satisfied"
+    },
+    {
+      "id": "SC-LINKS",
+      "status": "PASS",
+      "criterion": "C-04",
+      "locations": [],
+      "message": "mechanical invariant satisfied"
+    },
+    {
+      "id": "SC-EXTERNAL",
+      "status": "PASS",
+      "criterion": "C-04",
+      "locations": [],
+      "message": "mechanical invariant satisfied"
+    }
+  ],
+  "finding_seeds": [],
+  "counts": {
+    "words": 458,
+    "longest_paragraph": 12,
+    "requirements": 1,
+    "tests": 1,
+    "work_items": 1,
+    "deferrals": {
+      "approved": 0,
+      "qualified": 0,
+      "applicable": 0,
+      "TBD": 0
+    }
+  },
+  "external_versions": []
+}

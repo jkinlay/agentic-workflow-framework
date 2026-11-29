@@ -1,0 +1,41 @@
+{
+  "format": "awf-spec-review-defaults-1",
+  "execution_authority": false,
+  "parameters": {
+    "independence_rule": {
+      "value": "DIFFERENT_FAMILY_OR_HUMAN_IF_A_OR_B",
+      "status": "CONFIRMED",
+      "owner_quote": "Yes, adopt it",
+      "date": "2026-11-28",
+      "source": "owner decision"
+    },
+    "report_scores": {
+      "value": true,
+      "status": "CONFIRMED",
+      "owner_quote": "Yes, report marks",
+      "date": "2026-11-28",
+      "source": "owner decision"
+    },
+    "finding_gate": {
+      "value": "NO_OPEN_BLOCKER_ALL_MAJORS_FIXED_OR_OWNER_ACCEPTED",
+      "status": "CONFIRMED",
+      "owner_quote": "Yes, adopt it",
+      "date": "2026-11-28",
+      "source": "owner decision"
+    },
+    "mechanical_mode": {
+      "value": "SHIPPED_OFFLINE_REQUIRED",
+      "status": "CONFIRMED",
+      "owner_quote": "Yes, ship the script",
+      "date": "2026-11-28",
+      "source": "owner decision"
+    },
+    "round_cap": {
+      "value": 3,
+      "status": "CONFIRMED",
+      "owner_quote": "Yes, three then me",
+      "date": "2026-11-28",
+      "source": "owner decision"
+    }
+  }
+}
