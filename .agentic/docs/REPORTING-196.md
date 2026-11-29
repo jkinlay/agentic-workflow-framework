@@ -31,10 +31,10 @@ decisions/count omissions; reporting-status retains complete hashed bodies. Iden
 
 ## Usage snapshot
 
-On-demand: `workflow.py --root PROJECT token-report --group-by all --format text`. Select ticket/epic/sprint/individual/project; JSON supported. Default OFF reads nothing. Supply `--accounting on --ledger LEDGER --enrollments REGISTRY --records RECORDS`; optional --forecasts/--attributions/--estimates. Absent sources: USAGE_SOURCES_UNAVAILABLE, exit 0. Unknown never means zero. usage_snapshot: separate trusted-host port, unwired to CLI/controller/adapters.
+On-demand: `workflow.py --root PROJECT token-report --group-by all --format text`. Groups: ticket/epic/sprint/individual/project; JSON supported. OFF reads nothing. `--accounting on`: --ledger/--enrollments/--records. JSON: --forecasts/--attributions/--estimates; SQLite: --metadata-store/--attribution-store. Absent sources: USAGE_SOURCES_UNAVAILABLE, exit 0; Unknown isn't zero. usage_snapshot: controller/adapter reports; ticket-create: forecasts before creation.
 Matching bounded in-memory copies span ledger/enrollment/metadata without locks; three attempts, then USAGE_SNAPSHOT_CHANGED. WAL refuses before SQLite opens sources; recovery requires trusted writers. No constructors/migrations/recovery. Hosts must detect whole-file metadata rollback; immutable rows cannot establish forecast-history continuity.
 
-EoD Usage/detail_metrics covers totals/averages/denominators/coverage/forecast-versus-actual by tickets/Epics/Sprints/individuals/project. Unassigned/No Sprint/Unknown buckets exclude entity denominators. Preserve run-start Jira assignee. Forecasts retain original memberships/unique completed matched tickets/exclusions/signed actual-minus-forecast error. ROUGH needs measured rates. Team: Jira display names; no account IDs/setter/rationale. Host-authenticated; destinations/authority unchanged.
+EoD Usage/detail_metrics covers totals/averages/denominators/coverage/forecast-versus-actual by tickets/Epics/Sprints/individuals/project. Unassigned/No Sprint/Unknown buckets exclude entity denominators. Preserve run-start Jira assignee. Forecasts retain original memberships/unique completed matched tickets/exclusions/signed actual-minus-forecast error. ROUGH: 1-9 measured samples; zero: labelled illustrative generic rates. Team: Jira display names; no account IDs/setter/rationale. Host-authenticated; destinations/authority unchanged.
 
 ## Delivery/deadlines
 

@@ -200,7 +200,8 @@ def validate_forecast(value):
         expected = Fraction(seconds * rate['numerator'], 3600 * rate['denominator'])
         require(value['tokens'] == -(-expected.numerator // expected.denominator), 'USAGE_FORECAST_ARITHMETIC')
     require((value['method'] == 'MEASURED' and len(ids) >= value['measured_threshold'])
-            or (value['method'] != 'MEASURED' and not ids), 'USAGE_FORECAST_THRESHOLD')
+            or (value['method'] == 'ROUGH' and len(ids) < value['measured_threshold'])
+            or (value['method'] == 'UNAVAILABLE' and not ids), 'USAGE_FORECAST_THRESHOLD')
     return deepcopy(value)
 
 

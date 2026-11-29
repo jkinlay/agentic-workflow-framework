@@ -46,6 +46,8 @@ def main(argv=None, *, default_root=None, standalone=False):
                         help='Additional checkout excluded from protected sources')
     for name in ('ledger', 'enrollments', 'records', 'forecasts', 'attributions', 'estimates'):
         parser.add_argument('--' + name, type=Path, help='Absolute existing retained source')
+    for name in ('metadata-store', 'attribution-store'):
+        parser.add_argument('--' + name, type=Path, help=argparse.SUPPRESS)
     parser.add_argument('--accounting', choices=('on', 'off'), default='off',
                         help='Read supplied snapshots when on; changes no settings or collection')
     parser.add_argument('--group-by', choices=('all', 'ticket', 'epic', 'sprint', 'individual', 'project'),
@@ -71,7 +73,7 @@ def main(argv=None, *, default_root=None, standalone=False):
                  '--group-by', args.group_by, '--format', args.format]
     for path in args.worker_root:
         forwarded.extend(['--worker-root', str(path)])
-    for name in ('ledger', 'enrollments', 'records', 'forecasts', 'attributions', 'estimates', 'as_of'):
+    for name in ('ledger', 'enrollments', 'records', 'forecasts', 'attributions', 'estimates', 'as_of', 'metadata_store', 'attribution_store'):
         value = getattr(args, name)
         if value is not None:
             forwarded.extend(['--' + name.replace('_', '-'), str(value)])

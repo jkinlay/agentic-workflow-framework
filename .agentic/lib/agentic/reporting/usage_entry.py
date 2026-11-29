@@ -149,7 +149,7 @@ def _selected(report, selection):
     return result
 
 
-def _text(report):
+def _text(report, *, live_metadata=False):
     if report['status'] == 'ACCOUNTING_OFF':
         return 'ACCOUNTING_OFF | no sources read; collection unchanged\n'
     lines = ['USAGE_REPORT | ' + report['scope']['project_id'], report['trust_basis'],
@@ -158,7 +158,9 @@ def _text(report):
         'Excluded runs: ' + str(report['excluded_run_count'])
         + '; duplicate reads: ' + str(report['duplicate_run_count']),
         'Forecast methods: ' + (', '.join(report['forecast_methods']) or 'Unknown')
-        + '; ROUGH means assumed rate; MEASURED means supplied comparable history',
+        + ('; ROUGH means measured rough rates, or illustrative generic rates at zero samples'
+           if live_metadata else '; ROUGH means assumed rate')
+        + '; MEASURED means supplied comparable history',
         'Coverage start: ' + _display(report['coverage']['start'])
         + '; gaps: ' + (', '.join(report['coverage']['gaps']) or 'none supplied')]
     for level in LEVELS.values():
@@ -176,6 +178,10 @@ def _text(report):
                     + '; spent: ' + _display(comparison['actual_tokens'])
                     + '; signed error: ' + _display(comparison['error_tokens'])
                     + '; relative error: ' + _display(comparison['relative_error']))
+                if live_metadata:
+                    for revision in group['forecast_history']['revisions']:
+                        lines.append('  forecast revision ' + str(revision['revision']) + ': ' + revision['method']
+                            + '; sample count: ' + str(revision['sample_count']) + '; ' + revision['basis'])
         if level in report['entity_averages']:
             mean = report['entity_averages'][level]
             lines.append(level + ' entity mean: ' + _display(mean['mean_tokens'])
@@ -198,6 +204,8 @@ def main(argv=None):
     parser.add_argument('--records', type=Path, help='Absolute scope/tickets/coverage JSON envelope path')
     for name in ('forecasts', 'attributions', 'estimates'):
         parser.add_argument('--' + name, type=Path)
+    for name in ('metadata-store', 'attribution-store'):
+        parser.add_argument('--' + name, type=Path, help=argparse.SUPPRESS)
     parser.add_argument('--accounting', choices=('on', 'off'), default='off',
                         help='Read retained inputs when on; changes no collection or settings')
     parser.add_argument('--format', choices=('text', 'json'), default='text')
@@ -218,15 +226,41 @@ def main(argv=None):
             closed(records['scope'], {'project_id', 'repository_id', 'tenant_id'})
             require(isinstance(records['tickets'], list) and len(records['tickets']) <= MAX_RECORDS,
                     'USAGE_INPUT_TICKETS')
-            rows = _read_database(args.ledger, roots,
-                'SELECT * FROM model_runs WHERE project_id=? ORDER BY run_id LIMIT 100001',
-                (records['scope']['project_id'],))
-            enrollments = _read_database(args.enrollments, roots,
-                'SELECT run_id,binding FROM budget_enrollments LIMIT 100001')
+            retained = dict(attributions=_array(args.attributions), forecasts=_array(args.forecasts),
+                            estimates=_array(args.estimates))
+            if args.metadata_store is not None or args.attribution_store is not None:
+                require(args.metadata_store is None or (args.forecasts is None and args.estimates is None),
+                        'USAGE_METADATA_INPUT_CONFLICT')
+                require(args.attribution_store is None or args.attributions is None, 'USAGE_ATTRIBUTION_INPUT_CONFLICT')
+                from contextlib import ExitStack
+                from .observations import _usage_images, _usage_database, _usage_rows, _usage_metadata
+                paths = [args.ledger, args.enrollments]
+                paths += [p for p in (args.metadata_store, args.attribution_store) if p is not None]
+                images = _usage_images(paths, roots)
+                with ExitStack() as stack:
+                    databases = [stack.enter_context(_usage_database(image)) for image in images]
+                    rows = _usage_rows(databases[0],
+                        'SELECT * FROM model_runs WHERE project_id=? ORDER BY run_id LIMIT 100001',
+                        (records['scope']['project_id'],))
+                    enrollments = _usage_rows(databases[1], 'SELECT run_id,binding FROM budget_enrollments LIMIT 100001')
+                    index = 2
+                    if args.metadata_store is not None:
+                        retained.update(_usage_metadata(databases[index]))
+                        index += 1
+                    if args.attribution_store is not None:
+                        from .usage_live import run_attributions
+                        retained['attributions'] = run_attributions(databases[index])
+                retained = {k: [r for r in values if all(r['scope'][f] == records['scope'][f]
+                            for f in records['scope'])] for k, values in retained.items()}
+            else:
+                rows = _read_database(args.ledger, roots,
+                    'SELECT * FROM model_runs WHERE project_id=? ORDER BY run_id LIMIT 100001',
+                    (records['scope']['project_id'],))
+                enrollments = _read_database(args.enrollments, roots,
+                    'SELECT run_id,binding FROM budget_enrollments LIMIT 100001')
             _enrollments(rows, enrollments, project_id=records['scope']['project_id'])
             report = attributed_report(rows, records['tickets'],
-                attributions=_array(args.attributions), forecasts=_array(args.forecasts),
-                estimates=_array(args.estimates), coverage_start=records['coverage_start'],
+                **retained, coverage_start=records['coverage_start'],
                 coverage_gaps=records['coverage_gaps'], **records['scope'])
             report['trust_basis'] = ('SUPPLIED protected quiescent canonical ledger and enrollment registry; '
                 'metadata consistency checked; source authentication remains the host responsibility')
@@ -245,6 +279,7 @@ def main(argv=None):
             return 2
     from ..child_process import redact_retention_credentials
     report = _safe_usage(report)
-    output = render_json(report) if args.format == 'json' else _text(report)
+    output = render_json(report) if args.format == 'json' else _text(report,
+        live_metadata=args.metadata_store is not None or args.attribution_store is not None)
     print(redact_retention_credentials(output), end='')
     return 0

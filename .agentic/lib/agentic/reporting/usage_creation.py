@@ -3,7 +3,8 @@
 Trusted infrastructure supplies cohort and creation verifiers; serialized input
 cannot install them. Measured eligible cohorts provide every numerical rate.
 Before the history threshold the legacy result uses a labelled measured rate.
-The live opt-in route instead labels the reviewed generic fallback explicitly. History changes future forecasts or appended revisions only.
+The live opt-in route uses illustrative generic rates only with zero measured
+samples, labelling that fallback explicitly. History changes future forecasts or appended revisions only.
 Preparation can use provisional issue/key identifiers. Binding substitutes the
 observed identity, preserving prepared time, estimate and numerical forecast.
 No Jira calls, intake hooks, ledger writes, adapter enablement or admission occur.
@@ -64,12 +65,12 @@ class CreationCoordinator:
             method = 'MEASURED' if len(selected) >= self.measured_threshold else 'ROUGH'
             basis = ('History from ' if method == 'MEASURED' else 'Labelled rough figure from ')
             basis += str(len(selected)) + ' finished comparable measured tickets; sum tokens / sum effort hours'
-        if self.generic_fallback and len(selected) < self.measured_threshold and seconds is not None and item['difficulty'] is not None:
+        if self.generic_fallback and not selected and seconds is not None and item['difficulty'] is not None:
             from .usage_forecast import forecast_settings
             rate = Fraction(forecast_settings()['rough_rates'][item['difficulty']])
             method, basis = 'ROUGH', 'Labelled rough figure: generic assumed tokens/hour by difficulty; no project calibration'
         amount = Fraction(seconds, 3600) * rate if rate is not None else None
-        history = selected if method == 'MEASURED' else []
+        history = selected if rate is not None else []
         value.update(estimate_id=item['record_id'], estimate_digest=record_digest(item),
             effort_seconds=seconds, membership=validate_membership(membership), method=method,
             method_version='hourly-difficulty-1', basis=basis,
