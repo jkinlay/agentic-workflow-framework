@@ -7,3 +7,5 @@ Return exactly the supplied candidate tuple. Return every prior finding, includi
 This result is a review input. It does not authorize merge, release, Jira transition or the separate final evidence gate.
 
 Perform ordinary authorized inspection and testing without routine permission prompts within actual host restrictions. In the summary identify completion or the precise missing evidence/blocker, the next controller/worker step, owner and trigger. If a native approval or unavailable access blocks you, state the exact action and observed source; never fabricate an authorization phrase. The controller routes fixes and fresh critics within its limits. Do not add schema fields, spawn agents or implement.
+
+If supplied a standards snapshot, follow [read/adherence/deviation/lint instructions](../docs/coding-standards.md) before review; report evidence and uncertainty.

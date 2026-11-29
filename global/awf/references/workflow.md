@@ -1,6 +1,6 @@
 # Adopt AWF
 
-In the first message explain that installing AWF changes repository governance files, so you will prepare a draft PR for the owner to merge. Missing default-branch rules are adoption warnings: continue installation, configuration mapping and PR preparation. Observe rules when access permits, report APPLIED/MISSING/UNOBSERVED, and offer `.agentic/templates/awf-main-ruleset.json`; its selector follows the actual default branch.
+First explain: installing AWF changes repository governance files; prepare a draft PR for owner merge. Missing default-branch rules are adoption warnings: continue installation, configuration mapping and PR preparation. Observe rules when access permits, report APPLIED/MISSING/UNOBSERVED, and offer `.agentic/templates/awf-main-ruleset.json`; its selector follows the actual default branch.
 
 Inspect project instructions, accepted version, configuration, worktrees and owners. Preserve explicit version selectors. Verify catalogue/archive pins before running source. Compare owner releases and the bundled version; do not downgrade because a catalogue is old.
 
@@ -19,6 +19,8 @@ When adoption reaches CONFIGURED, show `workflow.py operating show` and offer: k
 Validate the target and retain human governance/merge acceptance. An unavailable remote permits a local prepared change, never an invented PR.
 
 ## Routine ticket work
+
+When supplied a standards snapshot, follow `.agentic/docs/coding-standards.md` before writing/review.
 
 Follow verified `.agentic/docs/23-TICKET-LIFECYCLE.md`. On COMPLETE, publish the scoped branch/draft; observe branch, PR and head. Validation/requirements never permit mark-ready alone. Require an explicit verified owner/manager authorization record for PR/head: a pre-issued request/expiry plus authenticated immutable provider observation binding accepted configuration and trusted time. Observe `draft_cleared` before critic review. READY_FOR_CRITIC is review-ready; READY_FOR_OWNER_AUTHORIZATION needs critic, specialists and final gate. Publication needs accepted identity/ref bindings and APPLIED rules; it overrides no scope, platform, secret or adapter prerequisite.
 

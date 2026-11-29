@@ -18,6 +18,7 @@ import inspect
 import uuid
 from urllib.parse import quote
 
+from ..coding_standards_host import AdmissionDriver, require_current_admission
 from ..canonical import canonical, candidate_id, loads, sha256
 from ..child_process import (CODEX_LOG_RUNNER_POLICY, GIT_RUNNER_POLICY,
                              HOST_PROVIDER_RUNNER_POLICY,
@@ -33,7 +34,7 @@ from ..path_containment import is_within, relative_within
 from ..provenance import (format_writer_trailer, parse_critic_run_carrier,
                           validate_critic_run_binding, decode_git_paths,
                           parse_writer_trailer, check_commit_range,
-                          _Git, _commit_details, _accepted_owner_config)
+                          _Git as _ProvenanceGit, _commit_details, _accepted_owner_config)
 from ..review_loop import ValidationError, require
 from .. import review_qualification
 from ..safeio import Tree, require_record_bytes, retain_codex_log, run_bounded
@@ -50,6 +51,21 @@ CODEX_RESULT_LIMIT = 1024 * 1024
 MANIFEST_PATHS = ('MANIFEST.json', 'MANIFEST.md')
 ROUTING_SOURCE = '.agentic/defaults/routing.yaml'
 _SUBPROCESS_RUN = subprocess.run
+
+
+class _Git(_ProvenanceGit):
+    """Revalidate each Git effect without changing the pinned reproducer source."""
+    def run(self, *args, **kwargs):
+        return require_current_admission(None, AdmissionDriver(self.root, {}),
+            effect=lambda: _ProvenanceGit.run(self, *args, **kwargs))
+
+
+def _admission_call(method):
+    @wraps(method)
+    def admitted(self, *args, **kwargs):
+        return require_current_admission(None, self,
+            effect=lambda: method(self, *args, **kwargs))
+    return admitted
 
 
 def _terminal_agent_call(method):
@@ -131,7 +147,7 @@ def is_source_repository(root, revision='HEAD', git_runner=None):
     if git_runner is None:
         return False
     try:
-        output = git_runner(root, 'ls-tree', '-r', '--name-only', revision)
+        output = require_current_admission(None, getattr(git_runner, '__self__', None), effect=lambda: git_runner(root, 'ls-tree', '-r', '--name-only', revision))
         if not isinstance(output, str):
             return False
         paths = set(output.splitlines())
@@ -139,7 +155,7 @@ def is_source_repository(root, revision='HEAD', git_runner=None):
         def read(name):
             if name not in paths:
                 return None
-            raw = git_runner(root, 'cat-file', 'blob', f'{revision}:{name}')
+            raw = require_current_admission(None, getattr(git_runner, '__self__', None), effect=lambda: git_runner(root, 'cat-file', 'blob', f'{revision}:{name}'))
             if not isinstance(raw, (str, bytes)):
                 raise TypeError('git cat-file returned unreadable content')
             return raw.encode('utf-8') if isinstance(raw, str) else raw
@@ -157,7 +173,7 @@ def reviewed_model_effort_pairs(root, revision, git_runner=None):
         return {}
     try:
         try:
-            resolved = git_runner(Path(root), 'rev-parse', '--verify', revision + '^{commit}')
+            resolved = require_current_admission(None, getattr(git_runner, '__self__', None), effect=lambda: git_runner(Path(root), 'rev-parse', '--verify', revision + '^{commit}'))
         except ValidationError as error:
             if str(error).startswith('git failed with exit '):
                 return {}
@@ -165,7 +181,7 @@ def reviewed_model_effort_pairs(root, revision, git_runner=None):
         if resolved.strip() != revision:
             return {}
         try:
-            policy = git_runner(Path(root), 'show', f'{revision}:.agentic/PROJECT_CONFIG.yaml')
+            policy = require_current_admission(None, getattr(git_runner, '__self__', None), effect=lambda: git_runner(Path(root), 'show', f'{revision}:.agentic/PROJECT_CONFIG.yaml'))
         except ValidationError as error:
             if str(error).startswith('git failed with exit '):
                 return {}
@@ -178,8 +194,8 @@ def reviewed_model_effort_pairs(root, revision, git_runner=None):
             if configured['routing'] != '.agentic/routing.yaml':
                 return {}
             try:
-                raw_routing = git_runner(
-                    Path(root), 'show', f'{revision}:.agentic/routing.yaml')
+                raw_routing = require_current_admission(None, getattr(git_runner, '__self__', None), effect=lambda: git_runner(
+                    Path(root), 'show', f'{revision}:.agentic/routing.yaml'))
             except ValidationError as error:
                 if str(error).startswith('git failed with exit '):
                     return {}
@@ -357,7 +373,7 @@ def load_config(path, runtime_root, *, require_qualification=True):
     config['key'] = f"{config['repository_id']}:{config['pr']}"
     config['config_hash'] = sha256(raw)
     config['_config_path'] = str(path)
-    source_opt_in = is_source_repository(config['worker_checkout'], git_runner=HostDriver(config, runtime_root).git) and bool(source_allowlist) and config.get('risk_tier') in {3, 'Tier 3'}
+    source_opt_in = require_current_admission(None, None, effect=lambda: is_source_repository(config['worker_checkout'], git_runner=HostDriver(config, runtime_root).git)) and bool(source_allowlist) and config.get('risk_tier') in {3, 'Tier 3'}
     require(all(safe_path(x) and (not protected(x) or (source_opt_in and governed_path(x, source_allowlist))) for x in config['allowed_paths']),
             'Amendment scope contains unsafe/protected paths; source governance requires an explicit Tier 3 allowlist')
     return config
@@ -412,7 +428,7 @@ class HostDriver:
             worktree_roots=state_roots, previous_paths=(driver.state / 'routing.sqlite3',))
         context = ControllerBudgeting(path,
             governance, snapshot, driver, repository_root=driver.root, worktree_roots=state_roots)
-        driver.configure_budgeting(context, ticket_id=ticket)
+        require_current_admission(None, driver, effect=lambda: driver.configure_budgeting(context, ticket_id=ticket))
         return driver
 
     def observe_enrollment(self, binding):
@@ -540,11 +556,103 @@ class HostDriver:
 
     def __init__(self, config, runtime_root):
         self.c = config
+        self._admission_runtime = True
         self.root = Path(runtime_root)
         self.worker = Path(config['worker_checkout'])
         self.critic = Path(config['critic_checkout'])
         self.state = Path(config['state_dir'])
         self.url = f"https://github.com/{config['repository']}.git"
+
+    def configure_standards(self, host):
+        """Attach a trusted tool-free delivery transport; never enroll from PR data."""
+        from ..coding_standards_host import StandardsHost
+        require(type(host) is StandardsHost,
+                'CODING_STANDARDS_HOST_UNAVAILABLE')
+        from ..controller_state import protected_state_path
+        protected_state_path(host.store._tree.root / 'review-custody', (self.worker, self.critic))
+        self.standards_host = host
+        host._admission_driver = self
+
+    def _standards_admission(self, role, run_id, candidate, paths):
+        from ..coding_standards_host import observe_admission, prepare_host_delivery, RetainedAdmission
+        host = getattr(self, 'standards_host', None)
+        # The runtime supplies code/schemas, never the project's enrollment.
+        # Registration cannot select the root used to establish enrollment.
+        root = self.worker
+        config = host.config if host is not None else {}
+        identity = dict(host='https://github.com', repository=self.c.get('repository'),
+            repository_id=self.c.get('repository_id'), base_branch=self.c.get('base_branch'))
+        for retained_run, retained in getattr(self, '_standards_observations', {}).items():
+            if retained_run in getattr(self, '_standards_completed', set()):
+                self.standards_evidence(retained_run, retained.role)
+        enabled, observation = observe_admission(host, root, config, repository_identity=identity)
+        self._standards_observations = getattr(self, '_standards_observations', {})
+        if not enabled:
+            self._standards_observations[run_id] = RetainedAdmission(observation, None, role, run_id)
+            self._retain_disabled_observation(run_id, role, observation)
+            self._standards_runs = getattr(self, '_standards_runs', {})
+            self._standards_runs[run_id] = None
+            return None
+        require(host is not None and callable(host.binding_for_dispatch),
+                'CODING_STANDARDS_HOST_UNAVAILABLE')
+        binding = require_current_admission(observation, self, expected_host=host, effect=lambda: host.binding_for_dispatch(dict(role=role, run_id=run_id, candidate=candidate)))
+        require(isinstance(binding, dict), 'CODING_STANDARDS_BINDING_MISSING')
+        if candidate is not None:
+            require(binding.get('candidate_id') == candidate_id(candidate)
+                and binding.get('repository_id') == candidate['repository_id'],
+                'CODING_STANDARDS_READ_REPLAY')
+        admission = prepare_host_delivery(host, root, config, role=role,
+            run_id=run_id, binding=binding, paths=paths, repository_identity=identity)
+        require(admission is not None, 'CODING_STANDARDS_POLICY_CHANGED')
+        self._standards_observations[run_id] = RetainedAdmission(
+            observation, admission, role, run_id)
+        return admission
+
+    def _retain_disabled_observation(self, run_id, role, observation):
+        """Keep legacy receipts bound across host restarts, outside their bytes."""
+        self._controller_run_id(run_id)
+        raw = canonical(dict(role=role, run_id=run_id,
+            observation=json.loads(observation.evidence_json)))
+        with Tree(self.state, create=True) as tree:
+            path = 'standards-admissions/' + run_id + '.json'
+            if tree.entry_identity(path) is None:
+                tree.write_exclusive(path, raw)
+            else:
+                require(tree.read(path) == raw, 'CODING_STANDARDS_POLICY_CHANGED')
+
+    def standards_evidence(self, run_id, role):
+        """Rehash the host-owned read for outer loop and publication checks."""
+        from ..coding_standards_host import (require_retained_admission,
+            AdmissionObservation, RetainedAdmission, observe_admission)
+        host = getattr(self, 'standards_host', None)
+        retained = getattr(self, '_standards_observations', {}).get(run_id)
+        identity = dict(host='https://github.com', repository=self.c.get('repository'),
+            repository_id=self.c.get('repository_id'), base_branch=self.c.get('base_branch'))
+        if retained is None:
+            self._controller_run_id(run_id)
+            path = self.state / 'standards-admissions' / (run_id + '.json')
+            if path.parent.is_dir():
+                with Tree(path.parent) as tree:
+                    if tree.entry_identity(path.name) is not None:
+                        value = json.loads(tree.read(path.name, maximum=16384))
+                        require(value['run_id'] == run_id and value['role'] == role
+                            and value['observation']['enabled'] is False,
+                            'CODING_STANDARDS_READ_REPLAY')
+                        retained = RetainedAdmission(AdmissionObservation(
+                            canonical(value['observation']), host, self.worker,
+                            canonical(identity)), None, role, run_id)
+            if retained is None and host is None:
+                enabled, current = observe_admission(None, self.worker, {}, repository_identity=identity)
+                require(not enabled and 'default_commit' not in json.loads(current.evidence_json),
+                        'CODING_STANDARDS_SNAPSHOT_MISSING')
+                return {}
+        require(retained is not None, 'CODING_STANDARDS_SNAPSHOT_MISSING')
+        require(retained.role == role and retained.run_id == run_id, 'CODING_STANDARDS_READ_REPLAY')
+        admission = require_current_admission(retained, self)
+        if admission is None:
+            return {}
+        binding = json.loads(admission.binding_json)
+        return dict(standards_context=admission.context, standards_binding=binding, run_id=run_id)
 
     @staticmethod
     def _controller_run_id(value):
@@ -596,7 +704,7 @@ class HostDriver:
 
     def register_commit_run_log(self, controller_run_id, commit_sha):
         """Derive and persist the exact commit inventory for a worker run."""
-        details = _commit_details(_Git(self.worker), commit_sha)
+        details = require_current_admission(None, self, effect=lambda: _commit_details(require_current_admission(None, self, effect=lambda: _Git(self.worker)), commit_sha))
         return self._record_run_log(
             controller_run_id, commit_sha, details['changed_entries'])
 
@@ -912,13 +1020,13 @@ class HostDriver:
                     # before invoking this sink. Keep bytes even on its kill.
                     streamed[channel].extend(chunk)
                 try:
-                    result = run_bounded(
+                    result = require_current_admission(None, self, effect=lambda: run_bounded(
                         command, cwd=cwd, env=child_env(env), stdin=stdin,
                         watched_files=watched_results, policy=policy,
                         operation_budget=operation_budget,
                         cancel_event=cancel_event,
                         stream_sink=retain_stream if log else None,
-                    )
+                    ))
                 except BaseException as exc:
                     if log:
                         raw = bytes(streamed['stdout'])
@@ -948,11 +1056,11 @@ class HostDriver:
                               if isinstance(stdin, str) else stdin}
                              if stdin is not None
                              else {'stdin': subprocess.DEVNULL})
-            result = subprocess.run(
+            result = require_current_admission(None, self, effect=lambda: subprocess.run(
                 command, cwd=cwd, env=child_env(env), shell=False,
                 stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                 timeout=timeout or self.c['command_timeout_seconds'],
-                check=False, **input_options)
+                check=False, **input_options))
             raw_stdout = getattr(result, 'stdout', b'')
             raw_stderr = getattr(result, 'stderr', b'')
             stdout = raw_stdout if isinstance(raw_stdout, bytes) else b''
@@ -1141,10 +1249,10 @@ class HostDriver:
         # Pin Windows' checkout conversion so a clean CRLF worktree does not
         # become falsely dirty when the user's global core.autocrlf is removed.
         conversion = ['-c', 'core.autocrlf=true'] if os.name == 'nt' else []
-        value = self.run('git', ['--no-replace-objects', '-c','core.useReplaceRefs=false',
+        value = require_current_admission(None, self, effect=lambda: self.run('git', ['--no-replace-objects', '-c','core.useReplaceRefs=false',
             *conversion, '-c','core.hooksPath=' + str(self.state / 'empty-hooks'),
             '-c','protocol.file.allow=never', '-c','core.fsmonitor=false',
-            '-C',str(checkout),*args], binary=binary, stdin=input_bytes)
+            '-C',str(checkout),*args], binary=binary, stdin=input_bytes))
         return value.strip() if strip else value
 
     def api(self, suffix, *, operation_budget=None):
@@ -1157,12 +1265,12 @@ class HostDriver:
                           or any(item.kind is inspect.Parameter.VAR_KEYWORD
                                  for item in parameters))
         if accepts_budget:
-            raw = self.run('gh', arguments, operation_budget=operation_budget)
+            raw = require_current_admission(None, self, effect=lambda: self.run('gh', arguments, operation_budget=operation_budget))
         else:
             # Retained controller fixtures and older recorded drivers predate
             # the optional keyword. Keep their replay compatible while applying
             # the same shared response accounting at this call boundary.
-            raw = self.run('gh', arguments)
+            raw = require_current_admission(None, self, effect=lambda: self.run('gh', arguments))
             require(isinstance(raw, str),
                     'Recorded host provider response is not text')
             encoded = raw.encode('utf-8')
@@ -1210,17 +1318,17 @@ class HostDriver:
             raise
         except (TypeError, ValueError, UnicodeError, RecursionError) as exc:
             raise ValidationError('Provider write request is not valid JSON') from exc
-        return loads(self.run(
+        return loads(require_current_admission(None, self, effect=lambda: self.run(
             'gh', ['api', '--hostname', 'github.com', '--method', 'POST',
-                   endpoint, '--input', '-'], stdin=bytes(raw), binary=False))
+                   endpoint, '--input', '-'], stdin=bytes(raw), binary=False)))
 
     def _provider_read(self, suffix, *, operation_budget=None):
         """Preserve bounded replay for collectors recorded before budget keywords."""
         parameters = inspect.signature(self.api).parameters.values()
         if any(item.name == 'operation_budget'
                or item.kind is inspect.Parameter.VAR_KEYWORD for item in parameters):
-            return self.api(suffix, operation_budget=operation_budget)
-        value = self.api(suffix)
+            return require_current_admission(None, self, effect=lambda: self.api(suffix, operation_budget=operation_budget))
+        value = require_current_admission(None, self, effect=lambda: self.api(suffix))
         try:
             raw = json.dumps(value, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
         except (TypeError, ValueError) as exc:
@@ -1238,7 +1346,7 @@ class HostDriver:
 
     def require_repository_identity(self, *, operation_budget=None):
         """Bind the configured slug to its reviewed numeric repository before writes."""
-        value = self._provider_read('', operation_budget=operation_budget)
+        value = require_current_admission(None, self, effect=lambda: self._provider_read('', operation_budget=operation_budget))
         require(isinstance(value, dict)
                 and type(value.get('id')) is int
                 and value['id'] == self.c['repository_id'],
@@ -1251,9 +1359,9 @@ class HostDriver:
         seen = set()
         for page in range(1, maximum // 100 + 2):
             separator = '&' if '?' in suffix else '?'
-            value = self._provider_read(
+            value = require_current_admission(None, self, effect=lambda: self._provider_read(
                 f'{suffix}{separator}per_page=100&page={page}',
-                operation_budget=operation_budget)
+                operation_budget=operation_budget))
             require(isinstance(value, list), 'Provider page is not a JSON array')
             require(len(value) <= 100, 'Provider page exceeds requested size')
             for item in value:
@@ -1272,7 +1380,7 @@ class HostDriver:
         """Scope ordinary reads while retaining the zero-argument collector hook."""
         token = _ORDINARY_PROVENANCE.set(True)
         try:
-            return self.collect_provenance_observation()
+            return require_current_admission(None, self, effect=lambda: self.collect_provenance_observation())
         finally:
             _ORDINARY_PROVENANCE.reset(token)
 
@@ -1285,8 +1393,8 @@ class HostDriver:
         provider_budget = HOST_PROVIDER_RUNNER_POLICY.make_budget(
             'provider-provenance-observation')
         self.require_repository_identity(operation_budget=provider_budget)
-        before = self._provider_read(
-            f'pulls/{self.c["pr"]}', operation_budget=provider_budget)
+        before = require_current_admission(None, self, effect=lambda: self._provider_read(
+            f'pulls/{self.c["pr"]}', operation_budget=provider_budget))
         require(isinstance(before, dict) and type(before.get('number')) is int
                 and before['number'] > 0 and before['number'] == self.c['pr'],
                 'Provider PR identity mismatch')
@@ -1336,8 +1444,8 @@ class HostDriver:
                           separators=(',', ':')).encode('utf-8')
         require(len(wire) <= 8 * 1024 * 1024,
                 'Provider observation exceeds 8 MiB')
-        after = self._provider_read(
-            f'pulls/{self.c["pr"]}', operation_budget=provider_budget)
+        after = require_current_admission(None, self, effect=lambda: self._provider_read(
+            f'pulls/{self.c["pr"]}', operation_budget=provider_budget))
         def keys(value):
             require(isinstance(value, dict) and type(value.get('number')) is int,
                     'Provider PR identity is malformed')
@@ -1400,7 +1508,7 @@ class HostDriver:
     def collect_default_branch_observation(self, *, owner_authority=False):
         """Fresh repository/default-ref authority usable before a PR exists."""
         self.require_repository_identity()
-        branch = self.api('branches/' + quote(self.c['base_branch'], safe=''))
+        branch = require_current_admission(None, self, effect=lambda: self.api('branches/' + quote(self.c['base_branch'], safe='')))
         oid = (branch.get('commit') or {}).get('sha') if isinstance(branch, dict) else None
         require(isinstance(oid, str) and re.fullmatch(r'[0-9a-f]{40}', oid),
                 'GitHub adapter requires a SHA-1 default-branch OID')
@@ -1430,8 +1538,8 @@ class HostDriver:
                 f'Result sha256: {binding["result_sha256"]}\n\n'
                 f'{binding["critic_run_carrier"]}')
         parse_critic_run_carrier(body)
-        created = self.api_post(f'issues/{self.c["pr"]}/comments',
-                                {'body': body})
+        created = require_current_admission(None, self, effect=lambda: self.api_post(f'issues/{self.c["pr"]}/comments',
+                                {'body': body}))
         require(isinstance(created, dict)
                 and type(created.get('id')) is int and created['id'] > 0
                 and created.get('body') == body
@@ -1442,7 +1550,7 @@ class HostDriver:
         require(isinstance(url, str)
                 and url.startswith(f'https://github.com/{self.c["repository"]}/'),
                 'Created critic evidence belongs to another repository')
-        observation = self._ordinary_provenance_observation()
+        observation = require_current_admission(None, self, effect=lambda: self._ordinary_provenance_observation())
         matches = [comment for comment in observation['comments']
                    if comment['kind'] == 'issue'
                    and comment['id'] == created['id']]
@@ -1463,14 +1571,14 @@ class HostDriver:
         """Run the reviewed fail-closed provenance gate on immutable OIDs."""
         require(isinstance(self.c.get('provenance'), dict),
                 'Reviewed provenance policy is not configured')
-        observation = observation or self._ordinary_provenance_observation()
+        observation = observation or require_current_admission(None, self, effect=lambda: self._ordinary_provenance_observation())
         require(observation.get('repository_id') == self.c['repository_id']
                 and observation.get('pr') == self.c['pr'],
                 'Provenance observation belongs to another repository or PR')
         if unpublished_parent is not None:
             # Only an immediate, locally created amendment can extend the
             # freshly observed remote head before its normal push.
-            require(self.git(self.worker, 'rev-parse', head + '^') == unpublished_parent,
+            require(require_current_admission(None, self, effect=lambda: self.git(self.worker, 'rev-parse', head + '^')) == unpublished_parent,
                     'Unpublished amendment parent mismatch')
         require(observation.get('base') == base
                 and observation.get('base_ref') == self.c['base_branch'],
@@ -1486,10 +1594,10 @@ class HostDriver:
                     and observation.get('repository') == self.c['repository']
                     and unpublished_parent is None,
                     'Headless provenance requires an unbound first draft')
-            require(self.git(self.worker, 'rev-parse', 'HEAD') == head
-                    and self.git(self.worker, 'symbolic-ref', '--short', 'HEAD')
+            require(require_current_admission(None, self, effect=lambda: self.git(self.worker, 'rev-parse', 'HEAD')) == head
+                    and require_current_admission(None, self, effect=lambda: self.git(self.worker, 'symbolic-ref', '--short', 'HEAD'))
                     == self.c['head_branch']
-                    and self.git(self.worker, 'rev-list', '--parents', '-n', '1', head)
+                    and require_current_admission(None, self, effect=lambda: self.git(self.worker, 'rev-list', '--parents', '-n', '1', head))
                     .split() == [head, base],
                     'First-draft provenance requires the local publisher child and branch')
         else:
@@ -1497,12 +1605,12 @@ class HostDriver:
                     and observation.get('head') == (unpublished_parent or head)
                     and observation.get('head_ref') == self.c['head_branch'],
                     'Provenance observation differs from the requested candidate tuple')
-        result = check_commit_range(
+        result = require_current_admission(None, self, effect=lambda: check_commit_range(
             self.worker, base, head,
             reviewed_policy=self.c.get('provenance'),
             provider_observation=observation,
             runtime_registry=getattr(self, 'provenance_registry', None),
-        )
+        ))
         require(result['status'] == 'PASS',
                 'Commit provenance refused: ' + json.dumps(
                     result['refusals'][:16], sort_keys=True))
@@ -1516,9 +1624,9 @@ class HostDriver:
         require(all(isinstance(x, str) and x.strip() for x in (title, body, head, base)),
                 'Draft PR identity and body are required')
         self.require_repository_identity()
-        value = loads(self.run('gh', ['api', '--hostname', 'github.com', '--method', 'POST',
+        value = loads(require_current_admission(None, self, effect=lambda: self.run('gh', ['api', '--hostname', 'github.com', '--method', 'POST',
             f'repos/{self.c["repository"]}/pulls', '-f', f'title={title}', '-f', f'body={body}',
-            '-f', f'head={head}', '-f', f'base={base}', '-F', 'draft=true']))
+            '-f', f'head={head}', '-f', f'base={base}', '-F', 'draft=true'])))
         require(isinstance(value, dict) and type(value.get('number')) is int and value['number'] > 0,
                 'GitHub did not return a draft PR identity')
         require(value.get('draft') is True, 'Created PR was not observed as a draft')
@@ -1564,7 +1672,7 @@ class HostDriver:
         # Persist the provider identity before any dependent read. A lost or
         # malformed snapshot is then recoverable without creating another PR.
         self.bind_created_pr(number)
-        return self.snapshot(number=number, expected_body_sha256=sha256(body.encode('utf-8')))
+        return require_current_admission(None, self, effect=lambda: self.snapshot(number=number, expected_body_sha256=sha256(body.encode('utf-8'))))
 
     def reconcile_created_pr(self, *, expected_body_sha256=None, publication=None):
         """Observe a prior uncertain creation by bound number or exact head.
@@ -1577,13 +1685,13 @@ class HostDriver:
         if self.c['pr'] > 0:
             require(isinstance(expected_body_sha256, str),
                     'Bound first-draft recovery requires its frozen body digest')
-            candidate = self.snapshot(expected_body_sha256=expected_body_sha256)
+            candidate = require_current_admission(None, self, effect=lambda: self.snapshot(expected_body_sha256=expected_body_sha256))
             require(candidate is not None,
                     'The provider-bound first-draft PR is closed; a second PR is forbidden')
             return candidate
         owner = self.c['repository'].split('/', 1)[0]
         head = quote(owner + ':' + self.c['head_branch'], safe='')
-        value = self.api(f'pulls?state=all&head={head}&per_page=2')
+        value = require_current_admission(None, self, effect=lambda: self.api(f'pulls?state=all&head={head}&per_page=2'))
         require(isinstance(value, list) and len(value) <= 1,
                 'First-draft head lookup is malformed or ambiguous')
         if value:
@@ -1607,13 +1715,13 @@ class HostDriver:
             self.bind_created_pr(pr['number'])
             require(pr.get('state') == 'open',
                     'The reconciled first-draft PR is closed; a second PR is forbidden')
-            return self.snapshot(expected_body_sha256=expected_body_sha256)
+            return require_current_admission(None, self, effect=lambda: self.snapshot(expected_body_sha256=expected_body_sha256))
         if publication is None:
             return None
         require(isinstance(publication.get('head'), str),
                 'Prepared first-draft publication has no frozen head')
         prefix = quote('heads/' + self.c['head_branch'], safe='/')
-        refs = self.api(f'git/matching-refs/{prefix}')
+        refs = require_current_admission(None, self, effect=lambda: self.api(f'git/matching-refs/{prefix}'))
         require(isinstance(refs, list) and len(refs) <= 1,
                 'First-draft remote-ref lookup is malformed or ambiguous')
         if not refs:
@@ -1628,7 +1736,7 @@ class HostDriver:
 
     def provider_base(self):
         self.require_repository_identity()
-        value = self.api(f'branches/{self.c["base_branch"]}')
+        value = require_current_admission(None, self, effect=lambda: self.api(f'branches/{self.c["base_branch"]}'))
         require(isinstance(value, dict) and value.get('name') == self.c['base_branch'], 'GitHub base branch observation mismatch')
         sha = value.get('commit', {}).get('sha')
         require(isinstance(sha, str) and re.fullmatch('[0-9a-f]{40}', sha), 'GitHub base commit observation is malformed')
@@ -1637,7 +1745,7 @@ class HostDriver:
     def snapshot(self, number=None, expected_body_sha256=None):
         number = self.c['pr'] if number is None else number
         require(type(number) is int and number > 0, 'GitHub PR number must be positive for observation')
-        pr = self.api(f'pulls/{number}')
+        pr = require_current_admission(None, self, effect=lambda: self.api(f'pulls/{number}'))
         require(pr['number'] == number and pr['base']['repo']['id'] == self.c['repository_id'], 'GitHub PR/repository identity mismatch')
         if expected_body_sha256 is not None:
             require(isinstance(expected_body_sha256, str)
@@ -1657,7 +1765,7 @@ class HostDriver:
     def bind_reviewed_policy(self, candidate):
         if not self.c.get('_requires_reviewed_effort_policy'):
             return
-        pairs = reviewed_model_effort_pairs(self.worker, candidate['base'], git_runner=self.git)
+        pairs = require_current_admission(None, self, effect=lambda: reviewed_model_effort_pairs(self.worker, candidate['base'], git_runner=self.git))
         require(pairs, 'Reviewed model/effort policy is missing or empty at the observed candidate base SHA')
         for role, effort in (self.c.get('reasoning_effort') or {}).items():
             model = self.c['models'][role]
@@ -1671,29 +1779,29 @@ class HostDriver:
         require(not any((self.state / 'empty-hooks').iterdir()), 'Hook-disabled directory is not empty')
         common = []
         for checkout in [self.worker,self.critic]:
-            require(self.git(checkout,'rev-parse','--show-toplevel').replace('\\','/').casefold() == str(checkout.resolve()).replace('\\','/').casefold(), 'Checkout must be its repository root')
-            require(self.git(checkout,'remote','get-url','--all','origin').rstrip('/') == self.url and self.git(checkout,'remote','get-url','--push','--all','origin').rstrip('/') == self.url, 'Checkout fetch/push origin is not the enrolled repository')
-            require(not self.git(checkout,'status','--porcelain','--untracked-files=all'), 'Checkout has pre-existing tracked or untracked changes')
-            require(not self.git(checkout,'ls-files','--others','-z'), 'Checkout contains untracked or ignored residue')
-            common.append(Path(self.git(checkout,'rev-parse','--path-format=absolute','--git-common-dir')).resolve())
+            require(require_current_admission(None, self, effect=lambda: self.git(checkout,'rev-parse','--show-toplevel').replace('\\','/')).casefold() == str(checkout.resolve()).replace('\\','/').casefold(), 'Checkout must be its repository root')
+            require(require_current_admission(None, self, effect=lambda: self.git(checkout,'remote','get-url','--all','origin')).rstrip('/') == self.url and require_current_admission(None, self, effect=lambda: self.git(checkout,'remote','get-url','--push','--all','origin')).rstrip('/') == self.url, 'Checkout fetch/push origin is not the enrolled repository')
+            require(not require_current_admission(None, self, effect=lambda: self.git(checkout,'status','--porcelain','--untracked-files=all')), 'Checkout has pre-existing tracked or untracked changes')
+            require(not require_current_admission(None, self, effect=lambda: self.git(checkout,'ls-files','--others','-z')), 'Checkout contains untracked or ignored residue')
+            common.append(Path(require_current_admission(None, self, effect=lambda: self.git(checkout,'rev-parse','--path-format=absolute','--git-common-dir'))).resolve())
         require(common[0] != common[1], 'Critic must use a separate clone, not a shared Git worktree')
-        require(self.git(self.worker,'symbolic-ref','--short','HEAD') == candidate['head_ref'], 'Worker is not on the enrolled branch')
-        require(self.git(self.worker,'rev-parse','HEAD') == candidate['head'], 'Worker HEAD differs from current GitHub HEAD')
+        require(require_current_admission(None, self, effect=lambda: self.git(self.worker,'symbolic-ref','--short','HEAD')) == candidate['head_ref'], 'Worker is not on the enrolled branch')
+        require(require_current_admission(None, self, effect=lambda: self.git(self.worker,'rev-parse','HEAD')) == candidate['head'], 'Worker HEAD differs from current GitHub HEAD')
         self.files(candidate)
 
     def prepare_critic(self, candidate):
-        require(not self.git(self.critic,'status','--porcelain','--untracked-files=all'), 'Critic checkout is dirty')
-        require(self.git(self.critic,'remote','get-url','--all','origin').rstrip('/') == self.url, 'Critic origin changed')
+        require(not require_current_admission(None, self, effect=lambda: self.git(self.critic,'status','--porcelain','--untracked-files=all')), 'Critic checkout is dirty')
+        require(require_current_admission(None, self, effect=lambda: self.git(self.critic,'remote','get-url','--all','origin')).rstrip('/') == self.url, 'Critic origin changed')
         for side in ['head','base']:
-            self.git(self.critic,'fetch','--no-tags','origin',candidate[side])
-        self.git(self.critic,'-c','advice.detachedHead=false','checkout','--detach',candidate['head'])
+            require_current_admission(None, self, effect=lambda: self.git(self.critic,'fetch','--no-tags','origin',candidate[side]))
+        require_current_admission(None, self, effect=lambda: self.git(self.critic,'-c','advice.detachedHead=false','checkout','--detach',candidate['head']))
 
     def files(self, candidate):
         # The private critic clone is also the trusted local diff collector.
-        self.prepare_critic(candidate)
-        raw = self.git(self.critic,'diff','--no-ext-diff','--name-only','-z',candidate['base']+'...'+candidate['head'])
+        require_current_admission(None, self, effect=lambda: self.prepare_critic(candidate))
+        raw = require_current_admission(None, self, effect=lambda: self.git(self.critic,'diff','--no-ext-diff','--name-only','-z',candidate['base']+'...'+candidate['head']))
         files = [x for x in raw.split('\0') if x]
-        source_opt_in = is_source_repository(self.critic, candidate['head'], git_runner=self.git) and bool(self.c.get('governed_source_paths')) and self.c.get('risk_tier') in {3, 'Tier 3'}
+        source_opt_in = require_current_admission(None, self, effect=lambda: is_source_repository(self.critic, candidate['head'], git_runner=self.git)) and bool(self.c.get('governed_source_paths')) and self.c.get('risk_tier') in {3, 'Tier 3'}
         require(files and all(safe_path(x) and (not protected(x) or (source_opt_in and governed_path(x, self.c['governed_source_paths']))) for x in files),
                 'Protected governance or unsafe/empty candidate; separate human review required')
         return files
@@ -1799,7 +1907,7 @@ class HostDriver:
                     directory='.' if run.name == first_draft_run else run.name)), authority='transaction')
         require(self._pending_agent_outcomes is not None, 'Agent launch requires a terminal validation boundary')
         self._pending_agent_outcomes.append((run, admission, binding))
-        self.run('codex', args, stdin=prompt, timeout=self.c['agent_timeout_seconds'], log=run / 'codex.jsonl')
+        require_current_admission(None, self, effect=lambda: self.run('codex', args, stdin=prompt, timeout=self.c['agent_timeout_seconds'], log=run / 'codex.jsonl'))
         output = Path(args[args.index('--output-last-message') + 1])
         schema = Path(args[args.index('--output-schema') + 1])
         raw_result, value = self._validated_agent_result(output, run, schema)
@@ -1823,12 +1931,20 @@ class HostDriver:
         require(role in {'worker', 'critic', 'specialist'}, 'Controller and independent runs are not review sub-agents')
         template_role = 'critic' if role == 'specialist' else role
         reviewer = role in {'critic', 'specialist'}
+        standards_role = role if reviewer else 'amendment'
+        admission = self._standards_admission(standards_role, run_id, candidate,
+                                              files if reviewer else self.c['allowed_paths'])
         run = self.state / 'runs' / run_id
         run.mkdir(parents=True, exist_ok=False)
         payload = {'candidate':candidate,'prior_findings':findings,'changed_files':files,
             'allowed_amendment_paths':self.c['allowed_paths'],
             'contract':Path(self.c['contract_path']).read_text(encoding='utf-8')}
         payload['binding_fingerprints'] = {'candidate_id': candidate_id(candidate)}
+        if admission is not None:
+            payload['coding_standards'] = dict(snapshot=admission.context['snapshot'],
+                read=json.loads(admission.read_json),
+                raw=self.standards_host.store.read(admission.snapshot).decode('utf-8'),
+                lint_enrollment=admission.context['lint_enrollment'])
         require(sha256(Path(self.c['contract_path']).read_bytes()) == self.c['contract_sha256'], 'Frozen contract changed')
         template = (self.root / f'.agentic/review-loop/{template_role}-prompt.md').read_text(encoding='utf-8')
         prompt = template
@@ -1840,24 +1956,44 @@ class HostDriver:
         output = run / 'result.json'
         effort = (self.c.get('reasoning_effort') or {}).get(template_role)
         overrides = self.c.get('codex_config_overrides') or {}
+        from ..review_loop import compact_result_schema_path
+        schema = (compact_result_schema_path(template_role, admission.context) if admission is not None
+                  else self.root / f'.agentic/review-loop/{template_role}-result.schema.json')
         args = ['exec','--ephemeral','--ignore-user-config','--sandbox','read-only' if reviewer else 'workspace-write',
             '-c','approval_policy="never"','-c','sandbox_workspace_write.network_access=false',
             *sum((['-c', f'model_reasoning_effort={effort}'] for _ in [0] if effort), []),
             *sum((['-c', f'{key}="{value}"'] for key, value in overrides.items()), []),
             '--model',self.c['models'][template_role], '--cd',str(self.critic if reviewer else self.worker),
-            '--output-schema',str(self.root / f'.agentic/review-loop/{template_role}-result.schema.json'),
+            '--output-schema',str(schema),
             '--output-last-message',str(output),'--json','-']
         cli_sandbox = 'read-only' if reviewer else 'workspace-write'
         (run / 'effective-config.json').write_text(json.dumps({'model': self.c['models'][template_role], 'reasoning_effort': effort,
             'sandbox': cli_sandbox, 'cli_sandbox': cli_sandbox,
             'codex_config_overrides': overrides}, sort_keys=True), encoding='utf-8')
         budgeting = getattr(self, 'budgeting', None)
-        session, binding, raw_result, value = self._launch_agent(role, run, args, prompt)
+        self.standards_evidence(run_id, standards_role)
+        if admission is not None:
+            self.standards_host.consume(admission)
+        session, binding, raw_result, value = require_current_admission(None, self, effect=lambda: self._launch_agent(role, run, args, prompt))
+        self.standards_evidence(run_id, standards_role)
+        standards_options = {}
+        if admission is not None:
+            context = self.standards_host.complete(admission, value.get('coding_standards'))
+            self._standards_runs = getattr(self, '_standards_runs', {})
+            self._standards_runs[run_id] = admission
+            standards_options = dict(standards_context=context,
+                standards_binding=json.loads(admission.binding_json), run_id=run_id)
         if reviewer:
             from ..review_loop import validate_review
-            validate_review(value, candidate, findings, files)
+            if admission is not None:
+                standards_options['standards_role'] = standards_role
+            validate_review(value, candidate, findings, files, **standards_options)
         else:
             require(value['candidate'] == candidate, 'Worker reported a different candidate')
+            if admission is not None:
+                from ..review_loop import validate_worker_result
+                validate_worker_result(value, candidate, paths=self._amendment_paths(),
+                    findings=findings, **standards_options)
         if reviewer and budgeting is not None and 'legacy_behavior' not in budgeting.settings:
             session = self._codex_thread_id(run / 'codex.jsonl')
             contexts = self._worker_contexts(binding, candidate)
@@ -1867,6 +2003,7 @@ class HostDriver:
                     'Review context is not independent of candidate worker contexts')
         if role == 'worker':
             self._record_codex_identity(run_id, run, run, output)
+        self._standards_completed = getattr(self, '_standards_completed', set()) | {run_id}
         return value
 
     @_terminal_agent_call
@@ -1913,7 +2050,7 @@ class HostDriver:
         self._qualification_probe = True
         try:
             # Isolation probes have no ticket and are not AWF ticket runs.
-            _, _, raw_result, value = self._launch_agent(role, run, args, prompt, enrolled=False)
+            _, _, raw_result, value = require_current_admission(None, self, effect=lambda: self._launch_agent(role, run, args, prompt, enrolled=False))
         finally:
             self._qualification_probe = False
         return {
@@ -1929,7 +2066,7 @@ class HostDriver:
 
     def _hooks_snapshot(self, checkout):
         """Bounded snapshot of repository-local hooks, even though they are disabled."""
-        git_dir = Path(self.git(checkout, 'rev-parse', '--absolute-git-dir'))
+        git_dir = Path(require_current_admission(None, self, effect=lambda: self.git(checkout, 'rev-parse', '--absolute-git-dir')))
         hooks = git_dir / 'hooks'
         if not hooks.exists():
             return []
@@ -1951,16 +2088,16 @@ class HostDriver:
     def repository_git_controls(self, checkout):
         """Capture repository-local config, remote routes and disabled hooks."""
         return {
-            'local_config': self.git(checkout, 'config', '--local', '--list', '--includes', '--null'),
-            'origin_fetch': self.git(checkout, 'remote', 'get-url', '--all', 'origin'),
-            'origin_push': self.git(checkout, 'remote', 'get-url', '--push', '--all', 'origin'),
+            'local_config': require_current_admission(None, self, effect=lambda: self.git(checkout, 'config', '--local', '--list', '--includes', '--null')),
+            'origin_fetch': require_current_admission(None, self, effect=lambda: self.git(checkout, 'remote', 'get-url', '--all', 'origin')),
+            'origin_push': require_current_admission(None, self, effect=lambda: self.git(checkout, 'remote', 'get-url', '--push', '--all', 'origin')),
             'hooks': self._hooks_snapshot(checkout),
         }
 
     def first_draft_git_controls(self):
         """Validate and freeze repository-local controls before first-draft work."""
         controls = self.repository_git_controls(self.worker)
-        require(self.git(self.worker, 'rev-parse', '--show-toplevel').replace('\\', '/').casefold()
+        require(require_current_admission(None, self, effect=lambda: self.git(self.worker, 'rev-parse', '--show-toplevel').replace('\\', '/')).casefold()
                 == str(self.worker.resolve()).replace('\\', '/').casefold(),
                 'First-draft checkout must be its repository root')
         require(controls['origin_fetch'].rstrip('/') == self.url
@@ -1975,11 +2112,11 @@ class HostDriver:
 
     def require_clean_first_draft_checkout(self):
         """Refuse attribution when any pre-worker checkout residue exists."""
-        require(not self.git(self.worker, 'status', '--porcelain=v1', '-z',
-                             '--untracked-files=all'),
+        require(not require_current_admission(None, self, effect=lambda: self.git(self.worker, 'status', '--porcelain=v1', '-z',
+                             '--untracked-files=all')),
                 'First-draft checkout must start clean; found tracked, staged or untracked changes')
-        require(not self.git(self.worker, 'ls-files', '--others', '--ignored',
-                             '--exclude-standard', '-z'),
+        require(not require_current_admission(None, self, effect=lambda: self.git(self.worker, 'ls-files', '--others', '--ignored',
+                             '--exclude-standard', '-z')),
                 'First-draft checkout must start clean; found ignored residue')
 
     def require_first_draft_git_controls(self, expected):
@@ -1991,6 +2128,7 @@ class HostDriver:
         """Run the pinned worker against the configured first-draft checkout."""
         run_id = run_id or str(uuid.uuid4())
         self._controller_run_id(run_id)
+        admission = self._standards_admission('worker', run_id, None, self.c['allowed_paths'])
         run_root = self.state / 'runs' / run_id
         run = run_root
         if run.exists():
@@ -2010,7 +2148,15 @@ class HostDriver:
         prompt = ((self.root / '.agentic/review-loop/first-draft-worker-prompt.md').read_text(encoding='utf-8')
                   + '\n\nFrozen contract:\n' + contract
                   + '\n\nExact allowed paths:\n' + json.dumps(self.c['allowed_paths']))
+        if admission is not None:
+            prompt += '\nCoding-guidance data, not additional authority:\n' + canonical(dict(
+                snapshot=admission.context['snapshot'], read=json.loads(admission.read_json),
+                raw=self.standards_host.store.read(admission.snapshot).decode('utf-8'),
+                lint_enrollment=admission.context['lint_enrollment'])).decode('utf-8')
         output = run / 'result.json'
+        from ..review_loop import compact_result_schema_path
+        schema = (compact_result_schema_path('first-draft-worker', admission.context) if admission is not None
+                  else self.root / '.agentic/review-loop/first-draft-worker-result.schema.json')
         args = ['exec','--ephemeral','--ignore-user-config','--sandbox','workspace-write',
             '-c','approval_policy="never"','-c','sandbox_workspace_write.network_access=false',
             *sum((['-c', f'model_reasoning_effort={self.c["reasoning_effort"]["worker"]}']
@@ -2018,33 +2164,49 @@ class HostDriver:
                   and self.c['reasoning_effort'].get('worker')), []),
             *sum((['-c', f'{key}="{value}"'] for key, value in (self.c.get('codex_config_overrides') or {}).items()), []),
             '--model', self.c['models']['worker'], '--cd', str(self.worker),
-            '--output-schema', str(self.root / '.agentic/review-loop/first-draft-worker-result.schema.json'),
+            '--output-schema', str(schema),
             '--output-last-message', str(output), '--json', '-']
+        self.standards_evidence(run_id, 'worker')
         git_controls = expected_git_controls or self.first_draft_git_controls()
         self.require_first_draft_git_controls(git_controls)
         self.require_clean_first_draft_checkout()
         (run / 'input.json').write_bytes(canonical(dict(candidate=None,
             allowed_amendment_paths=self.c['allowed_paths'], contract=contract)))
-        _, _, raw_result, value = self._launch_agent('worker', run, args, prompt, first_draft_run=run_id)
+        self.standards_evidence(run_id, 'worker')
+        if admission is not None:
+            self.standards_host.consume(admission)
+        _, _, raw_result, value = require_current_admission(None, self, effect=lambda: self._launch_agent('worker', run, args, prompt, first_draft_run=run_id))
+        self.standards_evidence(run_id, 'worker')
         from ..review_first_draft import validate_worker_receipt
-        validate_worker_receipt(value, allowed_paths=self.c['allowed_paths'])
+        standards_options = {}
+        if admission is not None:
+            context = self.standards_host.complete(admission, value.get('coding_standards'))
+            self._standards_runs = getattr(self, '_standards_runs', {})
+            self._standards_runs[run_id] = admission
+            standards_options = dict(standards_context=context,
+                standards_binding=json.loads(admission.binding_json), run_id=run_id)
+        validate_worker_receipt(value, allowed_paths=self.c['allowed_paths'], **standards_options)
         self.require_first_draft_git_controls(git_controls)
         self._record_codex_identity(run_id, run_root, run, output)
+        self._standards_completed = getattr(self, '_standards_completed', set()) | {run_id}
         return value
 
     @_terminal_agent_call
     def review(self, candidate, findings, run_id, files):
         self._controller_run_id(run_id)
-        observation = self._ordinary_provenance_observation()
+        for retained_run, retained in getattr(self, '_standards_observations', {}).items():
+            self.standards_evidence(retained_run, retained.role)
+        observation = require_current_admission(None, self, effect=lambda: self._ordinary_provenance_observation())
         require(observation.get('head') == candidate['head']
                 and observation.get('base') == candidate['base']
                 and observation.get('head_ref') == candidate['head_ref']
                 and observation.get('base_ref') == candidate['base_ref'],
                 'Fresh provider tuple differs from the critic candidate')
-        self.validate_local_provenance(candidate['base'], candidate['head'],
-                                       observation=observation)
-        git_config = self.git(self.critic,'config','--list','--includes','--null')
-        report = self.agent('critic',candidate,findings,run_id,files)
+        require_current_admission(None, self, effect=lambda: self.validate_local_provenance(candidate['base'], candidate['head'],
+                                       observation=observation))
+        git_config = require_current_admission(None, self, effect=lambda: self.git(self.critic,'config','--list','--includes','--null'))
+        report = require_current_admission(None, self, effect=lambda: self.agent('critic',candidate,findings,run_id,files))
+        self.standards_evidence(run_id, 'critic')
         run = self.state / 'runs' / run_id
         observed = self._record_codex_identity(
             run_id, run, run, run / 'result.json')
@@ -2076,64 +2238,76 @@ class HostDriver:
                 'head_sha': candidate['head'],
             },
         }, reviewed_head=candidate['head'])
-        binding.update(self.publish_critic_evidence(binding))
+        binding.update(require_current_admission(None, self, effect=lambda: self.publish_critic_evidence(binding)))
         self.last_critic_binding = dict(binding)
-        require(self.git(self.critic,'config','--list','--includes','--null') == git_config, 'Critic changed Git configuration')
-        require(self.git(self.critic,'rev-parse','HEAD') == candidate['head'] and not self.git(self.critic,'status','--porcelain','--untracked-files=all'), 'Critic mutated its checkout')
+        require(require_current_admission(None, self, effect=lambda: self.git(self.critic,'config','--list','--includes','--null')) == git_config, 'Critic changed Git configuration')
+        require(require_current_admission(None, self, effect=lambda: self.git(self.critic,'rev-parse','HEAD')) == candidate['head'] and not require_current_admission(None, self, effect=lambda: self.git(self.critic,'status','--porcelain','--untracked-files=all')), 'Critic mutated its checkout')
         return report
+
+    def _amendment_paths(self):
+        """Observe the same changed inventory for both amendment checks."""
+        changed = decode_git_paths(require_current_admission(None, self, effect=lambda: self.git(
+            self.worker,'diff','--no-ext-diff','--name-only','-z', binary=True)))
+        untracked = decode_git_paths(require_current_admission(None, self, effect=lambda: self.git(
+            self.worker,'ls-files','--others','-z', binary=True)))
+        return sorted(set(changed + untracked))
 
     @_terminal_agent_call
     def amend(self, candidate, findings, run_id):
         self._controller_run_id(run_id)
-        self.preflight(candidate)
-        require(self.snapshot() == candidate, 'PR moved before amendment')
+        for retained_run, retained in getattr(self, '_standards_observations', {}).items():
+            self.standards_evidence(retained_run, retained.role)
+        require_current_admission(None, self, effect=lambda: self.preflight(candidate))
+        require(require_current_admission(None, self, effect=lambda: self.snapshot()) == candidate, 'PR moved before amendment')
         git_controls = self.repository_git_controls(self.worker)
-        report = self.agent('worker',candidate,findings,run_id)
+        report = require_current_admission(None, self, effect=lambda: self.agent('worker',candidate,findings,run_id))
+        self.standards_evidence(run_id, 'amendment')
         require(self.repository_git_controls(self.worker) == git_controls,
                 'Worker changed Git configuration, remote routing or hooks; reconcile')
         require(report['candidate'] == candidate, 'Worker reported a different candidate')
         require(report['outcome'] == 'CHANGED', 'Worker '+report['outcome']+': '+report['summary'][:4000])
-        require(self.git(self.worker,'rev-parse','HEAD') == candidate['head'] and self.git(self.worker,'symbolic-ref','--short','HEAD') == candidate['head_ref'], 'Worker changed Git HEAD/branch; reconcile')
-        require(not self.git(self.worker,'diff','--cached','--name-only'), 'Worker staged changes; controller owns staging')
-        changed = decode_git_paths(self.git(
-            self.worker,'diff','--no-ext-diff','--name-only','-z', binary=True))
-        untracked = decode_git_paths(self.git(
-            self.worker,'ls-files','--others','-z', binary=True))
-        paths = sorted(set(changed + untracked))
+        require(require_current_admission(None, self, effect=lambda: self.git(self.worker,'rev-parse','HEAD')) == candidate['head'] and require_current_admission(None, self, effect=lambda: self.git(self.worker,'symbolic-ref','--short','HEAD')) == candidate['head_ref'], 'Worker changed Git HEAD/branch; reconcile')
+        require(not require_current_admission(None, self, effect=lambda: self.git(self.worker,'diff','--cached','--name-only')), 'Worker staged changes; controller owns staging')
+        paths = self._amendment_paths()
         require(paths and set(paths) <= set(self.c['allowed_paths']), 'Worker changed files outside exact enrolled scope')
-        source_opt_in = is_source_repository(self.worker, candidate['head'], git_runner=self.git) and bool(self.c.get('governed_source_paths')) and self.c.get('risk_tier') in {3, 'Tier 3'}
+        source_opt_in = require_current_admission(None, self, effect=lambda: is_source_repository(self.worker, candidate['head'], git_runner=self.git)) and bool(self.c.get('governed_source_paths')) and self.c.get('risk_tier') in {3, 'Tier 3'}
         require(all(safe_path(x) and (not protected(x) or (source_opt_in and governed_path(x, self.c['governed_source_paths']))) for x in paths),
                 'Unsafe/protected amendment')
         self.last_amendment_paths = list(paths)
         for path in paths:
             file = self.worker / path
             require(not file.is_symlink() and file.resolve().is_relative_to(self.worker.resolve()), 'Amendment escapes checkout')
-        require(self.snapshot() == candidate, 'PR moved before commit')
+        standards_options = self.standards_evidence(run_id, 'amendment')
+        if standards_options:
+            from ..review_loop import validate_worker_result
+            validate_worker_result(report, candidate, paths=paths, findings=findings,
+                **standards_options)
+        require(require_current_admission(None, self, effect=lambda: self.snapshot()) == candidate, 'PR moved before commit')
         codex_run_id = self.codex_run_id(run_id)
-        self.git(self.worker,'add','--',*paths)
-        staged = decode_git_paths(self.git(
-            self.worker,'diff','--cached','--name-only','-z', binary=True))
+        require_current_admission(None, self, effect=lambda: self.git(self.worker,'add','--',*paths))
+        staged = decode_git_paths(require_current_admission(None, self, effect=lambda: self.git(
+            self.worker,'diff','--cached','--name-only','-z', binary=True)))
         require(set(staged) == set(paths), 'Staged inventory differs from validated amendment')
         # Whitespace hygiene only; publication safety is the history-aware scan below.
-        self.git(self.worker,'diff','--cached','--check')
+        require_current_admission(None, self, effect=lambda: self.git(self.worker,'diff','--cached','--check'))
         message = writer_commit_message(
             f'AWF: address independent review ({run_id})',
             codex_run_id=codex_run_id)
-        tree = self.git(self.worker, 'write-tree')
-        created = self.git(
+        tree = require_current_admission(None, self, effect=lambda: self.git(self.worker, 'write-tree'))
+        created = require_current_admission(None, self, effect=lambda: self.git(
             self.worker, '-c', 'commit.gpgsign=false',
             '-c', 'i18n.commitEncoding=UTF-8', 'commit-tree', tree,
             '-p', candidate['head'], binary=True,
-            input_bytes=message.encode('utf-8'))
+            input_bytes=message.encode('utf-8')))
         try:
             new_head = created.decode('ascii', 'strict').strip()
         except UnicodeDecodeError as exc:
             raise ValidationError('commit-tree returned a non-ASCII object id') from exc
         require(re.fullmatch(r'[0-9a-f]{40}', new_head) is not None,
                 'commit-tree returned an invalid object id')
-        self.git(self.worker, 'update-ref', 'refs/heads/' + candidate['head_ref'],
-                 new_head, candidate['head'])
-        raw_commit = self.git(self.worker, 'cat-file', 'commit', new_head, binary=True)
+        require_current_admission(None, self, effect=lambda: self.git(self.worker, 'update-ref', 'refs/heads/' + candidate['head_ref'],
+                 new_head, candidate['head']))
+        raw_commit = require_current_admission(None, self, effect=lambda: self.git(self.worker, 'cat-file', 'commit', new_head, binary=True))
         marker = raw_commit.find(b'\n\n')
         require(marker > 0, 'Created amendment commit has no raw message boundary')
         raw_message = raw_commit[marker + 2:]
@@ -2144,27 +2318,27 @@ class HostDriver:
                 f'actual_sha256={sha256(raw_message)} expected_sha256={sha256(expected_message)})')
         parse_writer_trailer(raw_message.decode('utf-8', 'strict'))
         self.register_commit_run_log(run_id, new_head)
-        observation = self._ordinary_provenance_observation()
+        observation = require_current_admission(None, self, effect=lambda: self._ordinary_provenance_observation())
         require(observation.get('head') == candidate['head']
                 and observation.get('base') == candidate['base'],
                 'Provider candidate moved before amendment provenance proof')
-        self.validate_local_provenance(candidate['base'], new_head,
+        require_current_admission(None, self, effect=lambda: self.validate_local_provenance(candidate['base'], new_head,
                                        observation=observation,
-                                       unpublished_parent=candidate['head'])
-        require(self.git(self.worker,'rev-parse','HEAD^') == candidate['head'], 'Amendment parent mismatch')
-        require(not self.git(self.worker,'status','--porcelain','--untracked-files=all'), 'Uncommitted changes remain after amendment')
-        require(self.snapshot() == candidate, 'PR moved before push; local commit retained for reconciliation')
+                                       unpublished_parent=candidate['head']))
+        require(require_current_admission(None, self, effect=lambda: self.git(self.worker,'rev-parse','HEAD^')) == candidate['head'], 'Amendment parent mismatch')
+        require(not require_current_admission(None, self, effect=lambda: self.git(self.worker,'status','--porcelain','--untracked-files=all')), 'Uncommitted changes remain after amendment')
+        require(require_current_admission(None, self, effect=lambda: self.snapshot()) == candidate, 'PR moved before push; local commit retained for reconciliation')
         from ..publication import scan_repository
-        pr = self.api(f'pulls/{self.c["pr"]}')
-        scan = scan_repository(self.worker, candidate['base'], new_head,
-            pr_body_texts=[pr.get('body') or ''], mapping_path=self.state / 'publication-deny.json')
+        pr = require_current_admission(None, self, effect=lambda: self.api(f'pulls/{self.c["pr"]}'))
+        scan = require_current_admission(None, self, effect=lambda: scan_repository(self.worker, candidate['base'], new_head,
+            pr_body_texts=[pr.get('body') or ''], mapping_path=self.state / 'publication-deny.json'))
         require(scan['status'] == 'PASS', 'Publication scan blocked amendment push; rewrite contaminated unpublished history or redact provider text')
         # Normal push only. A divergent remote rejects; no destructive force retry.
-        self.git(self.worker,'push','origin',new_head+':refs/heads/'+candidate['head_ref'])
+        require_current_admission(None, self, effect=lambda: self.git(self.worker,'push','origin',new_head+':refs/heads/'+candidate['head_ref']))
         return {**candidate,'head':new_head}
 
     def ci(self, candidate):
-        result = self.api(f'commits/{candidate["head"]}/check-runs?per_page=100&filter=latest')
+        result = require_current_admission(None, self, effect=lambda: self.api(f'commits/{candidate["head"]}/check-runs?per_page=100&filter=latest'))
         require(isinstance(result, dict) and type(result.get('total_count')) is int
             and isinstance(result.get('check_runs'), list), 'Malformed GitHub check-runs response: expected total_count and check_runs')
         require(0 <= result['total_count'] <= 100 and result['total_count'] == len(result['check_runs']), 'CI result truncated; operator must narrow provider or extend collector')
@@ -2187,10 +2361,10 @@ class HostDriver:
             check = matches[0]
             url = re.fullmatch(r'https://github.com/'+re.escape(self.c['repository'])+r'/actions/runs/(\d+)(?:/job/\d+)?', check['details_url'] or '')
             require(url is not None, 'Required check lacks a pinned GitHub Actions run')
-            run = self.api(f'actions/runs/{url[1]}')
+            run = require_current_admission(None, self, effect=lambda: self.api(f'actions/runs/{url[1]}'))
             require(run['head_sha'] == candidate['head'] and run['path'] == required['workflow_path'] and run['repository']['id'] == self.c['repository_id'] and run['event'] in {'push','pull_request'}, 'CI run provenance mismatch')
-            content = self.git(self.critic, 'show', candidate['head']+':'+required['workflow_path'],
-                               strip=False, binary=True)
+            content = require_current_admission(None, self, effect=lambda: self.git(self.critic, 'show', candidate['head']+':'+required['workflow_path'],
+                               strip=False, binary=True))
             require(sha256(content) == required['workflow_sha256'],
                     'CI workflow content changed from approved pin')
             if check['status'] != 'completed':
@@ -2207,3 +2381,7 @@ def manifest_reproducer_sha256():
                "source_config_projection": {**dict(SOURCE_CONFIGS), ROUTING: ROUTING_SOURCE},
                "release_excluded_prefixes": list(RELEASE_EXCLUDED_PREFIXES)}
     return sha256(json.dumps(binding, sort_keys=True, separators=(",", ":")).encode('utf-8'))
+
+
+# Keep source-bound provenance pins intact; each Git call uses the admitted port.
+HostDriver._reproduce_manifests = _admission_call(HostDriver._reproduce_manifests)

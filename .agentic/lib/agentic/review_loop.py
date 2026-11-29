@@ -1,5 +1,6 @@
 """Durable, bounded review cycle. No merge, Jira mutation or remote reporting."""
 from __future__ import annotations
+from .coding_standards_host import require_current_admission
 from contextlib import contextmanager
 from copy import deepcopy
 import json
@@ -9,7 +10,7 @@ import sqlite3
 import uuid
 
 from . import ValidationError
-from .canonical import now_text, timestamp, sha256
+from .canonical import canonical, now_text, timestamp, sha256
 from .interaction import loop_next_step, render_markdown
 from .safeio import Tree, render_diagnostic, require_record_bytes
 
@@ -253,8 +254,8 @@ class LoopStore:
 
 def enroll(store, config, snapshot, *, first_draft_run=False):
     initial = deepcopy(config.get('initial_findings', []))
-    validate_review({'candidate':snapshot,'verdict':'BLOCKED','reviewed_files':[],
-        'findings':initial,'summary':'Operator-adopted initial finding ledger'}, snapshot, [], [])
+    require_current_admission(None, None, effect=lambda: validate_review({'candidate':snapshot,'verdict':'BLOCKED','reviewed_files':[],
+        'findings':initial,'summary':'Operator-adopted initial finding ledger'}, snapshot, [], []))
     require(not legacy_run_quota(config) or not first_draft_run or config['max_agent_runs'] >= 1,
             'First-draft run cannot be charged against a zero agent-run budget')
     state = {'key': config['key'], 'owner': config['repository'] + ':' + snapshot['head_ref'],
@@ -328,11 +329,19 @@ def reserve_first_draft(store, config, *, git_controls=None):
     return state
 
 
-def record_first_draft_worker_receipt(store, config, receipt):
+def record_first_draft_worker_receipt(store, config, receipt, *, standards_context=None,
+                                     standards_binding=None, run_id=None):
     """Retain a validated worker result before any publisher Git mutation."""
     required = {'outcome', 'changes', 'tested_tree', 'ignored_untracked', 'summary'}
+    enabled = _compact_standards_enabled(standards_context)
+    if enabled:
+        required.add('coding_standards')
     require(isinstance(receipt, dict) and set(receipt) == required,
             'First-draft worker receipt is incomplete')
+    if enabled:
+        require_current_admission(standards_context, None, effect=lambda: _validate_compact_standards(receipt, standards_context, role='worker',
+            binding=standards_binding, run_id=run_id,
+            paths=[change['path'] for change in receipt['changes']]))
     key = f"{config.get('repository_id', str(config['key']).split(':', 1)[0])}:0"
     with store.lock():
         state = store.get(key)
@@ -647,8 +656,65 @@ def apply_cap_disposition(store, config, state, snapshot, disposition):
     return state
 
 
-def validate_review(report, candidate, prior, files):
-    require(isinstance(report, dict) and set(report) == {'candidate','verdict','reviewed_files','findings','summary'}, 'Invalid critic record')
+def _compact_standards_enabled(context):
+    """Do not load the optional policy module for an inactive compact record."""
+    if context is None:
+        return False
+    from .coding_standards import AcceptedState
+    if (not isinstance(context, dict)
+            or getattr(context.get('policy'), 'accepted_state', None) is not AcceptedState.ENABLED):
+        return False
+    from .gates import _enrolled_standards
+    return _enrolled_standards(context)
+
+
+def compact_result_schema_path(kind, standards_context=None):
+    """Select only a trusted runtime schema; inactive callers retain legacy bytes."""
+    require(kind in {'critic', 'worker', 'first-draft-worker'}, 'Invalid compact result kind')
+    suffix = '.standards' if _compact_standards_enabled(standards_context) else ''
+    return Path(__file__).resolve().parents[2] / 'review-loop' / (kind + '-result' + suffix + '.schema.json')
+
+
+def _validate_compact_standards(record, context, *, role, binding, run_id, paths,
+                                findings=()):
+    """Validate the exact enabled shape and its host sidecar; confer no authority."""
+    from jsonschema import Draft202012Validator
+    from .coding_standards_schema import MAX_RECORD_BYTES, _formats
+    from .gates import validate_standards_review
+    require(len(canonical(record)) <= MAX_RECORD_BYTES, 'CODING_STANDARDS_RESULT_TOO_LARGE')
+    kind = {'critic': 'critic', 'specialist': 'critic', 'amendment': 'worker', 'worker': 'first-draft-worker'}[role]
+    path = compact_result_schema_path(kind, context)
+    with Tree(path.parent) as tree:
+        schema = json.loads(tree.read(path.name, maximum=MAX_RECORD_BYTES))
+    require(Draft202012Validator(schema, format_checker=_formats()).is_valid(record),
+            'CODING_STANDARDS_SCHEMA_INVALID')
+    require_current_admission(context, None, effect=lambda: validate_standards_review(context, role=role, binding=binding, run_id=run_id,
+                             paths=paths, findings=findings))
+    require(canonical(record['coding_standards']) == canonical(context['records'][run_id]['report']),
+            'CODING_STANDARDS_REPORT_MISMATCH')
+
+
+def validate_worker_result(report, candidate, *, paths, standards_context=None,
+                           standards_binding=None, run_id=None, findings=()):
+    """Dormant compact amendment validator; adapters must supply host context."""
+    enabled = _compact_standards_enabled(standards_context)
+    required = {'candidate', 'outcome', 'summary'} | ({'coding_standards'} if enabled else set())
+    require(isinstance(report, dict) and set(report) == required,
+            'Invalid worker record')
+    require(report['candidate'] == candidate, 'Worker candidate is stale or incomplete')
+    require(report['outcome'] in {'CHANGED', 'NO_CHANGE', 'BLOCKED'}, 'Unknown worker outcome')
+    require(isinstance(report['summary'], str) and report['summary'].strip(), 'Worker summary is empty')
+    if enabled:
+        require_current_admission(standards_context, None, effect=lambda: _validate_compact_standards(report, standards_context, role='amendment',
+            binding=standards_binding, run_id=run_id, paths=paths, findings=findings))
+    return deepcopy(report)
+
+
+def validate_review(report, candidate, prior, files, *, standards_context=None,
+                    standards_binding=None, run_id=None, standards_role='critic'):
+    enabled = _compact_standards_enabled(standards_context)
+    required = {'candidate','verdict','reviewed_files','findings','summary'} | ({'coding_standards'} if enabled else set())
+    require(isinstance(report, dict) and set(report) == required, 'Invalid critic record')
     require(report['candidate'] == candidate, 'Critic candidate is stale or incomplete')
     require(report['verdict'] in {'APPROVE','CHANGES_REQUESTED','BLOCKED'}, 'Unknown critic verdict')
     require(isinstance(report['summary'], str) and report['summary'].strip(), 'Critic summary is empty')
@@ -661,7 +727,10 @@ def validate_review(report, candidate, prior, files):
         if valid_basis(item.get('basis', '')):
             loci.setdefault((item['file'], item['basis']), []).append(item['id'])
     for item in report['findings']:
-        require(isinstance(item, dict) and set(item) - {'basis', 'supersedes'} == {'id','severity','status','file','message','evidence'}, 'Invalid finding')
+        optional_finding = {'basis', 'supersedes'} | ({'code'} if enabled else set())
+        require(isinstance(item, dict) and set(item) - optional_finding == {'id','severity','status','file','message','evidence'}, 'Invalid finding')
+        if 'code' in item:
+            require(item['code'] in (None, 'CODING_STANDARDS_NON_ADHERENCE'), 'Invalid standards finding code')
         require(all(isinstance(item[k], str) for k in ('id','severity','status','file','message','evidence'))
                 and (item.get('basis') is None or isinstance(item.get('basis'), str))
                 and (item.get('supersedes') is None or isinstance(item.get('supersedes'), str)), 'Finding fields must be strings or nullable lineage fields')
@@ -686,10 +755,14 @@ def validate_review(report, candidate, prior, files):
     blockers = any(serious(x) and x['status'] != 'RESOLVED' for x in report['findings'])
     require(report['verdict'] != 'APPROVE' or not blockers, 'Critic approved unresolved blocking findings')
     require(report['verdict'] != 'CHANGES_REQUESTED' or any(x['status'] != 'RESOLVED' for x in report['findings']), 'Changes requested without actionable findings')
+    if enabled:
+        require(standards_role in ('critic', 'specialist'), 'CODING_STANDARDS_ROLE_INVALID')
+        require_current_admission(standards_context, None, effect=lambda: _validate_compact_standards(report, standards_context, role=standards_role, binding=standards_binding,
+                                   run_id=run_id, paths=files, findings=report['findings']))
     return deepcopy(report['findings'])
 
 
-def tick(store, config, driver):
+def tick(store, config, driver, *, standards_context=None, standards_binding=None):
     """One review, amendment or CI observation per invocation; scheduler repeats.
 
     The host adapter validates raw observations. Synthetic adapters are test seams,
@@ -705,7 +778,7 @@ def tick(store, config, driver):
             return state
         try:
             require(state['config_hash'] == config['config_hash'], 'Configuration changed since enrollment')
-            current = driver.snapshot()
+            current = require_current_admission(standards_context, driver, effect=lambda: driver.snapshot())
             if current is None:
                 state.update(phase='CLOSED', reason='PR is closed; no merge performed')
                 store.save(state)
@@ -721,16 +794,16 @@ def tick(store, config, driver):
                 if age > config.get('max_review_age_seconds', 3600):
                     state.update(phase='REVIEW', last_review=None, wait_ticks=0, reason='Review freshness expired')
             if state['phase'] == 'READY_FOR_FINAL_GATE':
-                ci = driver.ci(current)
-                require(driver.snapshot() == current, 'PR moved during CI observation')
+                ci = require_current_admission(standards_context, driver, effect=lambda: driver.ci(current))
+                require(require_current_admission(standards_context, driver, effect=lambda: driver.snapshot()) == current, 'PR moved during CI observation')
                 if ci != 'PASS':
                     state.update(phase='WAIT_CI', reason='CI readiness invalidated', wait_ticks=0)
                     store.save(state)
                 return state
             phase = state['phase']
             if phase == 'WAIT_CI':
-                ci = driver.ci(current)
-                require(driver.snapshot() == current, 'PR moved during CI observation')
+                ci = require_current_admission(standards_context, driver, effect=lambda: driver.ci(current))
+                require(require_current_admission(standards_context, driver, effect=lambda: driver.snapshot()) == current, 'PR moved during CI observation')
                 if ci == 'FAIL':
                     finding = next((x for x in state['findings'] if x['id'] == 'AWF-CI'), None)
                     if finding is None:
@@ -771,11 +844,11 @@ def tick(store, config, driver):
             state['inflight'] = {'id': run_id, 'phase': phase, 'candidate': current, 'started_at': now_text()}
             store.save(state)
             if phase == 'REVIEW':
-                files = driver.files(current)
+                files = require_current_admission(standards_context, driver, effect=lambda: driver.files(current))
                 if getattr(driver, 'requires_critic_binding', False):
                     driver.last_critic_binding = None
-                report = driver.review(current, deepcopy(state['findings']), run_id, files)
-                require(driver.snapshot() == current, 'PR moved during review')
+                report = require_current_admission(standards_context, driver, effect=lambda: driver.review(current, deepcopy(state['findings']), run_id, files))
+                require(require_current_admission(standards_context, driver, effect=lambda: driver.snapshot()) == current, 'PR moved during review')
                 critic_binding = getattr(driver, 'last_critic_binding', None)
                 if getattr(driver, 'requires_critic_binding', False):
                     require(isinstance(critic_binding, dict)
@@ -789,7 +862,13 @@ def tick(store, config, driver):
                         'result_sha256': critic_binding.get('result_sha256'),
                         'critic_run_carrier': critic_binding.get('critic_run_carrier'),
                     }, reviewed_head=current['head'])
-                findings = validate_review(report, current, state['findings'], files)
+                standards_options = dict(standards_context=standards_context,
+                    standards_binding=standards_binding, run_id=run_id)
+                evidence = getattr(driver, 'standards_evidence', None)
+                if callable(evidence):
+                    standards_options.update(evidence(run_id, 'critic'))
+                findings = require_current_admission(standards_context, driver, effect=lambda: validate_review(report, current, state['findings'], files,
+                    **standards_options))
                 state['findings'] = findings
                 state['last_review'] = {'run_id': run_id, 'candidate': current,
                     'report': report, 'critic_binding': deepcopy(critic_binding),
@@ -802,11 +881,21 @@ def tick(store, config, driver):
                 else:
                     state.update(phase='WAIT_CI', reason='Independent review passed', wait_ticks=0)
             else:
-                amended = driver.amend(current, deepcopy(state['findings']), run_id)
+                amended = require_current_admission(standards_context, driver, effect=lambda: driver.amend(current, deepcopy(state['findings']), run_id))
                 require(amended != current and amended['head'] != current['head'], 'Amendment made no commit progress')
                 require(all(amended[k] == current[k] for k in current if k != 'head'), 'Amendment changed base or PR identity')
-                require(driver.snapshot() == amended, 'Published amendment is not current')
+                require(require_current_admission(standards_context, driver, effect=lambda: driver.snapshot()) == amended, 'Published amendment is not current')
                 paths = getattr(driver, 'last_amendment_paths', None)
+                standards_options = dict(standards_context=standards_context,
+                    standards_binding=standards_binding, run_id=run_id)
+                evidence = getattr(driver, 'standards_evidence', None)
+                if callable(evidence):
+                    standards_options.update(evidence(run_id, 'amendment'))
+                if _compact_standards_enabled(standards_options['standards_context']):
+                    from .gates import validate_standards_review
+                    require_current_admission(standards_context, driver, effect=lambda: validate_standards_review(standards_options['standards_context'], role='amendment',
+                        binding=standards_options['standards_binding'], run_id=run_id, paths=paths,
+                        findings=state['findings']))
                 if paths is not None and evidence_only(paths, config.get('evidence_paths', [])):
                     state['cycles'] -= 1  # Evidence/documentation-only amendments do not consume a cycle.
                     state['evidence_only_amendments'] += 1

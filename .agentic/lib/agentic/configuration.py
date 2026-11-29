@@ -164,6 +164,37 @@ def validate_publication_project_config(config, contracts):
         _validate_safe_regex(item["pattern"], "Project publication declarations")
 
 
+def coding_standards_proposal_issue(config, project_root=None):
+    """Inspect an optional local proposal, never accepted policy or enrollment.
+
+    Without a project root only the spelling can be checked. With a root,
+    pinned no-follow reads enforce containment and the reader's content caps.
+    Discard parser/file exceptions: they may contain private names or bytes.
+    """
+    if not isinstance(config, dict) or config.get('coding_standards_file') is None:
+        return None
+    try:
+        from .coding_standards import CodingStandardsError, configured_path, inspect_blob
+    except (ImportError, OSError, SyntaxError):
+        return issue('$.coding_standards_file',
+                     'CODING_STANDARDS_VALIDATOR_UNAVAILABLE; restore the verified AWF runtime')
+    from .safeio import SnapshotSizeError, Tree
+    reason = None
+    try:
+        path = configured_path(config)
+        if project_root is not None:
+            with Tree(project_root) as tree:
+                raw = tree.read(path, maximum=32768)
+            inspect_blob(path, '100644', raw)
+    except CodingStandardsError as exc:
+        reason = exc.code
+    except SnapshotSizeError:
+        reason = 'CODING_STANDARDS_TOO_LARGE'
+    except (ValidationError, OSError, ValueError, UnicodeError):
+        reason = 'CODING_STANDARDS_UNSAFE_OR_UNAVAILABLE'
+    return issue('$.coding_standards_file', reason) if reason else None
+
+
 def inspect_config(config, workflow, contracts, project_instructions=None, project_root=None):
     from .policy import PROTECTED_PATHS, policy_hash, safe_path
     problems, warnings = [], []
@@ -177,7 +208,15 @@ def inspect_config(config, workflow, contracts, project_instructions=None, proje
         problems.append(issue('$', str(exc)))
     validator = Draft202012Validator(contracts.schemas['project-config'], registry=contracts.registry,
                                      format_checker=contracts.formats)
-    schema_errors = sorted(validator.iter_errors(config), key=lambda error: str(list(error.absolute_path)))
+    # This dormant proposal is validated separately from the live catalog.
+    # Keep the original bytes in the policy hash; do not enroll or add defaults.
+    schema_config = config
+    if isinstance(config, dict) and 'coding_standards_file' in config:
+        schema_config = {key: value for key, value in config.items() if key != 'coding_standards_file'}
+        proposal_issue = coding_standards_proposal_issue(config, project_root)
+        if proposal_issue is not None:
+            problems.append(proposal_issue)
+    schema_errors = sorted(validator.iter_errors(schema_config), key=lambda error: str(list(error.absolute_path)))
     for error in schema_errors:
         if error.validator == 'required' and isinstance(error.instance, dict):
             for key in error.validator_value:
@@ -185,7 +224,7 @@ def inspect_config(config, workflow, contracts, project_instructions=None, proje
                     problems.append(issue(json_path((*error.absolute_path, key)), 'required value is missing'))
         else:
             problems.append(issue(json_path(error.absolute_path), error.message))
-    problems.extend(placeholder_issues(config))
+    problems.extend(placeholder_issues(schema_config))
     # Null is allowed in inert release forms, but adoption always needs the real
     # repository identity. Report it even when another field has a schema error.
     github = config.get('github') if isinstance(config, dict) else None
@@ -208,13 +247,23 @@ def inspect_config(config, workflow, contracts, project_instructions=None, proje
         def require(condition, path, reason):
             if not condition:
                 problems.append(issue(path, reason))
-        from .shared_owner_policy import configured_shared_owner_actor_id, SETTING_PATH
-        try:
-            if configured_shared_owner_actor_id(config) is not None and project_root is not None:
-                from .shared_owner_policy import require_whole_repository
-                require_whole_repository(project_root)
-        except ValidationError as exc:
-            problems.append(issue(SETTING_PATH, str(exc)))
+        from .shared_owner_policy import (configured_shared_owner_actor_id, SETTING_PATH,
+                                         configured_shared_jira_actor_id, JIRA_SETTING_PATH)
+        for validator, setting_path in ((configured_shared_owner_actor_id, SETTING_PATH),
+                                        (configured_shared_jira_actor_id, JIRA_SETTING_PATH)):
+            try:
+                validator(config)
+            except ValidationError as exc:
+                problems.append(issue(setting_path, str(exc)))
+        for validator, setting_path in ((configured_shared_owner_actor_id, SETTING_PATH),
+                                        (configured_shared_jira_actor_id, JIRA_SETTING_PATH)):
+            try:
+                if validator(config) is not None and project_root is not None:
+                    from .shared_owner_policy import require_whole_repository
+                    require_whole_repository(project_root, setting_path=setting_path)
+            except ValidationError as exc:
+                if not any(item['path'] == setting_path for item in problems):
+                    problems.append(issue(setting_path, str(exc)))
         require(type(config['github']['repository_id']) is int and config['github']['repository_id'] > 0,
                 '$.github.repository_id', 'numeric repository identity is unresolved')
         if not isinstance(workflow, dict):

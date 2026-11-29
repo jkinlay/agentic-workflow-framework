@@ -55,13 +55,23 @@ UPGRADE_MATRIX_FIRST_HALF = frozenset({
     'test_state_compatibility_is_listed_for_every_adjacent_step',
 })
 SPLIT_MODULES = {UPGRADE_MATRIX: ((1, 8), UPGRADE_MATRIX_FIRST_HALF)}
-# Rebalanced from module_result timings in two hosted runs on 23 November,
-# across Windows Python 3.11-3.13. Sum each version's slower per-module sample
-# plus its largest measured job overhead: the projected maximum is 44.8 minutes,
-# including the measured incoming workflow-isolation and 1.9.7 qualification
-# modules. Unmeasured incoming modules still require hosted validation.
+# Hosted Python 3.11/3.13 shard 6 hit the 60-minute limit on PR 315.
+# The supplied parent-head local Windows totals for shards 0-8 were seconds:
+# 2445, 2088, 2608, 2352, 2515, 2176, 3307, 2489, 2640.
+# On 27 November, isolated Windows 3.13.3 runs measured second_look=150.485 s,
+# reporting_e13_regressions=206.439 s and ac42_e2e=448.278 s. Move these
+# whole modules from shard 6 to 5, 3 and 1, removing 805.202 s locally.
+# Also move awf238_pre_f3=109.655 s and awf244_controller_wiring=213.199 s
+# from shard 2 to 1 and 5, removing another 322.854 s from that shard.
+# Holding all other supplied local costs fixed projects shard 0-8 seconds:
+# 2445, 2646, 2285, 2558, 2515, 2540, 2502, 2489, 2640 (rounded).
+# These estimates do not bound runner variation or other Python versions;
+# fresh hosted validation is still required.
 # Keep whole-module ownership, per-suite interpreter isolation, the installed
 # acceptance exclusion and the existing upgrade-matrix halves unchanged.
+# R315r1-F01 production-count coverage measured alone on local Windows 3.13.3:
+# 14 tests, 29.354 s (26 November). Keep it with the O2 pins on shard 2;
+# this local increment does not qualify a hosted job budget.
 HEAVY_MODULE_SHARDS = {
     '.agentic/tests/test_adoption_status.py': 0,
     '.agentic/tests/test_awf242_settings_pr.py': 2,
@@ -72,20 +82,21 @@ HEAVY_MODULE_SHARDS = {
     '.agentic/tests/test_upgrade_195.py': 3,
     '.agentic/tests/test_upgrade_journal.py': 0,
     '.agentic/tests/test_windows_diagnostics.py': 5,
-    'scripts/tests/test_ac42_e2e.py': 6,
+    'scripts/tests/test_ac42_e2e.py': 1,
     'scripts/tests/test_adoptable_source.py': 1,
     'scripts/tests/test_fresh_bootstrap.py': 7,
     'scripts/tests/test_publish_release.py': 4,
     'scripts/tests/test_self_test_review.py': 3,
     '.agentic/tests/test_awf238_owner_boundary.py': 8,
-    '.agentic/tests/test_awf238_pre_f3.py': 2,
-    '.agentic/tests/test_awf238_second_look.py': 6,
+    '.agentic/tests/test_awf238_pre_f3.py': 1,
+    '.agentic/tests/test_awf238_second_look.py': 5,
+    '.agentic/tests/test_awf244_controller_wiring.py': 5,
     '.agentic/tests/test_awf244_window_regressions.py': 8,
     '.agentic/tests/test_reporting_boundary.py': 2,
     '.agentic/tests/test_reporting_e10_regressions.py': 3,
     '.agentic/tests/test_reporting_e11_regressions.py': 8,
     '.agentic/tests/test_reporting_e12_regressions.py': 1,
-    '.agentic/tests/test_reporting_e13_regressions.py': 6,
+    '.agentic/tests/test_reporting_e13_regressions.py': 3,
     '.agentic/tests/test_reporting_e16_regressions.py': 6,
     '.agentic/tests/test_reporting_e3_regressions.py': 1,
     '.agentic/tests/test_reporting_e6_regressions.py': 0,
@@ -103,6 +114,11 @@ HEAVY_MODULE_SHARDS = {
     '.agentic/tests/test_continuous_controller_planning.py': 4,
     '.agentic/tests/test_awf238_same_version_identity.py': 8,
     '.agentic/tests/test_awf238_migration_identity.py': 4,
+    '.agentic/tests/test_awf307_combined_visibility.py': 2,
+    '.agentic/tests/test_awf307_excluded_refusal_proofs.py': 5,
+    '.agentic/tests/test_awf307_jira_owner_policy.py': 6,
+    '.agentic/tests/test_awf307_jira_whole_repository.py': 2,
+    '.agentic/tests/test_awf307_jira_production_counts.py': 2,
 }
 ZERO_TEST_MODULES = frozenset({
     '.agentic/tests/test_awf36_automation_fixtures.py',

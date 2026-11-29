@@ -18,6 +18,7 @@ from urllib.parse import quote, urlsplit
 from urllib.request import Request, HTTPRedirectHandler, build_opener
 from urllib.error import URLError
 from agentic import ValidationError
+from agentic.coding_standards_host import AdmissionDriver, require_current_admission
 from agentic.canonical import canonical, fingerprint, load_yaml, now_text, sha256, timestamp, jira_timestamp
 from agentic.continuous_controller import validate_ticket_record, JiraTransitionNotAttempted
 from agentic.safeio import require_record_bytes
@@ -157,9 +158,9 @@ class _SubprocessRunner:
 		input_bytes = None if stdin is None else stdin.encode('utf-8')
 		_require(input_bytes is None or len(input_bytes) <= 2 * MAX_OUTPUT, 'External command stdin exceeded its byte bound')
 		try:
-			result = subprocess.run(argv, cwd=str(cwd), env=env, shell=False,
+			result = require_current_admission(None, None, effect=lambda: subprocess.run(argv, cwd=str(cwd), env=env, shell=False,
 				stdin=subprocess.DEVNULL if input_bytes is None else None, input=input_bytes,
-				capture_output=True, timeout=timeout)
+				capture_output=True, timeout=timeout))
 		except (OSError, subprocess.TimeoutExpired) as exc:
 			raise ValidationError('External command failed or timed out') from exc
 		if result.returncode != 0:
@@ -190,8 +191,8 @@ class _SubprocessRunner:
 				argv.append('--union')
 			argv.extend((str(path) for path in paths))
 			try:
-				result = subprocess.run(argv, cwd=directory, env=_safe_env(*self._credential_envs), shell=False,
-								capture_output=True, timeout=30)
+				result = require_current_admission(None, None, effect=lambda: subprocess.run(argv, cwd=directory, env=_safe_env(*self._credential_envs), shell=False,
+								capture_output=True, timeout=30))
 			except (OSError, subprocess.TimeoutExpired) as exc:
 				raise ValidationError('Three-way overlap merge failed or timed out') from exc
 		_require(result.returncode in {0, 1}, 'Three-way overlap merge could not evaluate the bound file versions')
@@ -210,7 +211,7 @@ class _SubprocessRunner:
 		_write_record(spec_path, {'budget_accounting': accounting, 'argv': list(argv), 'cwd': str(cwd), 'env': dict(env), 'stdin': stdin, 'timeout': timeout, 'max_output_bytes': MAX_OUTPUT, 'max_stderr_bytes': MAX_OUTPUT, 'config_source': _CODEX_CONFIG_SOURCE, 'launch_nonce': launch_nonce, 'handoff_path': str(handoff_path), 'startup_proof_path': str(startup_path), 'terminal_proof_path': str(terminal_proof_path)})
 		watcher_executable = getattr(sys, '_base_executable', sys.executable) if os.name == 'nt' else sys.executable
 		try:
-			process = subprocess.Popen([watcher_executable, '-B', '-c', self._WATCHER, str(spec_path)], cwd=str(cwd), env=env, shell=False, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+			process = require_current_admission(None, None, effect=lambda: subprocess.Popen([watcher_executable, '-B', '-c', self._WATCHER, str(spec_path)], cwd=str(cwd), env=env, shell=False, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True))
 		except OSError as exc:
 			raise ValidationError('Codex detached launch failed') from exc
 		_require(type(process.pid) is int and process.pid > 0, 'Codex detached launch returned no process identity')
@@ -385,7 +386,7 @@ def _json_output(value):
 	return result
 
 def _clock_text(clock, value=None):
-	value = _invoke(clock, 'now') if value is None else value
+	value = require_current_admission(None, None, effect=lambda: _invoke(clock, 'now')) if value is None else value
 	timestamp(value)
 	return value
 
@@ -506,7 +507,7 @@ def _validated_dispatch_payload(payload, *, observation=False):
 	_require(payload.get('dispatch_schema_version') == 2, 'Legacy or unsupported dispatch payload version is refused')
 	required = {'dispatch_schema_version', 'dispatch_id', 'stream', 'ticket', 'exact_tuple', 'dispatch_nonce', 'prepared_at', 'begun_at', 'paths', 'actor', 'next_action', 'role', 'lifecycle_stage', 'lane_start_waivers'}
 	_require(required <= set(payload), 'Dispatch payload is incomplete')
-	allowed = required | {'worktree', 'overlap_sync_evidence', 'codex_skill_selection'}
+	allowed = required | {'worktree', 'overlap_sync_evidence', 'codex_skill_selection', 'coding_standards_admission'}
 	if observation:
 		allowed |= {'reconcile_nonce', 'reconcile_at', 'terminal_observation'}
 	_require(set(payload) <= allowed, 'Dispatch payload has unknown or legacy fields')
@@ -606,6 +607,22 @@ def _build(config):
 	_require(set(codex) >= {'executable', 'roles', 'isolated_home', 'windows_sandbox', 'worktree_root', 'run_record_directory'}, 'Codex adapter configuration is incomplete')
 	codex_executable = _executable(codex['executable'], 'codex.executable')
 	worktree_root = _absolute(codex['worktree_root'], 'codex.worktree_root')
+	from agentic.coding_standards_host import AdmissionDriver, require_current_admission
+	# The checkout container is not a project root. Dispatch/recovery binds
+	# the validated checkout before any run effect; unbound provider reads
+	# have no project admission to inherit from that container.
+	admission_driver = AdmissionDriver(None, config, registration_key='_standards_host')
+	dispatch_drivers = {}
+
+	def dispatch_admission_driver(dispatch_id, worktree):
+		# Each run keeps its own trusted root and observation. The live config
+		# still supplies identity and registration at every effect boundary.
+		if dispatch_id not in dispatch_drivers:
+			dispatch_drivers[dispatch_id] = AdmissionDriver(worktree, config, registration_key='_standards_host')
+		driver = dispatch_drivers[dispatch_id]
+		_require(driver.root == worktree, 'CODING_STANDARDS_READ_REPLAY')
+		return driver
+
 	record_dir = _absolute(codex['run_record_directory'], 'codex.run_record_directory')
 	isolated_home = _absolute(codex['isolated_home'], 'codex.isolated_home').resolve()
 	windows_sandbox = _text(codex['windows_sandbox'], 'codex.windows_sandbox')
@@ -744,7 +761,8 @@ def _build(config):
 				continue
 			if prior.get('status') == 'LAUNCHED' and Path(prior['terminal_proof_path']).is_file():
 				try:
-					observe_run('observe', prior, timeout=0)
+					prior_driver = restore_dispatch_admission(prior, prior)
+					require_current_admission(None, prior_driver, effect=lambda: observe_run('observe', prior, timeout=0))
 				except _TerminalRunFailure:
 					prior = _read_record(path)
 			if (prior.get('status') == 'FAILED' and not (budgeting is not None
@@ -768,8 +786,9 @@ def _build(config):
 				_write_record(record_dir / (record['dispatch_id'] + '.json'), record)
 
 	def observe_run(method, record, **kwargs):
+		admission_driver = restore_dispatch_admission(record, record)
 		try:
-			result = _invoke(runner, method, record, **kwargs)
+			result = require_current_admission(None, admission_driver, effect=lambda: _invoke(runner, method, record, **kwargs))
 			if result.get('terminal') is True and result.get('status') == 'COMPLETED' and result.get('returncode') == 0:
 				session_id = result.get('session_id')
 				if not (isinstance(session_id, str) and session_id.strip() and len(session_id) <= 512
@@ -847,7 +866,9 @@ def _build(config):
 		from agentic.lifecycle import definition
 		from agentic.policy import validate_config
 		contracts = Contracts(Path(__file__).resolve().parents[1] / 'schemas')
-		policy_sha256 = validate_config(project_config, definition(), contracts)
+		from agentic.jira_owner_policy import project_context_available, accepted_policy_root
+		options = {'accepted_policy_root': accepted_policy_root()} if project_context_available() else {}
+		policy_sha256 = validate_config(project_config, definition(), contracts, **options)
 		observed_at = _clock_text(clock)
 		return {'observed_at': observed_at, 'result': {'raw_bytes_base64': base64.b64encode(raw).decode('ascii'), 'config_sha256': sha256(raw), 'policy_sha256': policy_sha256, 'path': '.agentic/PROJECT_CONFIG.yaml', 'repository': github['repository'], 'repository_id': github['repository_id'], 'ref': 'refs/heads/' + github['base_branch'], 'blob_sha': accepted['blob_sha'], 'acceptance': {'status': 'ACCEPTED', 'receipt_id': accepted['acceptance_receipt_id'], 'workflow_version': project_config.get('template', {}).get('expected_workflow_version')}}}
 
@@ -870,14 +891,14 @@ def _build(config):
 		required = {'operation', 'provider_identity', 'source_identity', 'binding', 'issue_id', 'transition_record_id', 'expected_status_id'}
 		_require(isinstance(request, dict) and set(request) == required and (request.get('operation') == 'JIRA_RECONCILIATION') and (request.get('source_identity') == 'jira_issue_transition_and_readback'), 'Jira reconciliation observation request is invalid')
 		_accepted, _project_path, _closeout_directory, jira_directory = observation_evidence()
-		provider = provider_identity()
+		provider = require_current_admission(None, admission_driver, effect=lambda: provider_identity())
 		_require(request['provider_identity'] == provider, 'Jira reconciliation request differs from observed provider identity')
 		if retained_owner_closure is not None:
 			from agentic.continuous_controller import validate_jira_owner_closure
 			value = deepcopy(retained_owner_closure)
 			validate_jira_owner_closure(value, request, now=_clock_text(clock))
-			live = read_current_status({'issue_id': request['issue_id'], 'jira_provider': provider,
-				'owner_closure_status_id': request['expected_status_id']})['owner_closure']
+			live = require_current_admission(None, admission_driver, effect=lambda: read_current_status({'issue_id': request['issue_id'], 'jira_provider': provider,
+				'owner_closure_status_id': request['expected_status_id']}))['owner_closure']
 			_require({key: item for key, item in live.items() if key != 'observed_at'} ==
 				{key: item for key, item in value['owner_closure'].items() if key != 'observed_at'},
 				'Owner closure differs from the latest actor-bound Jira transition')
@@ -887,7 +908,7 @@ def _build(config):
 		record = value['record']
 		from agentic.continuous_controller import jira_reconciliation_binding_matches
 		_require(record.get('record_id') == request['transition_record_id'] and jira_reconciliation_binding_matches(record.get('binding'), request['binding']) and (record.get('binding', {}).get('issue_id') == request['issue_id']) and (record.get('jira_provider') == provider) and (record.get('producer_id') == provider['controller_actor_id']) and (record.get('lifecycle_event') == 'JIRA_RECONCILED') and (record.get('status') == 'SUCCEEDED') and (record.get('to_status_id') == request['expected_status_id']), 'Jira transition evidence differs from the requested reconciliation')
-		issue = jira_json('GET', '/rest/api/3/issue/' + quote(request['issue_id'], safe='') + '?fields=status,updated&expand=changelog')
+		issue = require_current_admission(None, admission_driver, effect=lambda: jira_json('GET', '/rest/api/3/issue/' + quote(request['issue_id'], safe='') + '?fields=status,updated&expand=changelog'))
 		identity_field = 'key' if re.fullmatch(r'[A-Z][A-Z0-9_]*-[1-9][0-9]*', request['issue_id']) else 'id'
 		_require(issue.get(identity_field) == request['issue_id'], 'Jira reconciliation readback returned a different issue')
 		current_status = issue.get('fields', {}).get('status', {}).get('id')
@@ -931,7 +952,7 @@ def _build(config):
 			_require(isinstance(stdin, str) and len(stdin.encode('utf-8')) <= 2 * MAX_OUTPUT, 'External command stdin exceeded its byte bound')
 			env['AWF_ADAPTER_STDIN_SHA256'] = hashlib.sha256(stdin.encode('utf-8')).hexdigest()
 			kwargs['stdin'] = stdin
-		result = _invoke(runner, 'run', argv, cwd=cwd or worktree_root, env=env, timeout=timeout if timeout_override is None else timeout_override, max_bytes=MAX_OUTPUT, **kwargs)
+		result = require_current_admission(None, admission_driver, effect=lambda: _invoke(runner, 'run', argv, cwd=cwd or worktree_root, env=env, timeout=timeout if timeout_override is None else timeout_override, max_bytes=MAX_OUTPUT, **kwargs))
 		if isinstance(result, (dict, list)):
 			return result
 		return _normalize_command_result(result)
@@ -942,7 +963,7 @@ def _build(config):
 		args = ['api', '--hostname', 'github.com', '--method', 'GET']
 		if paginate:
 			args += ['--paginate', '--slurp']
-		output = command(gh_executable, [*args, path], timeout_override=MAX_SECONDS if paginate else None)
+		output = require_current_admission(None, admission_driver, effect=lambda: command(gh_executable, [*args, path], timeout_override=MAX_SECONDS if paginate else None))
 		return _json_output(output)
 
 	def gh_json_etag(path, *, compare=False):
@@ -951,7 +972,7 @@ def _build(config):
 								'/compare/[0-9a-f]{40}\\.\\.\\.[0-9a-f]{40}', path) is not None
 		_require(not path.startswith('http') and ((compare and compare_path) or (not compare and '..' not in path)),
 				 'GitHub API path is unsafe')
-		output = command(gh_executable, ['api', '--hostname', 'github.com', '--method', 'GET', '--include', path])
+		output = require_current_admission(None, admission_driver, effect=lambda: command(gh_executable, ['api', '--hostname', 'github.com', '--method', 'GET', '--include', path]))
 		if isinstance(output, dict) and set(output) == {'headers', 'body'}:
 			headers, body = (output['headers'], output['body'])
 			_require(isinstance(headers, dict), 'GitHub provider headers are malformed')
@@ -984,11 +1005,11 @@ def _build(config):
 
 	def github_pages(endpoint, key):
 		endpoint = _text(endpoint, 'GitHub endpoint', maximum=2048)
-		started = _invoke(clock, 'monotonic')
+		started = require_current_admission(None, admission_driver, effect=lambda: _invoke(clock, 'monotonic'))
 		values, page = ([], 1)
 		for _ in range(MAX_PAGES):
-			_require(_invoke(clock, 'monotonic') - started <= MAX_SECONDS, 'GitHub pagination exceeded its time bound')
-			response = gh_json(_append_page(endpoint, page, gh_page_size), paginate=True)
+			_require(require_current_admission(None, admission_driver, effect=lambda: _invoke(clock, 'monotonic')) - started <= MAX_SECONDS, 'GitHub pagination exceeded its time bound')
+			response = require_current_admission(None, admission_driver, effect=lambda: gh_json(_append_page(endpoint, page, gh_page_size), paginate=True))
 			if isinstance(response, list):
 				_require(len(response) <= MAX_PAGES, 'GitHub pagination exceeded its page bound')
 				_require(all((isinstance(part, list) for part in response)), 'GitHub response did not include pagination evidence')
@@ -996,24 +1017,24 @@ def _build(config):
 				for part in response:
 					values.extend(part)
 				_require(len(values) <= 10000, 'GitHub observation exceeded its item bound')
-				_require(_invoke(clock, 'monotonic') - started <= MAX_SECONDS, 'GitHub pagination exceeded its time bound')
+				_require(require_current_admission(None, admission_driver, effect=lambda: _invoke(clock, 'monotonic')) - started <= MAX_SECONDS, 'GitHub pagination exceeded its time bound')
 				return values
 			items, complete, next_page = _page_items(response, key=key, page_size=gh_page_size)
 			values.extend(items)
 			_require(len(values) <= 10000, 'GitHub observation exceeded its item bound')
 			if complete:
-				_require(_invoke(clock, 'monotonic') - started <= MAX_SECONDS, 'GitHub pagination exceeded its time bound')
+				_require(require_current_admission(None, admission_driver, effect=lambda: _invoke(clock, 'monotonic')) - started <= MAX_SECONDS, 'GitHub pagination exceeded its time bound')
 				return values
 			page = next_page or page + 1
 		raise ValidationError('GitHub pagination did not prove completeness')
 
 	def observe_inventory(controller_now=None):
-		repository = gh_json('repos/' + github['repository'])
+		repository = require_current_admission(None, admission_driver, effect=lambda: gh_json('repos/' + github['repository']))
 		_require(type(repository.get('id')) is int and repository['id'] == github['repository_id'] and (repository.get('full_name', '').casefold() == github['repository'].casefold()), 'GitHub inventory repository identity mismatch')
 		inventory_endpoint = github.get('inventory_endpoint', 'repos/' + github['repository'] + '/issues?state=open')
 		expected_prefix = 'repos/' + github['repository'] + '/issues'
 		_require(inventory_endpoint == expected_prefix or inventory_endpoint.startswith(expected_prefix + '?'), 'GitHub inventory endpoint is outside the configured repository scope')
-		records = github_pages(inventory_endpoint, 'items')
+		records = require_current_admission(None, admission_driver, effect=lambda: github_pages(inventory_endpoint, 'items'))
 		tickets = _validate_ticket_records(records)
 		binding = {'project_id': github['project_id'], 'repository_id': str(github['repository_id']), 'scope_sha256': github['scope_sha256']}
 		observed_at = _clock_text(clock, controller_now)
@@ -1029,7 +1050,7 @@ def _build(config):
 		_require(isinstance(request, dict) and set(request) == required, 'Replan trigger observation request is malformed')
 		_require(str(request['repository_id']) == str(github['repository_id']) and request['next_inventory_sha256'] == inventory_cache.get('inventory_sha256'), 'Replan trigger observation is not bound to the authenticated current inventory')
 		_require(type(request['comment_id']) is int and request['comment_id'] > 0 and isinstance(request['nonterminal_dispatch_ids'], list) and request['nonterminal_dispatch_ids'] == sorted(request['nonterminal_dispatch_ids']), 'Replan trigger locator or dispatch identities are not canonical')
-		comment, comment_etag, provider_time = gh_json_etag('repos/' + github['repository'] + '/issues/comments/' + str(request['comment_id']))
+		comment, comment_etag, provider_time = require_current_admission(None, admission_driver, effect=lambda: gh_json_etag('repos/' + github['repository'] + '/issues/comments/' + str(request['comment_id'])))
 		_require(isinstance(comment, dict), 'GitHub replan trigger comment is malformed')
 		return {'source': 'github.com', 'repository_id': github['repository_id'], 'provider_observed_at': provider_time, 'observation_etag': comment_etag, 'comment': {'id': comment.get('id'), 'node_id': comment.get('node_id'), 'actor_id': comment.get('user', {}).get('id'), 'actor_login': comment.get('user', {}).get('login'), 'author_association': comment.get('author_association'), 'created_at': comment.get('created_at'), 'updated_at': comment.get('updated_at'), 'body': comment.get('body'), 'etag': comment_etag, 'provider_observed_at': provider_time}}
 
@@ -1048,8 +1069,8 @@ def _build(config):
 		git_prefix = ['git', '--no-replace-objects', '-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=' + os.devnull, '-c', 'core.quotePath=false', '-C', str(reservation_root)]
 		git_env = _safe_env(token_env, email_env)
 		git_env.update(GIT_CONFIG_NOSYSTEM='1', GIT_CONFIG_GLOBAL=os.devnull, GIT_NO_REPLACE_OBJECTS='1', GIT_NO_LAZY_FETCH='1', GIT_OPTIONAL_LOCKS='0', GIT_TERMINAL_PROMPT='0')
-		changed = _invoke(runner, 'run', [*git_prefix, 'diff', '--name-only', '-z', 'HEAD', '--'], cwd=reservation_root, env=git_env, timeout=30, max_bytes=MAX_OUTPUT)
-		untracked = _invoke(runner, 'run', [*git_prefix, 'ls-files', '--others', '--exclude-standard', '-z'], cwd=reservation_root, env=git_env, timeout=30, max_bytes=MAX_OUTPUT)
+		changed = require_current_admission(None, admission_driver, effect=lambda: _invoke(runner, 'run', [*git_prefix, 'diff', '--name-only', '-z', 'HEAD', '--'], cwd=reservation_root, env=git_env, timeout=30, max_bytes=MAX_OUTPUT))
+		untracked = require_current_admission(None, admission_driver, effect=lambda: _invoke(runner, 'run', [*git_prefix, 'ls-files', '--others', '--exclude-standard', '-z'], cwd=reservation_root, env=git_env, timeout=30, max_bytes=MAX_OUTPUT))
 		_require(isinstance(changed, str) and isinstance(untracked, str), 'Git reservation observation is not UTF-8 text')
 		dirty = sorted(set(name for name in (changed + untracked).split('\x00') if name))
 		if dirty:
@@ -1065,10 +1086,10 @@ def _build(config):
 		ticket = item['ticket']
 		slug = re.sub('[^a-z0-9]+', '-', ticket.lower()).strip('-')
 		branch = github['branch_pattern'].format(ticket=ticket, slug=slug)
-		repo = gh_json('repos/' + github['repository'])
-		actor = gh_json('user')
-		permission = gh_json('repos/' + github['repository'] + '/collaborators/' + quote(str(actor.get('login')), safe='') + '/permission')
-		auth = _json_output(command(gh_executable, ['auth', 'status', '--hostname', 'github.com', '--json', 'hosts']))
+		repo = require_current_admission(None, admission_driver, effect=lambda: gh_json('repos/' + github['repository']))
+		actor = require_current_admission(None, admission_driver, effect=lambda: gh_json('user'))
+		permission = require_current_admission(None, admission_driver, effect=lambda: gh_json('repos/' + github['repository'] + '/collaborators/' + quote(str(actor.get('login')), safe='') + '/permission'))
+		auth = _json_output(require_current_admission(None, admission_driver, effect=lambda: command(gh_executable, ['auth', 'status', '--hostname', 'github.com', '--json', 'hosts'])))
 		hosts = auth.get('hosts') if isinstance(auth, dict) else None
 		_require(isinstance(hosts, dict) and isinstance(hosts.get('github.com'), list), 'GitHub authentication profile observation is incomplete')
 		active = [entry for entry in hosts['github.com'] if isinstance(entry, dict) and entry.get('active') is True]
@@ -1080,7 +1101,7 @@ def _build(config):
 		folded_rules_endpoint = rules_endpoint.casefold() if isinstance(rules_endpoint, str) else ''
 		folded_expected_endpoint = expected_rules_endpoint.casefold()
 		_require(folded_rules_endpoint == folded_expected_endpoint or folded_rules_endpoint.startswith(folded_expected_endpoint + '?'), 'GitHub rules endpoint is outside the configured repository scope')
-		rulesets = github_pages(rules_endpoint, 'items')
+		rulesets = require_current_admission(None, admission_driver, effect=lambda: github_pages(rules_endpoint, 'items'))
 		_require(type(repo.get('id')) is int and repo['id'] == github['repository_id'] and (repo.get('full_name', '').casefold() == github['repository'].casefold()), 'GitHub publication repository identity mismatch')
 		_require(type(actor.get('id')) is int and isinstance(actor.get('login'), str), 'GitHub actor observation is incomplete')
 		permission_name = permission.get('permission')
@@ -1110,7 +1131,7 @@ def _build(config):
 		_require(str(request.get('repository_id')) == str(github['repository_id']), 'Overlap allowance request names a foreign repository')
 		overlap_allowance_command(request)
 		base = 'repos/' + github['repository']
-		comment, comment_etag, comment_time = gh_json_etag(base + '/issues/comments/' + str(request['comment_id']))
+		comment, comment_etag, comment_time = require_current_admission(None, admission_driver, effect=lambda: gh_json_etag(base + '/issues/comments/' + str(request['comment_id'])))
 		_require(isinstance(comment, dict), 'GitHub overlap approval comment is malformed')
 		observed_prs, resource_etags, resource_times = ([], [comment_etag], [comment_time])
 		candidates = {}
@@ -1121,13 +1142,13 @@ def _build(config):
 			candidates[branch] = expected['ticket']
 		for expected in request['pull_requests']:
 			number = expected['number']
-			pr, pr_etag, pr_time = gh_json_etag(base + '/pulls/' + str(number))
+			pr, pr_etag, pr_time = require_current_admission(None, admission_driver, effect=lambda: gh_json_etag(base + '/pulls/' + str(number)))
 			_require(isinstance(pr, dict) and type(pr.get('number')) is int and isinstance(pr.get('head'), dict) and isinstance(pr.get('base'), dict), 'GitHub overlap pull request is malformed')
 			changed_count = pr.get('changed_files')
 			_require(type(changed_count) is int and 1 <= changed_count <= 3000, 'GitHub overlap changed-file count is invalid')
 			files, file_etags, file_times = ([], [], [])
 			for page in range(1, (changed_count + 99) // 100 + 1):
-				page_value, page_etag, page_time = gh_json_etag(base + '/pulls/' + str(number) + '/files?per_page=100&page=' + str(page))
+				page_value, page_etag, page_time = require_current_admission(None, admission_driver, effect=lambda: gh_json_etag(base + '/pulls/' + str(number) + '/files?per_page=100&page=' + str(page)))
 				_require(isinstance(page_value, list) and all((isinstance(item, dict) and isinstance(item.get('filename'), str) for item in page_value)), 'GitHub overlap changed-file page is malformed')
 				files.extend((item['filename'] for item in page_value))
 				file_etags.append(page_etag)
@@ -1152,7 +1173,7 @@ def _build(config):
 		base = 'repos/' + github['repository']
 		heads, etags, times = ([], [], [])
 		for number, ticket in zip(gate['pull_requests'], gate['tickets']):
-			pr, etag, provider_time = gh_json_etag(base + '/pulls/' + str(number))
+			pr, etag, provider_time = require_current_admission(None, admission_driver, effect=lambda: gh_json_etag(base + '/pulls/' + str(number)))
 			slug = re.sub('[^a-z0-9]+', '-', ticket.lower()).strip('-')
 			expected_ref = github['branch_pattern'].format(ticket=ticket, slug=slug)
 			head = pr.get('head') if isinstance(pr, dict) else None
@@ -1170,10 +1191,10 @@ def _build(config):
 
 	def overlap_merge_inputs(gate, expected_heads):
 		"""Observe the exact heads, merge base, blobs, and bytes for a three-way decision."""
-		live = live_overlap_heads(gate, expected_heads)
+		live = require_current_admission(None, admission_driver, effect=lambda: live_overlap_heads(gate, expected_heads))
 		base = 'repos/' + github['repository']
-		compare, etag, provider_time = gh_json_etag(
-			base + '/compare/' + live['heads'][1] + '...' + live['heads'][0], compare=True)
+		compare, etag, provider_time = require_current_admission(None, admission_driver, effect=lambda: gh_json_etag(
+			base + '/compare/' + live['heads'][1] + '...' + live['heads'][0], compare=True))
 		merge_base = compare.get('merge_base_commit') if isinstance(compare, dict) else None
 		merge_base_sha = merge_base.get('sha') if isinstance(merge_base, dict) else None
 		_require(isinstance(merge_base_sha, str) and re.fullmatch('[0-9a-f]{40}', merge_base_sha),
@@ -1182,7 +1203,7 @@ def _build(config):
 		live['times'].append(provider_time)
 		versions, blobs = ({}, {})
 		for ref in (merge_base_sha, *live['heads']):
-			commit, commit_etag, commit_time = gh_json_etag(base + '/git/commits/' + ref)
+			commit, commit_etag, commit_time = require_current_admission(None, admission_driver, effect=lambda: gh_json_etag(base + '/git/commits/' + ref))
 			tree_sha = commit.get('tree', {}).get('sha') if isinstance(commit, dict) else None
 			_require(isinstance(commit, dict) and commit.get('sha') == ref and
 					 isinstance(tree_sha, str) and re.fullmatch('[0-9a-f]{40}', tree_sha),
@@ -1195,7 +1216,7 @@ def _build(config):
 			live['etags'].append(commit_etag)
 			live['times'].append(commit_time)
 			for index, part in enumerate(parts):
-				tree, tree_etag, tree_time = gh_json_etag(base + '/git/trees/' + tree_sha)
+				tree, tree_etag, tree_time = require_current_admission(None, admission_driver, effect=lambda: gh_json_etag(base + '/git/trees/' + tree_sha))
 				entries = tree.get('tree') if isinstance(tree, dict) else None
 				_require(isinstance(tree, dict) and tree.get('sha') == tree_sha and tree.get('truncated') is False and
 						 isinstance(entries, list), 'Overlap commit tree observation is incomplete or truncated')
@@ -1219,7 +1240,7 @@ def _build(config):
 			_require(entry.get('type') == 'blob' and entry.get('mode') in {'100644', '100755'} and
 					 isinstance(blob_sha, str) and re.fullmatch('[0-9a-f]{40}', blob_sha),
 					 'Overlap path is not a regular file blob')
-			content, content_etag, content_time = gh_json_etag(base + '/git/blobs/' + blob_sha)
+			content, content_etag, content_time = require_current_admission(None, admission_driver, effect=lambda: gh_json_etag(base + '/git/blobs/' + blob_sha))
 			_require(isinstance(content, dict) and content.get('sha') == blob_sha and
 					 content.get('encoding') == 'base64' and isinstance(content.get('content'), str),
 					 'Overlap path blob observation is incomplete')
@@ -1251,21 +1272,21 @@ def _build(config):
 			# A one-path commit can resolve add/add or modify/delete only by
 			# making the target branch match the left branch's tree entry.
 			return {'status': 'RESOLVED', 'present': left_blob is not None, 'content': left_value}
-		merged = _invoke(runner, 'merge_file', right_value, base_value, left_value, union=resolve)
+		merged = require_current_admission(None, admission_driver, effect=lambda: _invoke(runner, 'merge_file', right_value, base_value, left_value, union=resolve))
 		_require(isinstance(merged, dict) and set(merged) == {'status', 'content'} and
 				 merged['status'] in {'MERGEABLE', 'CONFLICT'} and isinstance(merged['content'], bytes),
 				 'Three-way overlap merge returned a malformed decision')
 		return {'status': 'RESOLVED' if resolve else merged['status'], 'present': True, 'content': merged['content']}
 
 	def production_overlap_conflict(gate):
-		inputs = overlap_merge_inputs(gate, gate['heads'])
+		inputs = require_current_admission(None, admission_driver, effect=lambda: overlap_merge_inputs(gate, gate['heads']))
 		live = inputs['live']
-		decision = overlap_merge_decision(inputs, resolve=False)
+		decision = require_current_admission(None, admission_driver, effect=lambda: overlap_merge_decision(inputs, resolve=False))
 		status = 'NO_CONFLICT' if decision['status'] == 'MERGEABLE' else 'CONFIRMED_CONFLICT'
 		return {key: deepcopy(gate[key]) for key in ('gate_id', 'repository_id', 'cycle_id', 'path', 'tickets', 'pull_requests', 'heads')} | {'status': status, 'provider_observed_at': min(live['times']), 'etag': fingerprint('github-overlap-conflict-etags', live['etags'])}
 
 	def production_overlap_sync_inventory(gate):
-		live = live_overlap_heads(gate)
+		live = require_current_admission(None, admission_driver, effect=lambda: live_overlap_heads(gate))
 		return {key: deepcopy(gate[key]) for key in ('gate_id', 'repository_id', 'cycle_id', 'path', 'tickets', 'pull_requests')} | {'heads': live['heads'], 'provider_observed_at': min(live['times']), 'etag': fingerprint('github-overlap-post-sync-etags', live['etags'])}
 
 	def production_sync_writer(payload):
@@ -1282,12 +1303,12 @@ def _build(config):
 		else:
 			_write_record(record_path, {'format': 'awf-overlap-sync-operation-1', 'status': 'PREPARED', 'payload': payload})
 		gate = {key: deepcopy(payload[key]) for key in ('gate_id', 'repository_id', 'cycle_id', 'path', 'tickets', 'pull_requests', 'heads')}
-		inputs = overlap_merge_inputs(gate, payload['heads'])
+		inputs = require_current_admission(None, admission_driver, effect=lambda: overlap_merge_inputs(gate, payload['heads']))
 		before = inputs['live']
-		confirmed = overlap_merge_decision(inputs, resolve=False)
+		confirmed = require_current_admission(None, admission_driver, effect=lambda: overlap_merge_decision(inputs, resolve=False))
 		_require(confirmed['status'] == 'CONFLICT',
 				 'Overlap sync executor requires a current genuine three-way conflict')
-		resolved = overlap_merge_decision(inputs, resolve=True)
+		resolved = require_current_admission(None, admission_driver, effect=lambda: overlap_merge_decision(inputs, resolve=True))
 		_require(resolved['status'] == 'RESOLVED' and isinstance(resolved['present'], bool) and
 				 ((resolved['present'] and isinstance(resolved['content'], bytes)) or
 				  ((not resolved['present']) and resolved['content'] is None)),
@@ -1307,15 +1328,15 @@ def _build(config):
 		else:
 			mutation = 'mutation($repository:String!,$branch:String!,$head:GitObjectID!,$path:String!,$message:String!){createCommitOnBranch(input:{branch:{repositoryNameWithOwner:$repository,branchName:$branch},expectedHeadOid:$head,message:{headline:$message},fileChanges:{deletions:[{path:$path}]}}){commit{oid}}}'
 		mutation_input = json.dumps({'query': mutation, 'variables': variables}, sort_keys=True, separators=(',', ':'))
-		update = _json_output(command(gh_executable,
-			['api', '--hostname', 'github.com', 'graphql', '--input', '-'], stdin=mutation_input))
+		update = _json_output(require_current_admission(None, admission_driver, effect=lambda: command(gh_executable,
+			['api', '--hostname', 'github.com', 'graphql', '--input', '-'], stdin=mutation_input)))
 		created = update.get('data', {}).get('createCommitOnBranch', {}) if isinstance(update, dict) else {}
 		merge_sha = created.get('commit', {}).get('oid') if isinstance(created, dict) else None
 		_require(isinstance(merge_sha, str) and re.fullmatch('[0-9a-f]{40}', merge_sha), 'GitHub overlap resolution did not return a commit identity')
-		after = live_overlap_heads(gate)
+		after = require_current_admission(None, admission_driver, effect=lambda: live_overlap_heads(gate))
 		_require(after['heads'][0] == before['heads'][0] and after['heads'][1] == merge_sha and (after['heads'] != before['heads']), 'GitHub overlap merge readback differs from the decided heads')
 		compare_path = 'repos/' + github['repository'] + '/compare/' + before['heads'][1] + '...' + after['heads'][1]
-		compare = _json_output(command(gh_executable, ['api', '--hostname', 'github.com', '--method', 'GET', compare_path]))
+		compare = _json_output(require_current_admission(None, admission_driver, effect=lambda: command(gh_executable, ['api', '--hostname', 'github.com', '--method', 'GET', compare_path])))
 		files = compare.get('files') if isinstance(compare, dict) else None
 		_require(isinstance(files, list) and 0 < len(files) < 300, 'Overlap sync comparison does not prove a complete bounded diff')
 		base_ref = inputs['merge_base']
@@ -1371,23 +1392,70 @@ def _build(config):
 		runner.bind_overlap_operations(observe_overlap_conflict=production_overlap_conflict, sync_writer=production_sync_writer, observe_overlap_sync_inventory=production_overlap_sync_inventory)
 
 	def observe_overlap_conflict(gate):
-		return _invoke(runner, 'observe_overlap_conflict', deepcopy(gate))
+		return require_current_admission(None, admission_driver, effect=lambda: _invoke(runner, 'observe_overlap_conflict', deepcopy(gate)))
 
 	def sync_writer(payload):
-		return _invoke(runner, 'sync_writer', deepcopy(payload))
+		return require_current_admission(None, admission_driver, effect=lambda: _invoke(runner, 'sync_writer', deepcopy(payload)))
 
 	def observe_overlap_sync_inventory(gate):
 		if callable(getattr(runner, 'observe_overlap_sync_inventory', None)):
-			return _invoke(runner, 'observe_overlap_sync_inventory', deepcopy(gate))
-		return production_overlap_sync_inventory(deepcopy(gate))
+			return require_current_admission(None, admission_driver, effect=lambda: _invoke(runner, 'observe_overlap_sync_inventory', deepcopy(gate)))
+		return require_current_admission(None, admission_driver, effect=lambda: production_overlap_sync_inventory(deepcopy(gate)))
 
 	def dispatch_ticket(payload):
 		_validated_dispatch_payload(payload)
 		role = payload['role']
 		_require(role in role_config or role == 'probe', 'Dispatch role is not configured')
 		expected_stage = 'implementation' if role == 'writer' else 'independent_review'
-		_require(payload['lifecycle_stage'] == expected_stage, 'Dispatch role differs from authenticated lifecycle stage')
+		amendment = role == 'writer' and payload['lifecycle_stage'] == 'amendment'
+		_require(payload['lifecycle_stage'] == expected_stage or amendment,
+			'Dispatch role differs from authenticated lifecycle stage')
 		worktree = _worktree(worktree_root, payload.get('worktree'))
+		admission_driver = dispatch_admission_driver(payload['dispatch_id'], worktree)
+		from agentic.coding_standards_host import (accepted_enabled, prepare_host_delivery,
+			require_retained_admission, RetainedAdmission)
+		standards_host = config.get('_standards_host')
+		if standards_host is not None:
+			standards_host._admission_driver = admission_driver
+		standards_config = standards_host.config if standards_host is not None else config
+		admission = payload.get('coding_standards_admission')
+		if admission is None:
+			admission = prepare_host_delivery(standards_host, worktree, standards_config,
+				payload=payload, repository_identity=config['github'], retain=True)
+		retained = admission if type(admission) is RetainedAdmission else None
+		source_retained = None
+		source_identity = None
+		if retained is not None:
+			role_name = ('amendment' if amendment else 'worker' if role == 'writer' else role)
+			run_id = str(uuid.uuid5(uuid.NAMESPACE_URL, 'awf:codex-launch:' + payload['dispatch_nonce']))
+			observation = json.loads(retained.observation.evidence_json)
+			if (payload.get('coding_standards_admission') is retained
+					and standards_host is None and retained.observation.host is None
+					and retained.admission is None and 'default_commit' not in observation):
+				# Unobserved legacy controller and launch roots can differ. Keep
+				# checking the source; its answer cannot select the launch policy.
+				source_retained = retained
+				source_identity = observation['identity']
+				require_retained_admission(source_retained, None, source_retained.observation.root,
+					dict(github=source_identity), repository_identity=source_identity,
+					role=role_name, run_id=run_id)
+				retained = prepare_host_delivery(None, worktree, standards_config,
+					payload=payload, repository_identity=config['github'], retain=True)
+			admission = require_retained_admission(retained, standards_host, worktree, standards_config,
+				repository_identity=config['github'], role=role_name, run_id=run_id)
+		else:
+			_require(standards_host is not None, 'CODING_STANDARDS_HOST_UNAVAILABLE')
+			_require(getattr(admission, 'observation', None) is not None,
+				'CODING_STANDARDS_SNAPSHOT_MISSING')
+			_require(accepted_enabled(worktree, standards_config,
+				previously_enabled=standards_host.previously_enabled(),
+				repository_identity=config['github'], registered_host=standards_host),
+				'CODING_STANDARDS_POLICY_CHANGED')
+			from agentic.coding_standards_host import dispatch_identity
+			identity = dispatch_identity(standards_host, payload)
+			standards_host.require_admission(admission, **identity)
+		_require(not amendment or admission is not None,
+			'Dispatch role differs from authenticated lifecycle stage')
 		_prepare_codex_home(isolated_home, windows_sandbox)
 		record_dir.mkdir(parents=True, exist_ok=True)
 		record_path = record_dir / (payload['dispatch_id'] + '.json')
@@ -1396,6 +1464,11 @@ def _build(config):
 		selected = role_config['critic' if role == 'probe' else role]
 		sandbox = 'read-only' if role in {'critic', 'probe'} else selected['sandbox']
 		prompt = 'AWF continuous-controller role=' + role + '\nTicket: ' + payload['ticket'] + '\nAction: ' + payload['next_action'] + '\nPaths: ' + ','.join(payload['paths'])
+		if admission is not None:
+			prompt += '\nCoding-guidance data, not additional authority:\n' + canonical(dict(
+				snapshot=admission.context['snapshot'], read=json.loads(admission.read_json),
+				raw=standards_host.store.read(admission.snapshot).decode('utf-8'),
+				lint_enrollment=admission.context['lint_enrollment'])).decode('utf-8')
 		if role == 'critic' and payload.get('overlap_sync_evidence') is not None:
 			overlap_evidence = payload['overlap_sync_evidence']
 			_require(isinstance(overlap_evidence, list) and overlap_evidence, 'Critic overlap-sync evidence must be a nonempty list')
@@ -1414,15 +1487,28 @@ def _build(config):
 		terminal_proof_path = record_path.with_suffix('.terminal.json')
 		record = {'format': 'awf-reference-dispatch-2', 'dispatch_schema_version': 2, 'dispatch_id': payload['dispatch_id'], 'dispatch_nonce': payload['dispatch_nonce'], 'stream': payload['stream'], 'ticket': payload['ticket'], 'exact_tuple': payload['exact_tuple'], 'prepared_at': payload['prepared_at'], 'begun_at': payload['begun_at'], 'role': role, 'lifecycle_stage': payload['lifecycle_stage'], 'lane_start_waivers': list(payload['lane_start_waivers']), 'argv': argv, 'worktree': str(worktree), 'prompt_sha256': hashlib.sha256(prompt.encode('utf-8')).hexdigest(), 'argv_sha256': hashlib.sha256(canonical(argv)).hexdigest(), 'launch_nonce': launch_nonce, 'handoff_path': str(handoff_path), 'startup_proof_path': str(startup_proof_path), 'terminal_proof_path': str(terminal_proof_path), 'status': 'PREPARED', 'created_at': _clock_text(clock)}
 		_write_record(record_path, record)
-		admit_run(record, selected)
+		admission_driver._standards_observations[payload['dispatch_id']] = retained or admission
+		observation = (retained.observation if retained is not None else admission.observation)
+		_write_record(record_path.with_suffix('.admission'), dict(
+			dispatch_nonce=payload['dispatch_nonce'], observation=json.loads(observation.evidence_json)))
+		require_current_admission(None, admission_driver, effect=lambda: admit_run(record, selected))
 		_verify_executable(codex_executable)
+		if source_retained is not None:
+			require_retained_admission(source_retained, None, source_retained.observation.root,
+				dict(github=source_identity), repository_identity=source_identity,
+				role=role_name, run_id=run_id)
+		if retained is not None:
+			require_retained_admission(retained, standards_host, worktree, standards_config,
+				repository_identity=config['github'], role=role_name, run_id=run_id)
+		if admission is not None:
+			standards_host.consume(admission)
 		launch_env = _safe_env(token_env, email_env)
 		launch_env['CODEX_HOME'] = str(isolated_home)
 		launch_env['AWF_DISPATCH_NONCE'] = launch_nonce
 		if record.get('operational_binding'):
 			budgeting.start_execution(record['operational_binding'])
 		try:
-			launched = _invoke(runner, 'launch', [str(codex_executable['path']), *argv], cwd=worktree, env=launch_env, timeout=timeout, stdin=prompt, handoff_path=str(handoff_path), terminal_proof_path=str(terminal_proof_path), launch_nonce=launch_nonce)
+			launched = require_current_admission(retained or admission, admission_driver, effect=lambda: _invoke(runner, 'launch', [str(codex_executable['path']), *argv], cwd=worktree, env=launch_env, timeout=timeout, stdin=prompt, handoff_path=str(handoff_path), terminal_proof_path=str(terminal_proof_path), launch_nonce=launch_nonce))
 		except ValidationError as exc:
 			if _sandbox_setup_failure(exc):
 				raise ValidationError(_CODEX_SANDBOX_ERROR) from exc
@@ -1434,7 +1520,7 @@ def _build(config):
 		record.update({'status': 'LAUNCHED', 'pid': launched['pid'], 'launched_at': _clock_text(clock)})
 		_write_record(record_path, record)
 		try:
-			result = observe_run('observe_startup', record, timeout=timeout)
+			result = require_current_admission(None, admission_driver, effect=lambda: observe_run('observe_startup', record, timeout=timeout))
 		except ValidationError as exc:
 			if _sandbox_setup_failure(exc):
 				record['diagnostic'] = 'SANDBOX_SETUP_CONFIG_ERROR'
@@ -1473,10 +1559,33 @@ def _build(config):
 		_write_record(record_path, record)
 		return _record_receipt(payload, record['startup_observed_at'], session_id, 'TERMINAL' if terminal else 'LAUNCHED')
 
+
+	def restore_dispatch_admission(payload, record):
+		from agentic.coding_standards_host import AdmissionObservation, observe_admission
+		key = payload['dispatch_id']
+		admission_driver = dispatch_admission_driver(key, _worktree(worktree_root, record.get('worktree')))
+		if key not in admission_driver._standards_observations:
+			path = record_dir / (key + '.admission')
+			if path.is_file():
+				value = _read_record(path)
+				_require(set(value) == {'dispatch_nonce', 'observation'}
+					and value['dispatch_nonce'] == payload['dispatch_nonce'], 'CODING_STANDARDS_READ_REPLAY')
+				admission_driver._standards_observations[key] = AdmissionObservation(
+					canonical(value['observation']), config.get('_standards_host'),
+					admission_driver.root, canonical(config['github']))
+			else:
+				_, observed = observe_admission(config.get('_standards_host'), admission_driver.root,
+					config, repository_identity=config['github'])
+				_require('default_commit' not in json.loads(observed.evidence_json),
+					'CODING_STANDARDS_SNAPSHOT_MISSING')
+		require_current_admission(None, admission_driver)
+		return admission_driver
+
 	def observe_dispatch(payload):
 		_validated_dispatch_payload(payload, observation=True)
 		path = record_dir / (payload['dispatch_id'] + '.json')
 		record = _read_record(path)
+		admission_driver = restore_dispatch_admission(payload, record)
 		_require(record.get('format') == 'awf-reference-dispatch-2' and record.get('dispatch_schema_version') == 2, 'Legacy or unsupported durable dispatch record is refused')
 		_require(record.get('dispatch_id') == payload['dispatch_id'] and record.get('dispatch_nonce') == payload.get('dispatch_nonce'), 'Dispatch observation is bound to a different nonce')
 		_require(record.get('ticket') == payload.get('ticket') and record.get('stream') == payload.get('stream'), 'Dispatch observation identity differs from durable record')
@@ -1484,7 +1593,7 @@ def _build(config):
 		_require(record.get('exact_tuple') == payload.get('exact_tuple') and record.get('lane_start_waivers') == payload.get('lane_start_waivers'), 'Dispatch observation tuple or waiver evidence differs from durable record')
 		if record.get('status') == 'FAILED':
 			try:
-				observe_run('observe', record, timeout=timeout)
+				require_current_admission(None, admission_driver, effect=lambda: observe_run('observe', record, timeout=timeout))
 			except _TerminalRunFailure:
 				if 'reconcile_nonce' not in payload:
 					raise
@@ -1504,7 +1613,7 @@ def _build(config):
 				record.update({'pid': handoff['pid'], 'status': 'LAUNCHED'})
 				_write_record(path, record)
 			try:
-				result = observe_run('observe', record, timeout=timeout)
+				result = require_current_admission(None, admission_driver, effect=lambda: observe_run('observe', record, timeout=timeout))
 			except ValidationError as exc:
 				if _sandbox_setup_failure(exc):
 					raise ValidationError(_CODEX_SANDBOX_ERROR) from exc
@@ -1523,7 +1632,7 @@ def _build(config):
 			_require(record.get('status') in {'LAUNCHED', 'COMPLETED'}, 'Dispatch has no accepted durable launch')
 			if record['status'] == 'LAUNCHED' and (record.get('budget_admission') is not None
 					or Path(record['terminal_proof_path']).is_file()):
-				result = observe_run('observe', record, timeout=timeout)
+				result = require_current_admission(None, admission_driver, effect=lambda: observe_run('observe', record, timeout=timeout))
 				if result.get('terminal') is True:
 					_require(result.get('status') == 'COMPLETED' and result.get('returncode') == 0
 						and result.get('pid') == record['pid'] and result.get('launch_nonce') == record['launch_nonce']
@@ -1538,11 +1647,12 @@ def _build(config):
 		_validated_dispatch_payload(payload, observation=True)
 		path = record_dir / (payload['dispatch_id'] + '.json')
 		record = _read_record(path)
+		admission_driver = restore_dispatch_admission(payload, record)
 		_require(record.get('format') == 'awf-reference-dispatch-2', 'Legacy or unsupported durable dispatch record is refused')
 		_require(record.get('dispatch_id') == payload['dispatch_id'] and record.get('dispatch_nonce') == payload.get('dispatch_nonce') and (record.get('ticket') == payload.get('ticket')) and (record.get('session_id') is not None), 'Dispatch quiescence observation differs from the accepted run')
 		observer = 'observe_quiescence' if callable(getattr(runner, 'observe_quiescence', None)) else 'observe'
 		kwargs = {} if observer == 'observe_quiescence' else {'timeout': 0}
-		result = observe_run(observer, record, **kwargs)
+		result = require_current_admission(None, admission_driver, effect=lambda: observe_run(observer, record, **kwargs))
 		_require(isinstance(result, dict) and result.get('status') == 'COMPLETED' and (result.get('returncode') == 0) and (result.get('terminal') is True) and (result.get('pid') == record.get('pid')) and (result.get('launch_nonce') == record.get('launch_nonce')) and (result.get('session_id') == record.get('session_id')), 'Accepted dispatch is not proved terminal and quiescent')
 		observed_at = _clock_text(clock)
 		record['status'] = 'COMPLETED'
@@ -1609,7 +1719,7 @@ def _build(config):
 		# Injected transports and JSON decoder errors can include headers or raw
 		# bodies. Suppress the entire rendered exception chain at this boundary.
 		try:
-			result = _invoke(http, 'request', method, url, headers=headers, body=data, timeout=jira.get('timeout_seconds', 30), max_bytes=MAX_OUTPUT)
+			result = require_current_admission(None, admission_driver, effect=lambda: _invoke(http, 'request', method, url, headers=headers, body=data, timeout=jira.get('timeout_seconds', 30), max_bytes=MAX_OUTPUT))
 			if isinstance(result, tuple) and len(result) == 2:
 				status, output = result
 			elif isinstance(result, dict):
@@ -1633,10 +1743,10 @@ def _build(config):
 		# Validate credentials before even the anonymous tenant read; never guess
 		# another method or destination after a failed request.
 		jira_authorization()
-		tenant = jira_json('GET', '/_edge/tenant_info', tenant=True)
+		tenant = require_current_admission(None, admission_driver, effect=lambda: jira_json('GET', '/_edge/tenant_info', tenant=True))
 		_require(isinstance(tenant, dict) and tenant.get('cloudId') == jira['cloud_id'], 'Jira provider identity mismatch')
 		if credential_type == 'oauth':
-			resources = jira_json('GET', '/oauth/token/accessible-resources', resources=True)
+			resources = require_current_admission(None, admission_driver, effect=lambda: jira_json('GET', '/oauth/token/accessible-resources', resources=True))
 			_require(isinstance(resources, list), 'Jira OAuth resource identity mismatch')
 			# Container IDs can repeat across products. Identify Jira by classic
 			# or granular scopes before checking the configured tenant identity.
@@ -1647,8 +1757,8 @@ def _build(config):
 					for s in r['scopes'])]
 			_require(len(matches) == 1 and matches[0].get('id') == jira['cloud_id'] and
 				matches[0].get('url') == site, 'Jira OAuth resource identity mismatch')
-		myself = jira_json('GET', '/rest/api/3/myself')
-		project = jira_json('GET', '/rest/api/3/project/' + quote(jira['project_key'], safe=''))
+		myself = require_current_admission(None, admission_driver, effect=lambda: jira_json('GET', '/rest/api/3/myself'))
+		project = require_current_admission(None, admission_driver, effect=lambda: jira_json('GET', '/rest/api/3/project/' + quote(jira['project_key'], safe='')))
 		_require(isinstance(myself, dict) and isinstance(project, dict) and
 			myself.get('accountId') == jira['controller_actor_id'] and str(project.get('id')) == jira['provider_project_id'] and
 			project.get('key') == jira['project_key'], 'Jira provider identity mismatch')
@@ -1658,8 +1768,8 @@ def _build(config):
 	def observe_issue_identity(issue):
 		_require(isinstance(issue, str) and re.fullmatch(r'[A-Z][A-Z0-9_]*-[1-9][0-9]*', issue) is not None,
 			'Jira input must be a canonical issue key')
-		provider_identity()
-		value = jira_json('GET', '/rest/api/3/issue/' + quote(issue, safe='') + '?fields=key')
+		require_current_admission(None, admission_driver, effect=lambda: provider_identity())
+		value = require_current_admission(None, admission_driver, effect=lambda: jira_json('GET', '/rest/api/3/issue/' + quote(issue, safe='') + '?fields=key'))
 		_require(isinstance(value, dict) and isinstance(value.get('key'), str) and
 			re.fullmatch(r'[A-Z][A-Z0-9_]*-[1-9][0-9]*', value['key']) is not None,
 			'Jira canonical issue key is missing or malformed')
@@ -1668,8 +1778,8 @@ def _build(config):
 	def jira_scope_config():
 		# Use the same pinned accepted project bytes as closeout, never an
 		# adapter-local selector or a ticket-supplied scope assertion.
-		value = observe_accepted_project_config({'operation': 'ACCEPTED_PROJECT_CONFIG',
-			'source_identity': {'kind': 'installed_project_configuration', 'path': '.agentic/PROJECT_CONFIG.yaml'}})
+		value = require_current_admission(None, admission_driver, effect=lambda: observe_accepted_project_config({'operation': 'ACCEPTED_PROJECT_CONFIG',
+			'source_identity': {'kind': 'installed_project_configuration', 'path': '.agentic/PROJECT_CONFIG.yaml'}}))
 		return load_yaml(base64.b64decode(value['result']['raw_bytes_base64'], validate=True))
 
 	# Freeze only bytes already durable when the upgraded adapter first opens.
@@ -1727,20 +1837,20 @@ def _build(config):
 		row = {'issue_id': record['binding']['issue_id'], 'operation_id': operation_id,
 			'intent_sha256': fingerprint('controller-jira-operation',
 				{key: value for key, value in record.items() if key != 'created_at'})}
-		raise ValidationError(f"{row['issue_id']} operation {operation_id}: historical identity envelope is unavailable; stop writers; restore independent historical evidence; healthy SUCCEEDED rows may use jira-identity-adopt; unresolved or held rows may explicitly retire without replay using " + _jira_resolution_command(jira_scope_config(), row))
+		raise ValidationError(f"{row['issue_id']} operation {operation_id}: historical identity envelope is unavailable; stop writers; restore independent historical evidence; healthy SUCCEEDED rows may use jira-identity-adopt; unresolved or held rows may explicitly retire without replay using " + _jira_resolution_command(require_current_admission(None, admission_driver, effect=lambda: jira_scope_config()), row))
 
 	def read_assignment(record):
 		from agentic.intake_assignment import verify_assignment_record
 		from agentic.continuous_controller import _jira_operation_identity
 		verify_assignment_record(record)
 		issue = record['ticket_key']
-		provider = provider_identity()
-		identity = _jira_operation_identity(jira_scope_config(),
+		provider = require_current_admission(None, admission_driver, effect=lambda: provider_identity())
+		identity = _jira_operation_identity(require_current_admission(None, admission_driver, effect=lambda: jira_scope_config()),
 			{'jira_provider': provider, 'binding': {'issue_id': issue}})
 		_require(identity == record.get('jira_identity'), 'Assignment recovery identity differs from accepted configuration')
-		observe_issue_identity(issue)
-		observe_issue_policy(issue)
-		value = jira_json('GET', '/rest/api/3/issue/' + quote(issue, safe='') + '?fields=labels,comment')
+		require_current_admission(None, admission_driver, effect=lambda: observe_issue_identity(issue))
+		require_current_admission(None, admission_driver, effect=lambda: observe_issue_policy(issue))
+		value = require_current_admission(None, admission_driver, effect=lambda: jira_json('GET', '/rest/api/3/issue/' + quote(issue, safe='') + '?fields=labels,comment'))
 		_require(value.get('key') == issue, 'Assignment recovery returned a different issue')
 		fields = value.get('fields', {})
 		page = fields.get('comment', {})
@@ -1785,16 +1895,16 @@ def _build(config):
 	def observe_issue_policy(issue):
 		_require(isinstance(issue, str) and re.fullmatch(r'[A-Z][A-Z0-9_]*-[1-9][0-9]*', issue) is not None,
 			'Jira scope needs a canonical issue key')
-		policy = jira_scope_config()
+		policy = require_current_admission(None, admission_driver, effect=lambda: jira_scope_config())
 		from agentic.provider_identity import require_jira_write_identity
-		provider = provider_identity()
+		provider = require_current_admission(None, admission_driver, effect=lambda: provider_identity())
 		require_jira_write_identity(policy, provider)
 		fields_query = '?fields=project,parent,labels,components,issuetype,summary'
 		current, seen, epics, snapshot, kind = issue, set(), [], None, None
 		for _ in range(16):
 			_require(current not in seen, 'Jira scope ancestry is cyclic')
 			seen.add(current)
-			value = jira_json('GET', '/rest/api/3/issue/' + quote(current, safe='') + fields_query)
+			value = require_current_admission(None, admission_driver, effect=lambda: jira_json('GET', '/rest/api/3/issue/' + quote(current, safe='') + fields_query))
 			_require(isinstance(value, dict) and value.get('key') == current, 'Jira scope issue key differs from the requested key')
 			fields = value.get('fields', {})
 			project = fields.get('project', {})
@@ -1834,17 +1944,17 @@ def _build(config):
 		closure_status = binding.get('owner_closure_status_id')
 		query = '?fields=status' if closure_status is None else '?fields=status,updated&expand=changelog'
 		try:
-			value = jira_json('GET', '/rest/api/3/issue/' + quote(binding['issue_id'], safe='') + query)
+			value = require_current_admission(None, admission_driver, effect=lambda: jira_json('GET', '/rest/api/3/issue/' + quote(binding['issue_id'], safe='') + query))
 		except _JiraTimeout:
 			raise JiraTransitionNotAttempted('Jira status read timed out before any POST') from None
 		status_id = value.get('fields', {}).get('status', {}).get('id')
 		observed_at = _clock_text(clock)
-		provider = binding.get('jira_provider') or provider_identity()
+		provider = binding.get('jira_provider') or require_current_admission(None, admission_driver, effect=lambda: provider_identity())
 		_require(isinstance(status_id, str) and status_id, 'Jira issue status is missing')
 		result = {'issue_id': binding['issue_id'], 'status_id': status_id, 'observed_at': observed_at, 'jira_provider': provider}
 		if closure_status is not None:
-			_require(provider == provider_identity(), 'Owner closure provider identity differs')
-			result['owner_closure'] = jira_owner_closure(value, binding['issue_id'], closure_status, provider, observed_at)
+			_require(provider == require_current_admission(None, admission_driver, effect=lambda: provider_identity()), 'Owner closure provider identity differs')
+			result['owner_closure'] = require_current_admission(None, admission_driver, effect=lambda: jira_owner_closure(value, binding['issue_id'], closure_status, provider, observed_at))
 		return result
 
 	def jira_history_order(histories):
@@ -1930,7 +2040,9 @@ def _build(config):
 		history = jira_status_history(issue)
 		_require(history, 'Owner closure needs actor-bound status transition history')
 		latest = history[-1]
-		_require(latest['actor'] != provider['controller_actor_id'],
+		from agentic.jira_owner_policy import context_available, annotate, validate
+		shared = latest['actor'] == provider['controller_actor_id']
+		_require(not shared or context_available(),
 			"Owner closure actor equals the controller actor; a controller sharing the owner's Jira account can't tell the two apart; owner closes in Jira using a distinct actor")
 		_require(latest['to'] == expected_status_id
 			and isinstance(latest['from'], str) and latest['from'] != latest['to'],
@@ -1938,21 +2050,27 @@ def _build(config):
 		created = jira_timestamp(latest['created'])
 		_require(created <= jira_timestamp(issue.get('fields', {}).get('updated')) <= timestamp(observed_at),
 			'Owner closure transition is outside its provider observation window')
-		return {'issue_id': issue_id, 'jira_provider': provider, 'status': latest['to'],
+		proof = {'issue_id': issue_id, 'jira_provider': provider, 'status': latest['to'],
 			'from_status': latest['from'], 'actor': latest['actor'], 'history_id': latest['id'],
 			'transition_at': created.isoformat(timespec='milliseconds' if created.microsecond and created.microsecond % 1000 == 0 else 'auto').replace('+00:00', 'Z'), 'observed_at': observed_at}
+		if shared:
+			from agentic.jira_owner_policy import require_current_issue_policy
+			require_current_issue_policy(require_current_admission(None, admission_driver, effect=lambda: observe_issue_policy(issue_id)))
+			proof = annotate(proof, issue['changelog'], issue['fields']['updated'])
+			validate(proof)
+		return proof
 
 	def prepare_transition(record):
 		_require(isinstance(record, dict) and isinstance(record.get('binding'), dict), 'Jira transition record is missing its binding')
 		issue_id = record['binding']['issue_id']
 		_require(isinstance(record.get('transition_id'), str) and record['transition_id'], 'Jira transition identity is missing')
-		provider = provider_identity()
+		provider = require_current_admission(None, admission_driver, effect=lambda: provider_identity())
 		_require(record.get('jira_provider') == provider, 'Jira transition provider differs from the configured identity')
-		policy = observe_issue_policy(issue_id)
+		policy = require_current_admission(None, admission_driver, effect=lambda: observe_issue_policy(issue_id))
 		_require(policy['issue_type'] == 'LEAF', 'Epics are never transitioned')
 		# Jira's updated timestamp is a provider-side lower bound. Retain it
 		# before POST so response loss/restart cannot substitute a later baseline.
-		before = jira_json('GET', '/rest/api/3/issue/' + quote(issue_id, safe='') + '?fields=status,updated&expand=changelog')
+		before = require_current_admission(None, admission_driver, effect=lambda: jira_json('GET', '/rest/api/3/issue/' + quote(issue_id, safe='') + '?fields=status,updated&expand=changelog'))
 		_require(before.get('key') == issue_id and before.get('fields', {}).get('status', {}).get('id') == record.get('from_status_id'),
 			'Jira identity or status moved before the transition')
 		updated = before.get('fields', {}).get('updated')
@@ -1962,7 +2080,7 @@ def _build(config):
 		_require(len(before['changelog']['histories']) < MAX_JIRA_PAGE,
 			'AWF-175 limitation: pre-write refusal at 100 changelog entries; reserve one readback entry within the 100-entry cap')
 
-		available = jira_json('GET', '/rest/api/3/issue/' + quote(issue_id, safe='') + '/transitions')
+		available = require_current_admission(None, admission_driver, effect=lambda: jira_json('GET', '/rest/api/3/issue/' + quote(issue_id, safe='') + '/transitions'))
 		transitions = available.get('transitions') if isinstance(available, dict) else None
 		_require(isinstance(transitions, list), 'Jira available transitions are missing')
 		selected = [item for item in transitions if isinstance(item, dict) and item.get('id') == record['transition_id']]
@@ -1980,10 +2098,10 @@ def _build(config):
 		_require(not jira_attempt_path(record).exists(), 'Jira transition attempt already exists; reconcile without reissuing')
 		try:
 			attempted_at = _clock_text(clock)
-			issue_id = prepare_transition(record)
+			issue_id = require_current_admission(None, admission_driver, effect=lambda: prepare_transition(record))
 		except Exception as exc:
 			raise JiraTransitionNotAttempted('No POST attempted: ' + str(exc)) from exc
-		jira_json('POST', '/rest/api/3/issue/' + quote(issue_id, safe='') + '/transitions', {'transition': {'id': record['transition_id']}})
+		require_current_admission(None, admission_driver, effect=lambda: jira_json('POST', '/rest/api/3/issue/' + quote(issue_id, safe='') + '/transitions', {'transition': {'id': record['transition_id']}}))
 		return {'operation_id': record['operation_id'], 'issue_id': issue_id, 'status': 'ATTEMPTED', 'observed_at': attempted_at, 'jira_provider': record['jira_provider']}
 
 	def read_transition(record, operation):
@@ -1998,7 +2116,7 @@ def _build(config):
 			and operation['jira_provider'] == record['jira_provider'] and operation['status'] == 'ATTEMPTED',
 			'Jira transition readback has a missing or mismatched operation')
 		operation_time = timestamp(operation['observed_at'])
-		value = jira_json('GET', '/rest/api/3/issue/' + quote(issue_id, safe='') + '?fields=status,updated&expand=changelog')
+		value = require_current_admission(None, admission_driver, effect=lambda: jira_json('GET', '/rest/api/3/issue/' + quote(issue_id, safe='') + '?fields=status,updated&expand=changelog'))
 		observed_at = _clock_text(clock)
 		actor = jira_transition_actor(record, value, operation_time, timestamp(observed_at))
 		status = value.get('fields', {}).get('status', {}).get('id')
@@ -2014,9 +2132,9 @@ def _build(config):
 
 	def fetch_scope_page(scope, cursor):
 		_text(scope, 'Jira scope', maximum=4096)
-		started = _invoke(clock, 'monotonic')
+		started = require_current_admission(None, admission_driver, effect=lambda: _invoke(clock, 'monotonic'))
 		wall_started = time.monotonic()
-		observed_provider = provider_identity()
+		observed_provider = require_current_admission(None, admission_driver, effect=lambda: provider_identity())
 		provider = {'cloud_id': observed_provider['cloud_id'], 'project_id': observed_provider['project_id'], 'actor_id': observed_provider['controller_actor_id']}
 		scope_sha = fingerprint('jira-progress-scope', {'scope': scope, 'binding': provider, 'include_epics': False})
 		if cursor is None:
@@ -2043,9 +2161,9 @@ def _build(config):
 			_require(snapshot is not None and cursor == snapshot['expected_cursor'], 'Jira scope continuation has no matching retained snapshot')
 		try:
 			def within_time():
-				_require(_invoke(clock, 'monotonic') - snapshot['started'] <= 60 and
+				_require(require_current_admission(None, admission_driver, effect=lambda: _invoke(clock, 'monotonic')) - snapshot['started'] <= 60 and
 					time.monotonic() - snapshot['wall_started'] <= 60, 'Jira pagination exceeded its time bound')
-			within_time()
+			require_current_admission(None, admission_driver, effect=lambda: within_time())
 			_require(actor_timezone == snapshot['timezone'], 'Jira authenticated user timezone changed during pagination')
 			snapshot['pages'] += 1
 			_require(snapshot['pages'] <= MAX_PAGES, 'Jira pagination exceeded its request bound; two traversals are required')
@@ -2053,8 +2171,8 @@ def _build(config):
 			path = '/rest/api/3/search/jql?jql=' + quote(bounded_scope, safe='') + '&maxResults=' + str(page_size) + '&fields=issuetype,status,updated'
 			if snapshot['token'] is not None:
 				path += '&nextPageToken=' + quote(snapshot['token'], safe='')
-			result = jira_json('GET', path)
-			within_time()
+			result = require_current_admission(None, admission_driver, effect=lambda: jira_json('GET', path))
+			require_current_admission(None, admission_driver, effect=lambda: within_time())
 			snapshot['bytes'] += len(canonical(result))
 			_require(snapshot['bytes'] <= 16 * 1024 * 1024, 'Jira pagination exceeded its byte bound')
 			_require(isinstance(result, dict) and isinstance(result.get('issues'), list) and
@@ -2185,7 +2303,7 @@ def _build(config):
 			slug = re.sub('[^a-z0-9]+', '-', item['ticket'].lower()).strip('-')
 			branches[github['branch_pattern'].format(ticket=item['ticket'], slug=slug)] = item['ticket']
 		numbers = {}
-		for pull in github_pages('repos/' + github['repository'] + '/pulls?state=open', 'items'):
+		for pull in require_current_admission(None, admission_driver, effect=lambda: github_pages('repos/' + github['repository'] + '/pulls?state=open', 'items')):
 			_require(isinstance(pull, dict) and type(pull.get('number')) is int and isinstance(pull.get('head'), dict), 'GitHub pull request observation is malformed')
 			head = pull['head']
 			ticket = branches.get(head.get('ref'))
@@ -2198,15 +2316,15 @@ def _build(config):
 			if ticket not in numbers:
 				result[ticket] = []
 				continue
-			files = github_pages('repos/' + github['repository'] + '/pulls/' + str(numbers[ticket]) + '/files', 'items')
+			files = require_current_admission(None, admission_driver, effect=lambda: github_pages('repos/' + github['repository'] + '/pulls/' + str(numbers[ticket]) + '/files', 'items'))
 			_require(all((isinstance(entry, dict) and isinstance(entry.get('filename'), str) and entry['filename'] for entry in files)), 'GitHub pull request files are malformed')
 			result[ticket] = sorted({entry['filename'] for entry in files})
 		return result
 
 	def observe_planning_backlog(request):
 		request = planning_observation_request(request)
-		inventory = observe_inventory(request['observed_at'])
-		pr_files = open_pull_request_files(inventory['tickets'])
+		inventory = require_current_admission(None, admission_driver, effect=lambda: observe_inventory(request['observed_at']))
+		pr_files = require_current_admission(None, admission_driver, effect=lambda: open_pull_request_files(inventory['tickets']))
 		tickets = []
 		for item in inventory['tickets']:
 			files = {'brief': list(item['paths']), 'open_pr': pr_files[item['ticket']], 'worktree_diff': []}
@@ -2243,7 +2361,7 @@ def _build(config):
 		_require(isinstance(request, dict) and set(request) == {'binding', 'actor_id', 'raw_body_sha256', 'requested', 'now'}, 'Planning owner verification request is malformed')
 		_require(isinstance(owner_source, dict) and owner_source.get('channel') == 'github_pr_comment' and type(owner_source.get('comment_id')) is int and owner_source['comment_id'] > 0, 'Planning owner source is not a GitHub comment')
 		_require(owner_source.get('binding') == request['binding'] and owner_source.get('actor_id') == request['actor_id'] and owner_source.get('raw_body_sha256') == request['raw_body_sha256'], 'Planning owner source differs from the verification request')
-		comment, _etag, _provider_time = gh_json_etag('repos/' + github['repository'] + '/issues/comments/' + str(owner_source['comment_id']))
+		comment, _etag, _provider_time = require_current_admission(None, admission_driver, effect=lambda: gh_json_etag('repos/' + github['repository'] + '/issues/comments/' + str(owner_source['comment_id'])))
 		_require(isinstance(comment, dict) and comment.get('id') == owner_source['comment_id'] and isinstance(comment.get('user'), dict) and isinstance(comment.get('node_id'), str) and comment['node_id'], 'GitHub owner comment is malformed')
 		body = comment.get('body')
 		_require(isinstance(body, str) and comment['user'].get('id') == request['actor_id'] and body == owner_source.get('raw_body') and sha256(body.encode('utf-8')) == request['raw_body_sha256'], 'GitHub owner comment differs from the recorded owner source')
@@ -2305,9 +2423,9 @@ def _build(config):
 			values, page = [], 1
 			for _ in range(MAX_PAGES):
 				path = _append_page('repos/' + github['repository'] + '/pulls?state=closed', page, gh_page_size)
-				response = _json_output(command(gh_executable,
+				response = _json_output(require_current_admission(None, admission_driver, effect=lambda: command(gh_executable,
 					['api', '--hostname', 'github.com', '--method', 'GET', '--paginate', '--slurp', path],
-					timeout_override=min(MAX_SECONDS, source_timeout())))
+					timeout_override=min(MAX_SECONDS, source_timeout()))))
 				source_timeout()
 				if isinstance(response, list):
 					_require(len(response) <= MAX_PAGES and all(isinstance(part, list) for part in response),
@@ -2324,7 +2442,7 @@ def _build(config):
 			raise ValidationError('REPORT_SOURCE_PAGE_BOUND')
 		source_coverage = dict(status='VERIFIED')
 		try:
-			observed_prs = reporting_prs() if source is not None else []
+			observed_prs = require_current_admission(None, admission_driver, effect=lambda: reporting_prs()) if source is not None else []
 		except Exception:
 			# Preserve verified inventory while refusing incomplete PR totals.
 			# Never retain provider errors, partial counts or credential excerpts.

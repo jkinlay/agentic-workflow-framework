@@ -14,10 +14,45 @@ import subprocess
 import unicodedata
 import uuid
 from . import ValidationError
+from .coding_standards_host import AdmissionDriver, require_current_admission
 from .child_process import child_env
 from .canonical import MAX_DOCUMENT_BYTES, _pairs, canonical, loads, now_text, timestamp, validate_value
 from .controller_state import STATE_SCHEMA_VERSION, configure_database, protected_state_path, restrict_state_permissions
 from .reporting.policy import policy_cycle
+
+
+def prepare_controller_standards(store, root, config, payload, host, now, *, retain=False):
+	"""Independently observe policy and retain scoped history before dispatch."""
+	from .canonical import fingerprint
+	from .coding_standards_host import accepted_enabled, prepare_host_delivery
+	scope = fingerprint('controller-standards-enrollment', dict(
+		project_id=config.get('project', {}).get('id'),
+		repository_id=config.get('github', {}).get('repository_id'),
+		root_sha256=hashlib.sha256(str(Path(root).resolve()).encode('utf-8')).hexdigest()))
+	key = 'coding-standards:' + scope
+	with store.connection() as db:
+		row = db.execute('SELECT value FROM controller_meta WHERE key=?', (key,)).fetchone()
+		_require(row is None or row[0] == 'ENABLED', 'CODING_STANDARDS_ENROLLMENT_INVALID')
+		previous = row is not None
+	if not accepted_enabled(root, config, previously_enabled=previous, registered_host=host):
+		return prepare_host_delivery(host, root, config, payload=payload,
+			retain=True, previously_enabled=previous) if retain else None
+	with store.connection() as db:
+		db.execute('INSERT OR IGNORE INTO controller_meta VALUES(?,?)', (key, 'ENABLED'))
+	retained = prepare_host_delivery(host, root, config, payload=payload, retain=True,
+		previously_enabled=previous)
+	admission = retained.admission
+	_require(admission is not None, 'CODING_STANDARDS_POLICY_CHANGED')
+	record = dict(dispatch_id=payload['dispatch_id'], exact_tuple=payload['exact_tuple'],
+		scope_sha256=host.store.scope_sha256, read=json.loads(admission.read_json), observed_at=now)
+	with store.connection() as db:
+		read_key = 'coding-standards-read:' + payload['dispatch_id']
+		prior = db.execute('SELECT value FROM controller_meta WHERE key=?', (read_key,)).fetchone()
+		_require(prior is None, 'CODING_STANDARDS_READ_REPLAY')
+		db.execute('INSERT INTO controller_meta VALUES(?,?)', (read_key, canonical(record).decode()))
+	return retained if retain else admission
+
+
 STREAM_STATES = {'WORKING', 'PAUSED_INPUT', 'BLOCKED', 'COMPLETE'}
 TICKET_STATES = {'ELIGIBLE', 'PAUSED_INPUT', 'BLOCKED', 'COMPLETE'}
 LIFECYCLE_ROLES = {'implementation': 'writer', 'independent_review': 'critic', 'amendment': 'writer'}
@@ -354,7 +389,7 @@ def _controller_owner_policy(config, accepted_policy_root):
 			# A relative root can name another directory; this can only refuse.
 			_refuse_hidden_opt_out(config, accepted_policy_root)
 			if ref is not None:
-				commit = _git(accepted_policy_root, 'rev-parse', '--verify', ref + '^{commit}').decode('ascii').strip()
+				commit = require_current_admission(None, AdmissionDriver(accepted_policy_root, {}), effect=lambda: _git(accepted_policy_root, 'rev-parse', '--verify', ref + '^{commit}')).decode('ascii').strip()
 				raw = _policy_blob(accepted_policy_root, commit, '.agentic/PROJECT_CONFIG.yaml')
 				accepted = load_yaml(raw) if raw is not None else {}
 				_require(isinstance(accepted, dict) and isinstance(accepted.get('github', {}), dict) and isinstance(accepted.get('merge_gate', {}), dict), 'Shared-owner accepted default-branch policy is malformed')
@@ -372,7 +407,7 @@ def _controller_owner_policy(config, accepted_policy_root):
 
 
 def _controller_owner_evidence(config, actor_id, accepted_policy_root):
-	policy = _controller_owner_policy(config, accepted_policy_root)
+	policy = require_current_admission(None, None, effect=lambda: _controller_owner_policy(config, accepted_policy_root))
 	return policy if policy and policy['accepted_owner_policy']['shared_owner_automation_actor_id'] == actor_id else {}
 
 
@@ -380,7 +415,7 @@ def _retained_controller_owner_evidence(evidence, actor_id, config, root):
 	from .shared_owner_policy import validate_retained_owner_evidence
 	retained = validate_retained_owner_evidence(evidence, actor_id)
 	if retained or config is not None:
-		expected = _controller_owner_evidence(config, actor_id, root)
+		expected = require_current_admission(None, None, effect=lambda: _controller_owner_evidence(config, actor_id, root))
 		_require(retained == expected, 'Shared-owner controller policy changed or retained evidence is missing or altered')
 	return retained
 
@@ -393,8 +428,8 @@ def _overlap_owner_evidence(record, config=None, root=None):
 	_require(isinstance(record, dict) and set(record) in (fields, fields | OWNER_EVIDENCE_FIELDS), 'Overlap allowance record is malformed or mutated')
 	approval = record['approval']
 	_require(isinstance(approval, dict) and set(approval) in (approval_fields, approval_fields | OWNER_EVIDENCE_FIELDS), 'Overlap allowance approval is not closed')
-	evidence = _retained_controller_owner_evidence(record, approval['actor_id'], config, root)
-	other = _retained_controller_owner_evidence(approval, approval['actor_id'], config, root)
+	evidence = require_current_admission(None, None, effect=lambda: _retained_controller_owner_evidence(record, approval['actor_id'], config, root))
+	other = require_current_admission(None, None, effect=lambda: _retained_controller_owner_evidence(approval, approval['actor_id'], config, root))
 	_require(evidence == other, 'Overlap allowance approval and record policy annotations differ')
 	if evidence:
 		_require(isinstance(record['binding'], dict) and record['binding'].get('repository_id') == str(config['github']['repository_id']), 'Shared-owner overlap repository differs from accepted owner policy')
@@ -409,7 +444,7 @@ def _replan_owner_evidence(trigger, config=None, root=None):
 	from .canonical import fingerprint
 	_require(trigger.get('trigger_sha256') == fingerprint('controller-replan-trigger', {k: v for k, v in trigger.items() if k != 'trigger_sha256'}), 'Replan trigger digest is mismatched')
 	_require('shared_owner_evidence' not in trigger or set(evidence) == OWNER_EVIDENCE_FIELDS, 'Replan shared-owner evidence is incomplete')
-	retained = _retained_controller_owner_evidence(evidence, trigger['provider_artifact']['actor_id'], config, root)
+	retained = require_current_admission(None, None, effect=lambda: _retained_controller_owner_evidence(evidence, trigger['provider_artifact']['actor_id'], config, root))
 	if retained:
 		_require(trigger['repository_id'] == str(config['github']['repository_id']), 'Shared-owner replan repository differs from accepted owner policy')
 	return retained
@@ -419,13 +454,13 @@ def _active_overlap_owner_evidence(allowances, config=None, root=None):
 	if not allowances:
 		return
 	from .shared_owner_policy import OWNER_EVIDENCE_FIELDS
-	policy = _controller_owner_policy(config, root) if config is not None else {}
+	policy = require_current_admission(None, None, effect=lambda: _controller_owner_policy(config, root)) if config is not None else {}
 	_require(config is not None or root is None or not allowances, 'Rooted overlap scheduling requires reviewed owner configuration')
 	enrolled = bool(policy)
 	for allowance in allowances:
 		if isinstance(allowance, dict) and 'record' in allowance:
 			record = allowance['record']
-			evidence = _overlap_owner_evidence(record, config, root)
+			evidence = require_current_admission(None, None, effect=lambda: _overlap_owner_evidence(record, config, root))
 			if evidence or enrolled:
 				_require(allowance.get('path') == record['binding']['path'] and allowance.get('tickets') == record['binding']['tickets'] and ('allowance_id' not in allowance or allowance['allowance_id'] == record['allowance_id']), 'Overlap scheduling scope differs from its retained owner approval')
 		else:
@@ -449,7 +484,7 @@ def validate_replan_trigger_observation(config, request, observation, *, now, ac
 	_require(isinstance(comment, dict) and set(comment) == comment_fields and comment['id'] == request['comment_id'] and isinstance(comment['node_id'], str) and comment['node_id'].strip() and type(comment['actor_id']) is int and comment['actor_id'] > 0 and isinstance(comment['actor_login'], str) and comment['actor_login'].strip() and comment['author_association'] in {'OWNER', 'MEMBER', 'COLLABORATOR'}, 'Replan trigger comment provider identity is malformed')
 	_provider_fresh(comment, now, 'Replan trigger comment')
 	_require(comment['actor_id'] in set(trusted), 'Replan trigger comment author is not a configured owner')
-	owner_policy = _controller_owner_policy(config, accepted_policy_root)
+	owner_policy = require_current_admission(None, None, effect=lambda: _controller_owner_policy(config, accepted_policy_root))
 	if owner_policy:
 		_require(request['repository_id'] == str(config['github']['repository_id']), 'Replan repository differs from accepted owner policy')
 	owner_evidence = owner_policy if owner_policy and owner_policy['accepted_owner_policy']['shared_owner_automation_actor_id'] == comment['actor_id'] else {}
@@ -466,7 +501,7 @@ def validate_replan_trigger_observation(config, request, observation, *, now, ac
 	artifact['artifact_sha256'] = fingerprint('controller-replan-provider-artifact', artifact)
 	trigger_id = fingerprint('controller-replan-trigger-id', {'repository_id': request['repository_id'], 'comment_id': comment['id'], 'node_id': comment['node_id']})
 	trigger = {'schema_version': REPLAN_TRIGGER_SCHEMA_VERSION, 'source': 'github.com', 'trigger_id': trigger_id, **event, 'observed_at': now, 'provider_artifact': artifact, 'owner_policy_sha256': fingerprint('controller-replan-owner-policy', {'trusted_owner_ids': sorted(trusted)})}
-	_require(_controller_owner_policy(config, accepted_policy_root) == owner_policy, 'Shared-owner controller policy changed before replan retention')
+	_require(require_current_admission(None, None, effect=lambda: _controller_owner_policy(config, accepted_policy_root)) == owner_policy, 'Shared-owner controller policy changed before replan retention')
 	if owner_evidence:
 		trigger['shared_owner_evidence'] = deepcopy(owner_evidence)
 	trigger['trigger_sha256'] = fingerprint('controller-replan-trigger', trigger)
@@ -500,7 +535,7 @@ def validate_overlap_allowance_observation(config, request, observation, invento
 	_provider_fresh(comment, now, 'Overlap allowance comment')
 	trusted = set(config['merge_gate'].get('trusted_owner_ids', []))
 	_require(comment['actor_id'] in trusted, 'Overlap allowance comment author is not a configured owner')
-	owner_policy = _controller_owner_policy(config, accepted_policy_root)
+	owner_policy = require_current_admission(None, None, effect=lambda: _controller_owner_policy(config, accepted_policy_root))
 	if owner_policy:
 		_require(request['repository_id'] == str(config['github']['repository_id']), 'Overlap repository differs from accepted owner policy')
 	owner_evidence = owner_policy if owner_policy and owner_policy['accepted_owner_policy']['shared_owner_automation_actor_id'] == comment['actor_id'] else {}
@@ -530,7 +565,7 @@ def validate_overlap_allowance_observation(config, request, observation, invento
 	seed = {'binding': binding, 'expires_at': request['expires_at'], 'comment_body_sha256': fingerprint('overlap-comment-body', comment['body'])}
 	allowance_id = fingerprint('controller-overlap-allowance', seed)
 	record = {'schema_version': 1, 'allowance_id': allowance_id, 'source_id': source_id, 'binding': binding, 'approval': {'actor_id': comment['actor_id'], 'actor_login': comment['actor_login'], 'comment_id': comment['id'], 'comment_node_id': comment['node_id'], 'created_at': comment['created_at'], 'body': comment['body'], 'body_sha256': seed['comment_body_sha256']}, 'expires_at': request['expires_at'], 'provider_binding_sha256': fingerprint('overlap-provider-observation', observation)}
-	_require(_controller_owner_policy(config, accepted_policy_root) == owner_policy, 'Shared-owner controller policy changed before overlap retention')
+	_require(require_current_admission(None, None, effect=lambda: _controller_owner_policy(config, accepted_policy_root)) == owner_policy, 'Shared-owner controller policy changed before overlap retention')
 	if owner_evidence:
 		record.update(deepcopy(owner_evidence))
 		record['approval'].update(deepcopy(owner_evidence))
@@ -550,7 +585,7 @@ def _git(root, *args):
 	environment = {key: value for key, value in os.environ.items() if not key.upper().startswith('GIT_') and key.upper() not in {'PYTHONPATH', 'PYTHONHOME'}}
 	environment.update(GIT_TERMINAL_PROMPT='0', GIT_OPTIONAL_LOCKS='0', GIT_NO_REPLACE_OBJECTS='1', GIT_CONFIG_NOSYSTEM='1', GIT_CONFIG_GLOBAL=os.devnull, GIT_NO_LAZY_FETCH='1')
 	try:
-		result = subprocess.run(['git', '--no-replace-objects', '-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=' + os.devnull, '-c', 'core.quotePath=false', '-c', 'protocol.file.allow=never', '-c', 'safe.directory=' + str(root), '-C', str(root), *args], capture_output=True, timeout=30, check=False, env=child_env(environment))
+		result = require_current_admission(None, AdmissionDriver(root, {}), effect=lambda: subprocess.run(['git', '--no-replace-objects', '-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=' + os.devnull, '-c', 'core.quotePath=false', '-c', 'protocol.file.allow=never', '-c', 'safe.directory=' + str(root), '-C', str(root), *args], capture_output=True, timeout=30, check=False, env=child_env(environment)))
 	except (OSError, subprocess.SubprocessError) as exc:
 		raise ValidationError(f'Git path inventory failed: {type(exc).__name__}') from exc
 	_require(result.returncode == 0, 'Git path inventory could not be observed')
@@ -593,8 +628,8 @@ def canonical_reservation_sources(sources, repository_root, head_sha, tree_sha, 
 	_require(isinstance(sources, list), 'Reservation sources must be a list')
 	root = Path(repository_root).resolve(strict=True)
 	_require(str(repository_id).isdecimal(), 'Reservation repository identity is invalid')
-	_require(_git(root, 'rev-parse', 'HEAD').decode('ascii', 'strict').strip() == head_sha and _git(root, 'rev-parse', 'HEAD^{tree}').decode('ascii', 'strict').strip() == tree_sha, 'Reservation source repository tuple is stale')
-	tracked_records = _git(root, 'ls-files', '-s', '-z').decode('utf-8', 'strict').split('\x00')
+	_require(require_current_admission(None, AdmissionDriver(root, {}), effect=lambda: _git(root, 'rev-parse', 'HEAD')).decode('ascii', 'strict').strip() == head_sha and require_current_admission(None, AdmissionDriver(root, {}), effect=lambda: _git(root, 'rev-parse', 'HEAD^{tree}')).decode('ascii', 'strict').strip() == tree_sha, 'Reservation source repository tuple is stale')
+	tracked_records = require_current_admission(None, AdmissionDriver(root, {}), effect=lambda: _git(root, 'ls-files', '-s', '-z')).decode('utf-8', 'strict').split('\x00')
 	modes = {}
 	for record in tracked_records:
 		if not record:
@@ -604,10 +639,10 @@ def canonical_reservation_sources(sources, repository_root, head_sha, tree_sha, 
 		_require(stage == '0', 'Reservation Git inventory contains an unmerged path')
 		modes[name] = mode
 	tracked = list(modes)
-	untracked = _git(root, 'ls-files', '--others', '--exclude-standard', '-z').decode('utf-8', 'strict').split('\x00')
+	untracked = require_current_admission(None, AdmissionDriver(root, {}), effect=lambda: _git(root, 'ls-files', '--others', '--exclude-standard', '-z')).decode('utf-8', 'strict').split('\x00')
 	known = {name.casefold(): name for name in [*tracked, *untracked] if name}
 	_require(len(known) == len([name for name in [*tracked, *untracked] if name]), 'Repository has case-folded path aliases')
-	dirty = set(_git(root, 'diff', '--name-only', '-z', 'HEAD', '--').decode('utf-8', 'strict').split('\x00'))
+	dirty = set(require_current_admission(None, AdmissionDriver(root, {}), effect=lambda: _git(root, 'diff', '--name-only', '-z', 'HEAD', '--')).decode('utf-8', 'strict').split('\x00'))
 	dirty.update(name for name in untracked if name)
 	dirty.discard('')
 	current = timestamp(now)
@@ -657,14 +692,14 @@ def canonical_repository_paths(tickets, repository_root, head_sha, tree_sha):
 		if parent.exists() and _reparse(parent):
 			raise ValidationError('Repository worktree traverses a link, junction, or reparse point')
 	root = root_input.resolve(strict=True)
-	observed_root = Path(_git(root, 'rev-parse', '--show-toplevel').decode('utf-8', 'strict').strip()).resolve(strict=True)
+	observed_root = Path(require_current_admission(None, AdmissionDriver(root, {}), effect=lambda: _git(root, 'rev-parse', '--show-toplevel')).decode('utf-8', 'strict').strip()).resolve(strict=True)
 	_require(observed_root == root, 'Pinned repository root differs from the Git worktree')
 	_require(isinstance(head_sha, str) and re.fullmatch('[0-9a-f]{40}', head_sha) and isinstance(tree_sha, str) and re.fullmatch('[0-9a-f]{40}', tree_sha), 'Repository ownership needs lowercase full head and tree pins')
-	observed_head = _git(root, 'rev-parse', 'HEAD').decode('ascii', 'strict').strip()
-	observed_tree = _git(root, 'rev-parse', 'HEAD^{tree}').decode('ascii', 'strict').strip()
+	observed_head = require_current_admission(None, AdmissionDriver(root, {}), effect=lambda: _git(root, 'rev-parse', 'HEAD')).decode('ascii', 'strict').strip()
+	observed_tree = require_current_admission(None, AdmissionDriver(root, {}), effect=lambda: _git(root, 'rev-parse', 'HEAD^{tree}')).decode('ascii', 'strict').strip()
 	_require((observed_head, observed_tree) == (head_sha, tree_sha), 'Repository ownership tuple differs from the pinned head/tree')
 	try:
-		records = _git(root, 'ls-files', '-s', '-z').decode('utf-8', 'strict').split('\x00')
+		records = require_current_admission(None, AdmissionDriver(root, {}), effect=lambda: _git(root, 'ls-files', '-s', '-z')).decode('utf-8', 'strict').split('\x00')
 	except UnicodeDecodeError as exc:
 		raise ValidationError('Git path inventory contains a non-UTF-8 path') from exc
 	modes, canonical_names, directory_names = ({}, {}, {})
@@ -1003,8 +1038,11 @@ class ContinuousControllerStore:
 			append_plan_record(state_store, result['record'])
 		return result
 
-	def __init__(self, path, stream_ids, cadence_seconds=DEFAULT_STATUS_CADENCE_SECONDS, worktree_roots=(), periodic_status_enabled=True, migrate_cadence=False, migrate_streams=False):
+	def __init__(self, path, stream_ids, cadence_seconds=DEFAULT_STATUS_CADENCE_SECONDS, worktree_roots=(), periodic_status_enabled=True, migrate_cadence=False, migrate_streams=False, accepted_policy_root=None):
 		self.worktree_roots = tuple((Path(root).resolve(strict=False) for root in worktree_roots))
+		if accepted_policy_root is not None:
+			from .shared_owner_policy import consumer_policy_root
+			self.accepted_policy_root = consumer_policy_root(root=Path(accepted_policy_root).resolve(), store=self)
 		self.path = protected_state_path(path, self.worktree_roots)
 		_require(isinstance(stream_ids, (list, tuple)) and stream_ids and (len(stream_ids) == len(set(stream_ids))) and all((isinstance(item, str) and item.strip() for item in stream_ids)), 'Configured stream identities must be unique nonempty strings')
 		_require(type(cadence_seconds) is int and cadence_seconds > 0, 'Status cadence must be positive seconds')
@@ -1160,7 +1198,7 @@ class ContinuousControllerStore:
 
 	def register_overlap_allowance(self, record, now, *, owner_config=None, accepted_policy_root=None):
 		timestamp(now)
-		_overlap_owner_evidence(record, owner_config, accepted_policy_root)
+		require_current_admission(None, None, effect=lambda: _overlap_owner_evidence(record, owner_config, accepted_policy_root))
 		_require(record['schema_version'] == 1, 'Overlap allowance record is malformed or mutated')
 		binding = record['binding']
 		_require(isinstance(binding, dict) and set(binding) == {'repository_id', 'cycle_id', 'path', 'tickets', 'pull_requests', 'heads', 'changed_files'}, 'Overlap allowance binding is not closed')
@@ -1186,14 +1224,14 @@ class ContinuousControllerStore:
 
 	def recheck_overlap_allowance(self, allowance_id, record, now, *, owner_config=None, accepted_policy_root=None):
 		timestamp(now)
-		_overlap_owner_evidence(record, owner_config, accepted_policy_root)
+		require_current_admission(None, None, effect=lambda: _overlap_owner_evidence(record, owner_config, accepted_policy_root))
 		with self.transaction() as db:
 			row = db.execute('SELECT status,record_json FROM controller_overlap_allowance WHERE allowance_id=?', (allowance_id,)).fetchone()
 			_require(row is not None and row['status'] == 'ACTIVE', 'Overlap allowance is not active at lane start')
 			prior = loads(row['record_json'])
 			stable = {'schema_version', 'allowance_id', 'source_id', 'binding', 'approval', 'expires_at'}
 			_require(all((prior[key] == record.get(key) for key in stable)), 'Overlap allowance live scope changed between plan and lane start')
-			_require(_overlap_owner_evidence(prior, owner_config, accepted_policy_root) == _overlap_owner_evidence(record, owner_config, accepted_policy_root), 'Overlap allowance retained policy changed at lane start')
+			_require(require_current_admission(None, None, effect=lambda: _overlap_owner_evidence(prior, owner_config, accepted_policy_root)) == require_current_admission(None, None, effect=lambda: _overlap_owner_evidence(record, owner_config, accepted_policy_root)), 'Overlap allowance retained policy changed at lane start')
 			_require(timestamp(now) < timestamp(record['expires_at']), 'Overlap allowance expired before lane start')
 			refreshed = deepcopy(record)
 			db.execute('UPDATE controller_overlap_allowance SET record_json=?,updated_at=? WHERE allowance_id=?', (canonical(refreshed).decode(), now, allowance_id))
@@ -1289,7 +1327,7 @@ class ContinuousControllerStore:
 		row = db.execute('SELECT record_json FROM controller_overlap_allowance WHERE allowance_id=?', (gate['allowance_id'],)).fetchone()
 		_require(row is not None, 'Overlap synchronization lost its retained owner approval')
 		source = loads(row['record_json'])
-		expected = _overlap_owner_evidence(source, owner_config, accepted_policy_root)
+		expected = require_current_admission(None, None, effect=lambda: _overlap_owner_evidence(source, owner_config, accepted_policy_root))
 		retained = gate.get('shared_owner_evidence', {})
 		_require(isinstance(retained, dict) and ('shared_owner_evidence' not in gate or set(retained) == OWNER_EVIDENCE_FIELDS), 'Overlap synchronization shared-owner evidence is incomplete')
 		_require(retained == expected and (not expected or type(gate.get('owner_actor_id')) is int and gate['owner_actor_id'] == source['approval']['actor_id']), 'Overlap synchronization policy evidence is missing or altered')
@@ -1331,7 +1369,7 @@ class ContinuousControllerStore:
 			_require(isinstance(payload, dict) and payload.get('gate_id') == gate_id, 'Unknown overlap synchronization gate has no decided execution identity')
 			not_before = row['updated_at']
 		_require(callable(receipt_reader), 'Unknown overlap synchronization outcome needs a receipt-only reconciler')
-		receipt = receipt_reader(deepcopy(payload))
+		receipt = require_current_admission(None, None, effect=lambda: receipt_reader(deepcopy(payload)))
 		return self._finish_overlap_sync_receipt(gate_id, payload, receipt, expected_status='UNKNOWN', not_before=not_before, owner_config=owner_config, accepted_policy_root=accepted_policy_root)
 
 	def execute_overlap_sync_gate(self, gate_id, observation, sync_writer, now, *, owner_config=None, accepted_policy_root=None):
@@ -1363,7 +1401,7 @@ class ContinuousControllerStore:
 			gate['execution'] = payload
 			db.execute("UPDATE controller_overlap_sync_gate SET status='IN_FLIGHT',record_json=?,updated_at=? WHERE gate_id=?", (canonical(gate).decode(), now, gate_id))
 		try:
-			receipt = sync_writer(deepcopy(payload))
+			receipt = require_current_admission(None, None, effect=lambda: sync_writer(deepcopy(payload)))
 		except Exception:
 			with self.transaction() as db:
 				gate['status'] = 'UNKNOWN'
@@ -1493,7 +1531,7 @@ class ContinuousControllerStore:
 		_require(re.fullmatch('[0-9a-f]{64}', trigger['owner_policy_sha256'] or '') is not None, 'Replan trigger owner policy binding is malformed')
 		seed = {key: deepcopy(value) for key, value in trigger.items() if key != 'trigger_sha256'}
 		_require(trigger['trigger_sha256'] == fingerprint('controller-replan-trigger', seed), 'Replan trigger digest is mismatched')
-		_replan_owner_evidence(trigger, owner_config, accepted_policy_root)
+		require_current_admission(None, None, effect=lambda: _replan_owner_evidence(trigger, owner_config, accepted_policy_root))
 		with self.transaction() as db:
 			binding = db.execute("SELECT value FROM controller_meta WHERE key='repository_binding'").fetchone()
 			if binding is not None:
@@ -1535,12 +1573,12 @@ class ContinuousControllerStore:
 		for row in db.execute("SELECT seal_id,record_json FROM controller_replan_seal WHERE status='SEALED' ORDER BY rowid"):
 			record = loads(row['record_json'])
 			trigger = record['trigger']
-			_replan_owner_evidence(trigger, owner_config, accepted_policy_root)
+			require_current_admission(None, None, effect=lambda: _replan_owner_evidence(trigger, owner_config, accepted_policy_root))
 			if trigger['next_inventory_sha256'] == inventory_sha256 and trigger['nonterminal_dispatch_ids'] == ids and record.get('nonterminal') == current:
 				return (True, row['seal_id'], False)
 		for row in db.execute("SELECT seal_id,record_json FROM controller_replan_seal WHERE status='CONSUMED' ORDER BY rowid DESC"):
 			record = loads(row['record_json'])
-			_replan_owner_evidence(record['trigger'], owner_config, accepted_policy_root)
+			require_current_admission(None, None, effect=lambda: _replan_owner_evidence(record['trigger'], owner_config, accepted_policy_root))
 			admission = record.get('admission')
 			if not isinstance(admission, dict) or admission.get('inventory_sha256') != inventory_sha256:
 				continue
@@ -1558,7 +1596,7 @@ class ContinuousControllerStore:
 		tickets = [_ticket(item) for item in inventory]
 		_require(len(tickets) == len({item['ticket'] for item in tickets}), 'Scoped inventory has duplicate tickets')
 		validated_reservations = [_reservation_record(item) for item in reservations]
-		_active_overlap_owner_evidence(overlap_allowances, owner_config, accepted_policy_root)
+		require_current_admission(None, None, effect=lambda: _active_overlap_owner_evidence(overlap_allowances, owner_config, accepted_policy_root))
 		with self.transaction() as db:
 			boundary, seal_id, admitted = self._round_boundary_seal(db, tickets, inventory_sha256, owner_config, accepted_policy_root)
 			if boundary and seal_id is None:
@@ -1671,7 +1709,7 @@ class ContinuousControllerStore:
 	def finish_and_refill(self, stream_id, ticket, inventory, now, host_capacity, overlap_allowances=(), *, reservations=(), inventory_sha256=None, owner_config=None, accepted_policy_root=None):
 		timestamp(now)
 		tickets = [_ticket(item) for item in inventory]
-		_active_overlap_owner_evidence(overlap_allowances, owner_config, accepted_policy_root)
+		require_current_admission(None, None, effect=lambda: _active_overlap_owner_evidence(overlap_allowances, owner_config, accepted_policy_root))
 		repeated = next((item for item in tickets if item['ticket'] == ticket), None)
 		_require(repeated is None or repeated['disposition'] == 'COMPLETE', 'Completed ticket remains dispatch-eligible; record its terminal lifecycle state before refill')
 		with self.transaction() as db:
@@ -1703,17 +1741,44 @@ class ContinuousControllerStore:
 			return self._snapshot(db)
 
 	def digest(self, now, *, calendar=None, owner_config=None, accepted_policy_root=None):
+		from .canonical import fingerprint
 		current = timestamp(now)
+		root = accepted_policy_root or getattr(self, 'accepted_policy_root', None)
+		if root is None and len(self.worktree_roots) == 1:
+			root = self.worktree_roots[0]
 		warnings = []
 		from .shared_owner_policy import configured_shared_owner_actor_id
 		if owner_config is not None and configured_shared_owner_actor_id(owner_config) is not None:
-			evidence = _controller_owner_evidence(owner_config, owner_config.get("github", {}).get("expected_actor_id"), accepted_policy_root)
+			evidence = require_current_admission(None, None, effect=lambda: _controller_owner_evidence(owner_config, owner_config.get("github", {}).get("expected_actor_id"), root))
 			if evidence:
 				warnings = evidence["accepted_owner_policy"]["warnings"]
+		from .jira_owner_visibility import CODE as JIRA_WARNING_CODE, jira_owner_warnings
+		jira_warnings = jira_owner_warnings(root, owner_config)
+		if jira_warnings:
+			warnings = [item for item in warnings if item['code'] != JIRA_WARNING_CODE]
+		warnings += jira_warnings
 		with self.transaction() as db:
-			pending = db.execute("SELECT payload_json FROM controller_outbox WHERE acknowledged_at IS NULL AND kind<>'REPORT' ORDER BY rowid LIMIT 1").fetchone()
+			pending = db.execute("SELECT * FROM controller_outbox WHERE acknowledged_at IS NULL AND kind NOT IN ('REPORT','SUPERSEDED') ORDER BY rowid LIMIT 1").fetchone()
 			if pending is not None:
-				return loads(pending['payload_json'])
+				body = loads(pending['payload_json'])
+				missing = [item for item in warnings if item not in body.get('owner_policy_warnings', [])]
+				if missing:
+					# Retain the old immutable delivery and issue a newly bound
+					# snapshot. Never rewrite a delivery already seen by a host.
+					prior_id = body.pop('delivery_id')
+					# The status snapshot remains historical. Only the owner policy
+					# observation is current; never relabel old stream facts as new.
+					body['supersedes_delivery_id'] = prior_id
+					if jira_warnings:
+						body['jira_owner_policy_observed_at'] = now
+					if any(item['code'] == 'SHARED_OWNER_AUTOMATION_ACCOUNT' for item in missing):
+						body['owner_policy_observed_at'] = now
+					body['owner_policy_warnings'] = deepcopy(warnings)
+					delivery_id = fingerprint('controller-status-digest', {'revision': pending['revision'], **body})
+					body['delivery_id'] = delivery_id
+					db.execute("UPDATE controller_outbox SET kind='SUPERSEDED' WHERE delivery_id=?", (prior_id,))
+					db.execute('INSERT INTO controller_outbox VALUES(?,?,?,?,?,NULL)', (delivery_id, body['kind'], pending['revision'], body['observed_at'], canonical(body).decode()))
+				return body
 			revision = int(self._meta(db, 'revision'))
 			last_revision = int(self._meta(db, 'last_digest_revision'))
 			last_regular = self._meta(db, 'last_regular_digest')
@@ -1753,12 +1818,19 @@ class ContinuousControllerStore:
 			if row['acknowledged_at'] is not None:
 				return loads(row['payload_json'])
 			_require(timestamp(delivered_at) >= timestamp(row['observed_at']), 'Digest acknowledgement predates its observation')
+			payload = loads(row['payload_json'])
+			if isinstance(payload, dict) and 'jira_owner_policy_observed_at' in payload:
+				_require(timestamp(delivered_at) >= timestamp(payload['jira_owner_policy_observed_at']),
+					'Digest acknowledgement predates its Jira policy warning observation')
+			if isinstance(payload, dict) and 'owner_policy_observed_at' in payload:
+				_require(timestamp(delivered_at) >= timestamp(payload['owner_policy_observed_at']),
+					'Digest acknowledgement predates its owner policy warning observation')
 			db.execute('UPDATE controller_outbox SET acknowledged_at=? WHERE delivery_id=?', (delivered_at, delivery_id))
 			prior_revision = int(self._meta(db, 'last_digest_revision'))
 			db.execute("UPDATE controller_meta SET value=? WHERE key='last_digest_revision'", (str(max(prior_revision, row['revision'])),))
 			if row['kind'] == 'REGULAR':
 				db.execute("UPDATE controller_meta SET value=? WHERE key='last_regular_digest'", (row['observed_at'],))
-			return loads(row['payload_json'])
+			return payload
 
 	@staticmethod
 	def _create_dispatch_intents(db, now):
@@ -1798,7 +1870,7 @@ class ContinuousControllerStore:
 		_require(isinstance(allowance_records, list), 'Lane-start waiver binding needs validated allowance records')
 		by_ticket = {}
 		for record in allowance_records:
-			_overlap_owner_evidence(record, owner_config, accepted_policy_root)
+			require_current_admission(None, None, effect=lambda: _overlap_owner_evidence(record, owner_config, accepted_policy_root))
 			_require(isinstance(record, dict) and record.get('schema_version') == 1 and isinstance(record.get('binding'), dict), 'Lane-start waiver source is malformed')
 			for ticket in record['binding'].get('tickets', []):
 				by_ticket.setdefault(ticket, []).append(record)
@@ -1812,7 +1884,7 @@ class ContinuousControllerStore:
 						continue
 					waiver_binding = {'dispatch_id': row['dispatch_id'], 'ticket': payload['ticket'], 'stream': payload['stream'], 'exact_tuple': payload['exact_tuple'], 'allowance_id': allowance['allowance_id'], 'path': binding['path'], 'tickets': binding['tickets']}
 					waiver = {'schema_version': 1, 'binding': waiver_binding, 'persisted_at': now, 'observation_sha256': allowance['provider_binding_sha256']}
-					evidence = _overlap_owner_evidence(allowance, owner_config, accepted_policy_root)
+					evidence = require_current_admission(None, None, effect=lambda: _overlap_owner_evidence(allowance, owner_config, accepted_policy_root))
 					if evidence:
 						waiver['shared_owner_evidence'] = deepcopy(evidence)
 						waiver['owner_actor_id'] = allowance['approval']['actor_id']
@@ -1862,12 +1934,12 @@ class ContinuousControllerStore:
 				if 'shared_owner_evidence' in waiver or 'owner_actor_id' in waiver:
 					from .shared_owner_policy import OWNER_EVIDENCE_FIELDS
 					_require(isinstance(waiver.get('shared_owner_evidence'), dict) and set(waiver['shared_owner_evidence']) == OWNER_EVIDENCE_FIELDS, 'Dispatch waiver shared-owner evidence is incomplete')
-					_retained_controller_owner_evidence(waiver.get('shared_owner_evidence', {}), waiver.get('owner_actor_id'), owner_config, accepted_policy_root)
+					require_current_admission(None, None, effect=lambda: _retained_controller_owner_evidence(waiver.get('shared_owner_evidence', {}), waiver.get('owner_actor_id'), owner_config, accepted_policy_root))
 					binding = waiver['binding']
 					source_row = db.execute('SELECT record_json FROM controller_overlap_allowance WHERE allowance_id=?', (binding['allowance_id'],)).fetchone()
 					_require(source_row is not None, 'Dispatch waiver lost its retained owner approval')
 					source = loads(source_row['record_json'])
-					_require(_overlap_owner_evidence(source, owner_config, accepted_policy_root) == waiver['shared_owner_evidence'] and all(binding.get(key) == source['binding'][key] for key in ('path', 'tickets')) and all(binding.get(key) == payload[key] for key in ('dispatch_id', 'ticket', 'stream', 'exact_tuple')), 'Dispatch waiver scope differs from its retained owner approval')
+					_require(require_current_admission(None, None, effect=lambda: _overlap_owner_evidence(source, owner_config, accepted_policy_root)) == waiver['shared_owner_evidence'] and all(binding.get(key) == source['binding'][key] for key in ('path', 'tickets')) and all(binding.get(key) == payload[key] for key in ('dispatch_id', 'ticket', 'stream', 'exact_tuple')), 'Dispatch waiver scope differs from its retained owner approval')
 			for evidence in payload.get('overlap_sync_evidence', []):
 				gate_row = db.execute('SELECT record_json FROM controller_overlap_sync_gate WHERE gate_id=?', (evidence.get('gate_id'),)).fetchone()
 				_require(gate_row is not None, 'Critic dispatch lost its retained overlap synchronization gate')
@@ -2056,7 +2128,7 @@ def _require_canonical_issue(issue, *, observe_issue_identity=None, now):
 		'Jira input must be a canonical issue key')
 	if observe_issue_identity is not None:
 		_require(callable(observe_issue_identity), 'Canonical issue observer is unavailable')
-		observed = observe_issue_identity(issue)
+		observed = require_current_admission(None, None, effect=lambda: observe_issue_identity(issue))
 		_require(isinstance(observed, dict) and set(observed) == {'issue_key', 'observed_at'} and
 			observed['issue_key'] == issue, 'Jira input differs from the provider canonical issue key')
 		from .canonical import fresh
@@ -2083,7 +2155,7 @@ def production_batch_operation(*, config, request, coordinator):
 	_require(request['repository_id'] == config.get('github', {}).get('repository_id'),
 		'Batch repository differs from accepted configuration')
 	_require(callable(coordinator), 'Batch command requires the reviewed W1 coordinator')
-	candidate = coordinator(deepcopy(request))
+	candidate = require_current_admission(None, None, effect=lambda: coordinator(deepcopy(request)))
 	from .closeout import validate_retained_batch_candidate
 	validate_retained_batch_candidate(candidate, repository_id=request['repository_id'], batch_id=request['batch_id'])
 	return deepcopy(candidate)
@@ -2101,7 +2173,7 @@ def production_batch_closeout(store, *, config, request, coordinator,
 	"""
 	request = batch_operation_request(request)
 	_require(request['operation'] == 'load', 'Batch closeout requires a retained load')
-	candidate = production_batch_operation(config=config, request=request, coordinator=coordinator)
+	candidate = require_current_admission(None, None, effect=lambda: production_batch_operation(config=config, request=request, coordinator=coordinator))
 	from .closeout import assemble_retained_batch_closeout
 	batch, observed_merge = assemble_retained_batch_closeout(candidate, config=config,
 		merge_observer_id=merge_observer_id, merge_observer_registry=merge_observer_registry, now=now)
@@ -2114,32 +2186,32 @@ def production_batch_closeout(store, *, config, request, coordinator,
 		from .integration_queue import _evidence_max_age
 		_require(all(callable(adapter) for adapter in (observe_provider_identity, observe_issue_identity, observe_issue_policy)),
 			'Batch Jira needs reviewed provider, canonical issue and policy observers')
-		require_jira_write_identity(config, observe_provider_identity())
+		require_jira_write_identity(config, require_current_admission(None, None, effect=lambda: observe_provider_identity()))
 		for member in batch['constituents']:
 			issue = member['binding']['issue_id']
-			_require_canonical_issue(issue, observe_issue_identity=observe_issue_identity, now=now)
-			policy = observe_issue_policy(issue)
+			require_current_admission(None, None, effect=lambda: _require_canonical_issue(issue, observe_issue_identity=observe_issue_identity, now=now))
+			policy = require_current_admission(None, None, effect=lambda: observe_issue_policy(issue))
 			_require(isinstance(policy, dict) and set(policy) == {'issue_key', 'issue_type', 'snapshot', 'observed_at'} and
 				policy['issue_key'] == issue, 'Batch Jira policy observation differs from canonical issue')
 			fresh(policy['observed_at'], now, _evidence_max_age(config))
 			policy_context[issue] = deepcopy({key: policy[key] for key in ('issue_type', 'snapshot')})
 	# Check retained identity again after external observations, before T11 can
 	# prepare any intents; W1 remains the sole authority for retained bytes.
-	_require(production_batch_operation(config=config, request=request, coordinator=coordinator) == candidate,
+	_require(require_current_admission(None, None, effect=lambda: production_batch_operation(config=config, request=request, coordinator=coordinator)) == candidate,
 		'Retained batch changed during closeout observation')
 	def guarded_write(record):
-		require_jira_write_identity(config, observe_provider_identity())
-		_require_canonical_issue(record['binding']['issue_id'], observe_issue_identity=observe_issue_identity, now=now)
-		policy = _observe_jira_write_policy(config, record['binding']['issue_id'], observe_issue_policy, now)
+		require_jira_write_identity(config, require_current_admission(None, None, effect=lambda: observe_provider_identity()))
+		require_current_admission(None, None, effect=lambda: _require_canonical_issue(record['binding']['issue_id'], observe_issue_identity=observe_issue_identity, now=now))
+		policy = require_current_admission(None, None, effect=lambda: _observe_jira_write_policy(config, record['binding']['issue_id'], observe_issue_policy, now, store=store))
 		_require(policy['issue_type'] == 'LEAF', 'Epics are never transitioned')
 		from .jira_lifecycle import owner_closure_required
 		_require(not owner_closure_required(config, policy['snapshot']), 'Owner closure is required before the Done write')
-		require_jira_binding_identity(store, config, record['binding'], observe_jira_operation_identity)
-		return write_transition(record)
-	result = production_batch_jira_reconciliation(store, config=config, role='controller',
+		require_current_admission(None, None, effect=lambda: require_jira_binding_identity(store, config, record['binding'], observe_jira_operation_identity))
+		return require_current_admission(None, None, effect=lambda: write_transition(record))
+	result = require_current_admission(None, None, effect=lambda: production_batch_jira_reconciliation(store, config=config, role='controller',
 		batch=batch, observed_merge=observed_merge, now=now, read_current_status=read_current_status,
 		write_transition=guarded_write, read_transition=read_transition, policy_context=policy_context,
-		observe_issue_identity=observe_issue_identity, observe_jira_operation_identity=observe_jira_operation_identity)
+		observe_issue_identity=observe_issue_identity, observe_jira_operation_identity=observe_jira_operation_identity))
 	return {'batch_id': candidate['batch_id'], 'generation': candidate['generation'],
 		'constituents': deepcopy(batch['constituents']), 'jira': result,
 		'count_allowed': False, 'execution_authority': False}
@@ -2383,7 +2455,7 @@ def resolve_jira_operation(store, config, *, issue, operation_id, expected_inten
 	from .canonical import fingerprint
 	from .provider_identity import expected_jira_identity
 	timestamp(now)
-	_require_canonical_issue(issue, now=now)
+	require_current_admission(None, None, effect=lambda: _require_canonical_issue(issue, now=now))
 	_require(disposition == 'ABANDON_NO_REPLAY' and all(isinstance(item, str) and item.strip()
 		for item in (operator, reason, provenance)), 'Resolution requires explicit disposition, operator, reason and provenance')
 	_require(expected_project_id == config.get('project', {}).get('id') and
@@ -2507,12 +2579,30 @@ def jira_reconciliation_binding_matches(retained, current):
 		{key: value for key, value in current.items() if key != 'policy_hash'})
 
 
-def validate_jira_owner_closure(value, request, *, now):
+def validate_jira_owner_closure(value, request, *, now, store=None, config=None):
 	"""An observed Jira closure is evidence, never merge or mutation authorization."""
+	shared = _validate_jira_owner_closure_shape(value, request, now=now)
+	if store is not None and config is not None:
+		from .jira_owner_policy import refuse_hidden_policy
+		refuse_hidden_policy(store, config)
+	if shared:
+		from .jira_owner_policy import context_available, retained_scope, validate
+		if not context_available() and store is not None and config is not None:
+			with retained_scope(store, config, value):
+				validate(value['owner_closure'])
+		else:
+			validate(value['owner_closure'])
+	return value
+
+
+def _validate_jira_owner_closure_shape(value, request, *, now):
+	"""Common binding checks; shared annotations alone confer no authority."""
 	_require(isinstance(value, dict) and set(value) == {'record', 'owner_closure'}, 'Malformed observed owner closure')
 	record, proof = value['record'], value['owner_closure']
+	from .jira_owner_policy import FIELD
+	shared = isinstance(proof, dict) and FIELD in proof
 	_require(isinstance(proof, dict) and set(proof) == {'issue_id', 'jira_provider', 'status', 'from_status',
-		'actor', 'history_id', 'transition_at', 'observed_at'}, 'Malformed actor-bound owner closure')
+		'actor', 'history_id', 'transition_at', 'observed_at'} | ({FIELD} if shared else set()), 'Malformed actor-bound owner closure')
 	provider = request['provider_identity']
 	_require(record['record_id'] == request['transition_record_id']
 		and jira_reconciliation_binding_matches(record['binding'], request['binding'])
@@ -2522,13 +2612,21 @@ def validate_jira_owner_closure(value, request, *, now):
 		and record['lifecycle_event'] == 'JIRA_RECONCILED' and record['status'] == 'SUCCEEDED'
 		and record['to_status_id'] == proof['status'] == request['expected_status_id']
 		and record['from_status_id'] == proof['from_status'] != proof['status']
-		and isinstance(proof['actor'], str) and proof['actor'].strip() and proof['actor'] != provider['controller_actor_id']
+		and isinstance(proof['actor'], str) and proof['actor'].strip()
+		and (proof['actor'] != provider['controller_actor_id'] or shared)
 		and isinstance(proof['history_id'], str) and re.fullmatch('[0-9]+', proof['history_id']) is not None
 		and record['read_back'] == {'observed_status': proof['status'], 'observed_actor': proof['actor'], 'observed_at': proof['observed_at']}
 		and timestamp(proof['transition_at']) <= timestamp(proof['observed_at']) <= timestamp(now)
 		and timestamp(record['created_at']) <= timestamp(proof['observed_at']),
 		'Owner closure lacks matching actor-bound Done transition evidence')
-	return value
+	return shared
+
+
+def _validate_jira_owner_history(value, request, *, now):
+	"""Read protected past evidence without accepting it as current closure."""
+	if _validate_jira_owner_closure_shape(value, request, now=now):
+		from .jira_owner_policy import validate_history
+		validate_history(value['owner_closure'])
 
 
 def retained_jira_owner_closure(store, config, request):
@@ -2540,44 +2638,59 @@ def retained_jira_owner_closure(store, config, request):
 	if row is None:
 		return None
 	value = loads(row['value'])
-	require_jira_binding_identity(store, config, request['binding'])
+	require_current_admission(None, None, effect=lambda: require_jira_binding_identity(store, config, request['binding']))
 	return {key: item for key, item in value.items() if key != 'identity'}
 
 
 def _observe_owner_jira_closeout(store, config, *, binding, provider, producer_id, run_id, now,
-		evidence, transition_id, merge_result_id, facts, read_current_status):
+		evidence, transition_id, merge_result_id, facts, read_current_status, contract, policy):
 	from .jira_lifecycle import transition_record, apply_read_back, EVENT_GUARDS
 	reason = 'owner_closure_required: owner closes in Jira; then run jira-lifecycle JIRA_RECONCILED to observe actor-bound Done evidence'
 	try:
 		_require(all(facts.get(key) is True for key in EVENT_GUARDS['JIRA_RECONCILED']), 'JIRA_RECONCILED requires verified merge and closeout guards')
 		with _batch_jira_ownership(store, issue_id=binding['issue_id']) as owned:
 			_require(owned, 'Jira issue has a live owner')
-			_recover_jira_ticket(store, config=config, issue=binding['issue_id'], provider=provider, now=now)
-			current = read_current_status({'issue_id': binding['issue_id'], 'jira_provider': provider,
-				'owner_closure_status_id': config['jira']['status_map']['done']})
-			proof = current.get('owner_closure')
-			_require(isinstance(proof, dict), 'Status alone cannot prove owner closure; actor-bound transition evidence is unavailable')
-			record = transition_record(binding, 'JIRA_RECONCILED', proof['from_status'], config['jira']['status_map']['done'],
-				transition_id, jira_provider=provider, merge_result_id=merge_result_id, producer_id=producer_id,
-				run_id=run_id, now=now, evidence=[*evidence, 'urn:awf:jira-owner-closure:' + proof['history_id'] + ':' + proof['observed_at']])
-			record = apply_read_back(record, proof['status'], proof['actor'], proof['observed_at'])['record']
-			value = {'record': record, 'owner_closure': proof}
-			validate_jira_owner_closure(value, {'transition_record_id': record['record_id'], 'binding': binding,
-				'issue_id': binding['issue_id'], 'provider_identity': provider, 'expected_status_id': config['jira']['status_map']['done']}, now=proof['observed_at'])
-			with store.transaction() as db:
-				key = 'jira-owner-closure:' + record['record_id']
-				identity = _jira_operation_identity(config, record)
-				prior = db.execute('SELECT value FROM controller_meta WHERE key=?', (key,)).fetchone()
-				if prior is None:
-					db.execute('INSERT INTO controller_meta VALUES(?,?)', (key, canonical({**value, 'identity': identity}).decode()))
-				else:
-					old = loads(prior['value'])
-					_require(old.pop('identity', None) == identity, 'Owner closure invariant identity changed')
-					_require(all(old['owner_closure'][key] == proof[key] for key in proof if key != 'observed_at'), 'Owner closure observation changed; retain the original evidence')
-					value = old
-		return {'planned': False, **value, 'writes_stopped': False, 'execution_authority': False}
+			from .jira_owner_policy import closure_scope
+			with closure_scope(store, config, binding['issue_id'], contract, policy, owned=True):
+				return require_current_admission(None, None, effect=lambda: _retain_owner_jira_closeout(store, config, binding=binding, provider=provider,
+					producer_id=producer_id, run_id=run_id, now=now, evidence=evidence,
+					transition_id=transition_id, merge_result_id=merge_result_id,
+					read_current_status=read_current_status))
 	except Exception as exc:
 		return {'planned': False, 'status': 'HELD', 'reason': reason + '; ' + str(exc), 'writes_stopped': False, 'execution_authority': False}
+
+
+def _retain_owner_jira_closeout(store, config, *, binding, provider, producer_id, run_id, now,
+		evidence, transition_id, merge_result_id, read_current_status):
+	from .jira_lifecycle import transition_record, apply_read_back
+	# Called only under the issue lock and, when enabled, accepted-policy scope.
+	require_current_admission(None, None, effect=lambda: _recover_jira_ticket(store, config=config, issue=binding['issue_id'], provider=provider, now=now))
+	current = require_current_admission(None, None, effect=lambda: read_current_status({'issue_id': binding['issue_id'], 'jira_provider': provider,
+		'owner_closure_status_id': config['jira']['status_map']['done']}))
+	proof = current.get('owner_closure')
+	_require(isinstance(proof, dict), 'Status alone cannot prove owner closure; actor-bound transition evidence is unavailable')
+	record = transition_record(binding, 'JIRA_RECONCILED', proof['from_status'], config['jira']['status_map']['done'],
+		transition_id, jira_provider=provider, merge_result_id=merge_result_id, producer_id=producer_id,
+		run_id=run_id, now=now, evidence=[*evidence, 'urn:awf:jira-owner-closure:' + proof['history_id'] + ':' + proof['observed_at']])
+	record = apply_read_back(record, proof['status'], proof['actor'], proof['observed_at'])['record']
+	value = {'record': record, 'owner_closure': proof}
+	validate_jira_owner_closure(value, {'transition_record_id': record['record_id'], 'binding': binding,
+		'issue_id': binding['issue_id'], 'provider_identity': provider, 'expected_status_id': config['jira']['status_map']['done']}, now=proof['observed_at'])
+	with store.transaction() as db:
+		key = 'jira-owner-closure:' + record['record_id']
+		from .jira_owner_policy import FIELD, recheck
+		if FIELD in proof:
+			recheck()
+		identity = _jira_operation_identity(config, record)
+		prior = db.execute('SELECT value FROM controller_meta WHERE key=?', (key,)).fetchone()
+		if prior is None:
+			db.execute('INSERT INTO controller_meta VALUES(?,?)', (key, canonical({**value, 'identity': identity}).decode()))
+		else:
+			old = loads(prior['value'])
+			_require(old.pop('identity', None) == identity, 'Owner closure invariant identity changed')
+			_require(all(old['owner_closure'][key] == proof[key] for key in proof if key != 'observed_at'), 'Owner closure observation changed; retain the original evidence')
+			value = old
+	return {'planned': False, **value, 'writes_stopped': False, 'execution_authority': False}
 
 
 def _stop_unattempted_jira(store, operation_id, now, *, retryable=False):
@@ -2614,7 +2727,7 @@ def _require_jira_operation_identity(store, config, row, record, observer=None):
 		pin = db.execute('SELECT value FROM controller_meta WHERE key=?', (key,)).fetchone()
 	if pin is None:
 		if callable(observer):
-			value = observer(deepcopy(record))
+			value = require_current_admission(None, None, effect=lambda: observer(deepcopy(record)))
 		else:
 			if row['status'] != 'SUCCEEDED':
 				raise ValidationError(f"{row['issue_id']} operation {row['operation_id']} ({row['status']}): legacy identity is missing; stop writers; restore independent historical evidence or run " + _jira_resolution_command(config, row))
@@ -2708,7 +2821,7 @@ def save_jira_assignment(store, config, assignment, receipt, expected=None):
 def require_jira_ticket_writes_allowed(store, config, binding, *, assignment_id=None, operation_id=None, assignment_route=False,
 		observe_jira_operation_identity=None):
 	"""The shared ticket admission rule, used before every mutation route."""
-	require_jira_binding_identity(store, config, binding, observe_jira_operation_identity)
+	require_current_admission(None, None, effect=lambda: require_jira_binding_identity(store, config, binding, observe_jira_operation_identity))
 	state = jira_assignment_state(store)
 	stop = state.get('jira_assignment_write_stops', {}).get(binding['issue_id'])
 	_require(not stop or stop.get('assignment_id') == assignment_id,
@@ -2737,7 +2850,7 @@ def recover_jira_assignment(store, config, issue, now, read_assignment=None, *, 
 		return
 	_require(callable(read_assignment),
 		'Jira assignment writes are stopped; use jira-lifecycle BLOCK with read_assignment recovery; never reissue')
-	observation = read_assignment(deepcopy(record))
+	observation = require_current_admission(None, None, effect=lambda: read_assignment(deepcopy(record)))
 	expected = record.get('jira_expected')
 	_require(isinstance(expected, dict) and isinstance(observation, dict) and set(observation) == {
 		'assignment_id', 'assignment_sha256', 'issue_id', 'jira_identity', 'labels', 'comment', 'observed_at'}
@@ -2823,7 +2936,7 @@ def require_jira_binding_identity(store, config, binding, observe_jira_operation
 			('project_id', 'project_id'), ('project_key', 'project_key'), ('controller_actor_id', 'account_id'))}}
 			and identity == _jira_operation_identity(config, record),
 			'Owner closure history belongs to a different project/repository/issue binding or provider/controller actor')
-		validate_jira_owner_closure({key: item for key, item in value.items() if key != 'identity'},
+		_validate_jira_owner_history({key: item for key, item in value.items() if key != 'identity'},
 			{'transition_record_id': record['record_id'], 'binding': record['binding'], 'issue_id': issue,
 				'provider_identity': identity['jira_provider'], 'expected_status_id': record['to_status_id']},
 			now=value['owner_closure']['observed_at'])
@@ -2845,7 +2958,7 @@ def require_jira_binding_identity(store, config, binding, observe_jira_operation
 			key: provider[source] for key, source in (('cloud_id', 'cloud_id'), ('site', 'site'),
 			('project_id', 'project_id'), ('project_key', 'project_key'), ('controller_actor_id', 'account_id'))},
 			'Durable Jira intent belongs to a different connector/site/project/actor')
-		identity = _require_jira_operation_identity(store, config, row, record, observe_jira_operation_identity)
+		identity = require_current_admission(None, None, effect=lambda: _require_jira_operation_identity(store, config, row, record, observe_jira_operation_identity))
 		_require_jira_history_binding(config, binding, incoming, record['binding'], identity,
 			retain_form=table == 'controller_jira_operation')
 	return incoming
@@ -2870,8 +2983,8 @@ def _recover_jira_ticket(store, *, config, issue, provider, now, read_transition
 	"""
 	recovered, deferred, unattempted = [], [], []
 	legacy_unproven = False
-	require_jira_binding_identity(store, config, {'issue_id': issue}, observe_jira_operation_identity)
-	recover_jira_assignment(store, config, issue, now, read_assignment, resume_unattempted=resume_unattempted)
+	require_current_admission(None, None, effect=lambda: require_jira_binding_identity(store, config, {'issue_id': issue}, observe_jira_operation_identity))
+	require_current_admission(None, None, effect=lambda: recover_jira_assignment(store, config, issue, now, read_assignment, resume_unattempted=resume_unattempted))
 	rows = _jira_ticket_operations(store, issue)
 	rows = [(row, table) for row, table in rows if _jira_operator_resolution(store, config, row) is None]
 	for row, table in rows:
@@ -2891,7 +3004,7 @@ def _recover_jira_ticket(store, *, config, issue, provider, now, read_transition
 		from .canonical import fingerprint
 		_require(fingerprint('controller-jira-operation', {key: value for key, value in record.items() if key != 'created_at'}) == row['intent_sha256'], 'Durable Jira intent is corrupt')
 		_require(_jira_record_provider(record) == provider, 'Durable Jira intent belongs to a different connector/site/project/actor')
-		_require_jira_operation_identity(store, config, row, record, observe_jira_operation_identity)
+		require_current_admission(None, None, effect=lambda: _require_jira_operation_identity(store, config, row, record, observe_jira_operation_identity))
 		with store.connection() as db:
 			predecessor = db.execute('SELECT value FROM controller_meta WHERE key=?', ('jira-deferred:' + row['operation_id'],)).fetchone()
 			no_attempt = db.execute('SELECT value FROM controller_meta WHERE key=?', ('jira-not-attempted:' + row['operation_id'],)).fetchone()
@@ -2933,7 +3046,7 @@ def _recover_jira_ticket(store, *, config, issue, provider, now, read_transition
 			conflict = db.execute('SELECT value FROM controller_meta WHERE key=?', ('jira-conflict:' + row['operation_id'],)).fetchone()
 		if conflict is not None:
 			floor = max(floor, timestamp(loads(conflict['value'])['observed_at']))
-		observation = read_transition(deepcopy(record), deepcopy(operation))
+		observation = require_current_admission(None, None, effect=lambda: read_transition(deepcopy(record), deepcopy(operation)))
 		_require(isinstance(observation, dict) and set(observation) == {'issue_id', 'status', 'actor', 'observed_at', 'jira_provider'}
 			and observation['issue_id'] == issue and observation['jira_provider'] == provider
 			and observation['actor'] == provider['controller_actor_id'] and observation['status'] == record['to_status_id'],
@@ -2983,7 +3096,7 @@ def production_batch_jira_reconciliation(store, *, config, role, batch, observed
 		read_transition=read_transition, policy_context=policy_context,
 		observe_jira_operation_identity=observe_jira_operation_identity)
 	if config.get('jira', {}).get('enabled') is False or role != 'controller':
-		return _production_batch_jira_reconciliation(store, **arguments)
+		return require_current_admission(None, None, effect=lambda: _production_batch_jira_reconciliation(store, **arguments))
 	_require(isinstance(store, ContinuousControllerStore), 'Batch Jira needs protected controller storage')
 	if not callable(observe_issue_identity):
 		return {'status': 'REFUSED', 'reason': 'Jira canonical issue observer is unavailable',
@@ -2994,9 +3107,11 @@ def production_batch_jira_reconciliation(store, *, config, role, batch, observed
 	# Dispatch only the snapshot validated before any observer can mutate inputs.
 	arguments.update(validated)
 	for member in validated['batch']['constituents']:
-		_require_canonical_issue(member['binding']['issue_id'], observe_issue_identity=observe_issue_identity, now=now)
-	with _batch_jira_ownership(store) as ownership:
-		return _production_batch_jira_reconciliation(store, **arguments, ownership=ownership)
+		require_current_admission(None, None, effect=lambda: _require_canonical_issue(member['binding']['issue_id'], observe_issue_identity=observe_issue_identity, now=now))
+	from .jira_owner_policy import project_policy_scope
+	with project_policy_scope(store, config):
+		with _batch_jira_ownership(store) as ownership:
+			return require_current_admission(None, None, effect=lambda: _production_batch_jira_reconciliation(store, **arguments, ownership=ownership))
 
 
 def _production_batch_jira_reconciliation(store, *, config, role, batch, observed_merge, now,
@@ -3020,7 +3135,7 @@ def _production_batch_jira_reconciliation(store, *, config, role, batch, observe
 	config, batch, policy_context = inputs['config'], inputs['batch'], inputs['policy_context']
 	# Admit the complete batch before preparing any intent or writing any issue.
 	for member in batch['constituents']:
-		require_jira_binding_identity(store, config, member['binding'], observe_jira_operation_identity)
+		require_current_admission(None, None, effect=lambda: require_jira_binding_identity(store, config, member['binding'], observe_jira_operation_identity))
 		for row, table in _jira_ticket_operations(store, member['binding']['issue_id']):
 			_require(_jira_operator_resolution(store, config, row) is None or row['event'] != 'JIRA_RECONCILED',
 				f"{row['issue_id']} operation {row['operation_id']}: operator abandoned this closeout event; batch must never replay it or count status as success; owner closes in Jira, then jira-lifecycle JIRA_RECONCILED observes closure")
@@ -3171,8 +3286,8 @@ def _production_batch_jira_reconciliation(store, *, config, role, batch, observe
 			try:
 				# Batch execution never clears a stop from a status read. The
 				# shared resolver names jira-lifecycle as its recovery admission.
-				_recover_jira_ticket(store, config=config, issue=issue, provider=provider, now=now,
-					observe_jira_operation_identity=observe_jira_operation_identity)
+				require_current_admission(None, None, effect=lambda: _recover_jira_ticket(store, config=config, issue=issue, provider=provider, now=now,
+					observe_jira_operation_identity=observe_jira_operation_identity))
 			except Exception as exc:
 				# Preserve existing rows. Claim-race handling below retains its
 				# predecessor binding; UNKNOWN predecessors simply defer PENDING.
@@ -3221,19 +3336,25 @@ def _production_batch_jira_reconciliation(store, *, config, role, batch, observe
 						{'merge_confirmed': True, 'closeout_valid': True})
 				if key is None:
 					with store.transaction() as db:
+						from .shared_owner_policy import configured_shared_jira_actor_id
+						if configured_shared_jira_actor_id(config) is not None:
+							db.execute('INSERT INTO controller_meta VALUES(?,?)',
+								('jira-held-before-write:' + operation_id, canonical({
+									'operation_id': operation_id, 'intent_sha256': row['intent_sha256'],
+									'identity': _jira_operation_identity(config, record), 'mutation_attempted': False}).decode()))
 						db.execute("UPDATE controller_batch_jira_operation SET status='HELD',readback_json=?,updated_at=? WHERE operation_id=? AND status='IN_FLIGHT'", (canonical({'reason': reason}).decode(), now, operation_id))
 					continue
-				observation = read_current_status(deepcopy(record['binding']))
+				observation = require_current_admission(None, None, effect=lambda: read_current_status(deepcopy(record['binding'])))
 				current, current_time = receipt(observation, issue, timestamp(now), 'before')
 				if current == record['to_status_id']:
 					store.finish_batch_jira_operation(operation_id, 'SUCCEEDED', observation, now)
 					continue
-				require_jira_ticket_writes_allowed(store, config, record['binding'], operation_id=operation_id,
-					observe_jira_operation_identity=observe_jira_operation_identity)
+				require_current_admission(None, None, effect=lambda: require_jira_ticket_writes_allowed(store, config, record['binding'], operation_id=operation_id,
+					observe_jira_operation_identity=observe_jira_operation_identity))
 				write_attempted = True
-				operation = write_transition(deepcopy(record))
+				operation = require_current_admission(None, None, effect=lambda: write_transition(deepcopy(record)))
 				_, operation_time = receipt(operation, issue, current_time, 'write', operation_id)
-				observation = read_transition(deepcopy(record), deepcopy(operation))
+				observation = require_current_admission(None, None, effect=lambda: read_transition(deepcopy(record), deepcopy(operation)))
 				observed, _ = receipt(observation, issue, operation_time, 'after')
 				status = 'SUCCEEDED' if observed == record['to_status_id'] and observation['actor'] == config['jira']['controller_actor_id'] else 'FAILED'
 				store.finish_batch_jira_operation(operation_id, status, observation, now, operation)
@@ -3295,38 +3416,43 @@ def _post_merge_jira_receipt(store, config, issue, now, count_gate, *, observe_p
 	from .jira_lifecycle import owner_closure_required
 	_require(isinstance(store, ContinuousControllerStore), 'Post-merge reconciliation needs the protected controller journal; run jira-lifecycle first')
 	_require(all(callable(adapter) for adapter in (observe_provider_identity, observe_issue_identity, observe_issue_policy, read_current_status)), 'Post-merge reconciliation requires canonical, scope, provider and status observers')
-	provider = require_jira_write_identity(config, observe_provider_identity())
-	_require_canonical_issue(issue, observe_issue_identity=observe_issue_identity, now=now)
+	provider = require_jira_write_identity(config, require_current_admission(None, None, effect=lambda: observe_provider_identity()))
+	require_current_admission(None, None, effect=lambda: _require_canonical_issue(issue, observe_issue_identity=observe_issue_identity, now=now))
 	closeout_binding = count_gate.get('closeout_record', {}).get('binding')
 	_require(isinstance(closeout_binding, dict) and closeout_binding.get('issue_id') == issue,
 		'Post-merge closeout names a different Jira issue')
-	require_jira_binding_identity(store, config, closeout_binding)
+	require_current_admission(None, None, effect=lambda: require_jira_binding_identity(store, config, closeout_binding))
 	with _batch_jira_ownership(store, issue_id=issue) as owned:
 		_require(owned, 'Post-merge Jira issue is owned by another operation')
-		policy = _observe_jira_write_policy(config, issue, observe_issue_policy, now)
+		policy = require_current_admission(None, None, effect=lambda: _observe_jira_write_policy(config, issue, observe_issue_policy, now, store=store))
 		_require(policy['issue_type'] == 'LEAF', 'Epics are never reconciled')
 		owner_request = {'issue_id': issue, 'binding': closeout_binding, 'provider_identity': provider,
 			'transition_record_id': count_gate.get('closeout_record', {}).get('jira_transition_record_id'),
 			'expected_status_id': config['jira']['status_map']['done']}
-		owner = retained_jira_owner_closure(store, config, owner_request)
+		owner = require_current_admission(None, None, effect=lambda: retained_jira_owner_closure(store, config, owner_request))
 		if owner is not None:
-			_recover_jira_ticket(store, config=config, issue=issue, provider=provider, now=now)
-			validate_jira_owner_closure(owner, owner_request, now=now)
-			current = read_current_status({'issue_id': issue, 'jira_provider': deepcopy(provider),
-				'owner_closure_status_id': config['jira']['status_map']['done']})
-			live_proof = current.pop('owner_closure', None)
-			_jira_status_observation(current, issue, provider, timestamp(now))
-			_require(isinstance(live_proof, dict) and
-				{key: value for key, value in live_proof.items() if key != 'observed_at'} ==
-				{key: value for key, value in owner['owner_closure'].items() if key != 'observed_at'},
-				'Owner closure differs from the latest actor-bound Jira transition; owner closes in Jira')
-			_require(current['status_id'] == config['jira']['status_map']['done'], 'Owner closure is no longer Done; owner closes in Jira')
-			proof, record = owner['owner_closure'], owner['record']
-			return {'ticket': issue, 'issue_id': issue, 'cloud_id': provider['cloud_id'], 'project_id': provider['project_id'],
-				'actor_id': provider['controller_actor_id'], 'status': 'RECONCILED', 'operation_id': record['operation_id'],
-				'before_status_id': proof['from_status'], 'after_status_id': proof['status'], 'observed_at': current['observed_at']}
+			from .jira_owner_policy import FIELD, retained_scope
+			if FIELD in owner['owner_closure']:
+				_require(owner_closure_required(config, policy['snapshot']),
+					'Shared Jira closure no longer has an owner-closure keyword on a leaf ticket')
+			with retained_scope(store, config, owner, owned=True):
+				require_current_admission(None, None, effect=lambda: _recover_jira_ticket(store, config=config, issue=issue, provider=provider, now=now))
+				validate_jira_owner_closure(owner, owner_request, now=now)
+				current = require_current_admission(None, None, effect=lambda: read_current_status({'issue_id': issue, 'jira_provider': deepcopy(provider),
+					'owner_closure_status_id': config['jira']['status_map']['done']}))
+				live_proof = current.pop('owner_closure', None)
+				_jira_status_observation(current, issue, provider, timestamp(now))
+				_require(isinstance(live_proof, dict) and
+					{key: value for key, value in live_proof.items() if key != 'observed_at'} ==
+					{key: value for key, value in owner['owner_closure'].items() if key != 'observed_at'},
+					'Owner closure differs from the latest actor-bound Jira transition; owner closes in Jira')
+				_require(current['status_id'] == config['jira']['status_map']['done'], 'Owner closure is no longer Done; owner closes in Jira')
+				proof, record = owner['owner_closure'], owner['record']
+				return {'ticket': issue, 'issue_id': issue, 'cloud_id': provider['cloud_id'], 'project_id': provider['project_id'],
+					'actor_id': provider['controller_actor_id'], 'status': 'RECONCILED', 'operation_id': record['operation_id'],
+					'before_status_id': proof['from_status'], 'after_status_id': proof['status'], 'observed_at': current['observed_at']}
 		_require(not owner_closure_required(config, policy['snapshot']), 'owner_closure_required: owner closes in Jira; then run jira-lifecycle JIRA_RECONCILED')
-		_recover_jira_ticket(store, config=config, issue=issue, provider=provider, now=now)
+		require_current_admission(None, None, effect=lambda: _recover_jira_ticket(store, config=config, issue=issue, provider=provider, now=now))
 		rows = store.jira_operations(issue)
 		closeout = count_gate.get('closeout_record', {})
 		matches = [row for row in rows if row['status'] == 'SUCCEEDED'
@@ -3345,7 +3471,7 @@ def _post_merge_jira_receipt(store, config, issue, now, count_gate, *, observe_p
 			and retained.get('actor') == provider['controller_actor_id'], 'Durable reconciliation readback is missing or mismatched')
 		current = None
 		try:
-			current = read_current_status({'issue_id': issue, 'jira_provider': deepcopy(provider)})
+			current = require_current_admission(None, None, effect=lambda: read_current_status({'issue_id': issue, 'jira_provider': deepcopy(provider)}))
 		except Exception as exc:
 			# Failure to observe is not evidence against a completed transition.
 			# Leave its durable receipt intact so a later progress run can retry.
@@ -3396,16 +3522,16 @@ def post_merge_jira_progress(*, jira_enabled, merged_ticket, scope, observed_at,
 		# Name an owner hold even when closeout has no reconciliation record yet.
 		if callable(observe_issue_policy):
 			from .jira_lifecycle import owner_closure_required
-			policy = _observe_jira_write_policy(config, merged_ticket, observe_issue_policy, observed_at)
+			policy = require_current_admission(None, None, effect=lambda: _observe_jira_write_policy(config, merged_ticket, observe_issue_policy, observed_at, store=store))
 			transition_id = count_gate.get('closeout_record', {}).get('jira_transition_record_id')
 			with store.connection() as db:
 				owner = db.execute('SELECT 1 FROM controller_meta WHERE key=?', ('jira-owner-closure:' + str(transition_id),)).fetchone()
 			_require(not owner_closure_required(config, policy['snapshot']) or owner is not None,
 				'owner_closure_required: owner closes in Jira; then run jira-lifecycle JIRA_RECONCILED')
 		validate_count_gate()
-		reconciled = _post_merge_jira_receipt(store, config, merged_ticket, observed_at, count_gate,
+		reconciled = require_current_admission(None, None, effect=lambda: _post_merge_jira_receipt(store, config, merged_ticket, observed_at, count_gate,
 			observe_provider_identity=observe_provider_identity, observe_issue_identity=observe_issue_identity,
-			observe_issue_policy=observe_issue_policy, read_current_status=read_current_status)
+			observe_issue_policy=observe_issue_policy, read_current_status=read_current_status))
 	except Exception as exc:
 		return {**base, 'jira_state': 'UNOBSERVED', 'reason': f'merge reconciliation failed: {exc}'}
 	required_receipt = {'ticket', 'issue_id', 'cloud_id', 'project_id', 'actor_id', 'status', 'operation_id', 'before_status_id', 'after_status_id', 'observed_at'}
@@ -3434,7 +3560,7 @@ def post_merge_jira_progress(*, jira_enabled, merged_ticket, scope, observed_at,
 			pages += 1
 			if pages > max_pages or timer() - started > max_seconds:
 				raise ValidationError('Jira pagination exceeded its request or time bound')
-			page = fetch_scope_page(scope, cursor)
+			page = require_current_admission(None, None, effect=lambda: fetch_scope_page(scope, cursor))
 			if timer() - started > max_seconds:
 				raise ValidationError('Jira pagination exceeded its request or time bound')
 			total_bytes += len(canonical(page))
@@ -3490,13 +3616,13 @@ def post_merge_jira_progress(*, jira_enabled, merged_ticket, scope, observed_at,
 def _observe_controller_inventory(observe_inventory, *, now, inventory_binding, repository_root, repository_head_sha, repository_tree_sha):
 	parameters = inspect.signature(observe_inventory).parameters
 	accepts_time = 'now' in parameters or 'controller_now' in parameters or any((parameter.kind in (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD) and parameter.default is inspect.Parameter.empty for parameter in parameters.values()))
-	observation = observe_inventory(now) if accepts_time else observe_inventory()
+	observation = require_current_admission(None, None, effect=lambda: observe_inventory(now)) if accepts_time else require_current_admission(None, None, effect=lambda: observe_inventory())
 	_require(isinstance(observation, dict) and set(observation) == {'source', 'observed_at', 'binding', 'complete', 'inventory_sha256', 'tickets'} and (observation['source'] == 'host_observation') and (observation['complete'] is True), 'Production inventory must be an exact authenticated host observation')
 	timestamp(observation['observed_at'])
 	_require(observation['observed_at'] == now, 'Production inventory observation time differs from this controller cycle')
 	from .canonical import fingerprint
 	_require(observation['binding'] == inventory_binding and observation['inventory_sha256'] == fingerprint('controller-inventory', {'binding': inventory_binding, 'tickets': observation['tickets']}), 'Production inventory identity or digest differs from the configured scope')
-	tickets, repository_binding = canonical_repository_paths(observation['tickets'], repository_root, repository_head_sha, repository_tree_sha)
+	tickets, repository_binding = require_current_admission(None, None, effect=lambda: canonical_repository_paths(observation['tickets'], repository_root, repository_head_sha, repository_tree_sha))
 	return (deepcopy(tickets), repository_binding, observation)
 
 def production_review_batching_cycle(store, *, calendar, repository_root, config, operating_snapshot,
@@ -3551,7 +3677,7 @@ def production_review_batching_cycle(store, *, calendar, repository_root, config
 				'Owner-ready discovery requires a fresh trusted candidate observer')
 			now = clock()
 			request = {'binding': deepcopy(binding), 'observed_at': now}
-			ready = observe_owner_ready(deepcopy(request))
+			ready = require_current_admission(None, None, effect=lambda: observe_owner_ready(deepcopy(request)))
 			_require(isinstance(ready, dict) and set(ready) == {'binding', 'observed_at', 'candidates'}
 				and ready['binding'] == binding and ready['observed_at'] == now
 				and isinstance(ready['candidates'], list), 'Owner-ready discovery is foreign, stale or malformed')
@@ -3565,7 +3691,7 @@ def production_review_batching_cycle(store, *, calendar, repository_root, config
 					_require(isinstance(candidate, dict) and str(candidate.get('repository_id')) == binding['repository_id'],
 						'Review candidate repository differs from the controller binding')
 					observed_at = clock()
-					observation = observe_review_candidate(deepcopy(candidate), observed_at)
+					observation = require_current_admission(None, None, effect=lambda: observe_review_candidate(deepcopy(candidate), observed_at))
 					intent = batch_store.enqueue_observed(candidate, observation, observed_at, calendar,
 						repository_id=binding['repository_id'])
 					if intent is not None:
@@ -3606,7 +3732,7 @@ def production_review_batching_cycle(store, *, calendar, repository_root, config
 					reason='Restart recovered durable preparation with no send started'):
 				continue
 			try:
-				receipt = observe_review_delivery(deepcopy(pending))
+				receipt = require_current_admission(None, None, effect=lambda: observe_review_delivery(deepcopy(pending)))
 				if receipt is not None:
 					reconcile(pending, receipt)
 			except Exception as exc:
@@ -3615,7 +3741,7 @@ def production_review_batching_cycle(store, *, calendar, repository_root, config
 		while True:
 			now = clock()
 			batch = batch_store.claim(now, calendar,
-				lambda candidate: observe_review_candidate(candidate, now), exclude=excluded, max_members=candidate_limit)
+				lambda candidate: require_current_admission(None, None, effect=lambda: observe_review_candidate(candidate, now)), exclude=excluded, max_members=candidate_limit)
 			if batch is None:
 				break
 			now = clock()
@@ -3623,7 +3749,7 @@ def production_review_batching_cycle(store, *, calendar, repository_root, config
 			def reobserve(candidate):
 				member = next(item for item in batch['members'] if item['candidate'] == candidate)
 				checked[member['intent_id']] = None
-				observation = observe_review_candidate(candidate, now)
+				observation = require_current_admission(None, None, effect=lambda: observe_review_candidate(candidate, now))
 				checked[member['intent_id']] = deepcopy(observation)
 				return observation
 			try:
@@ -3682,7 +3808,7 @@ def production_review_batching_cycle(store, *, calendar, repository_root, config
 			# An unavoidable small gap remains from this last calendar/clock check to provider
 			# receipt (later policy merges, scheduling/transport latency); no atomic remote clock.
 			try:
-				receipt = deliver_review_batch(transport_payload)
+				receipt = require_current_admission(None, None, effect=lambda: deliver_review_batch(transport_payload))
 			except ValidationError as exc:
 				# Only the live reporting port can attest that its side-effect-free
 				# retention failed before invoking any transport. Restart cannot.
@@ -3711,7 +3837,7 @@ def production_review_batching_cycle(store, *, calendar, repository_root, config
 
 
 @policy_cycle
-def production_controller_cycle(store, *, controller_config, now, host_capacity=None, inventory_binding, repository_root, repository_head_sha, repository_tree_sha, observe_inventory, dispatch_ticket, observe_dispatch, deliver_status, publication_config=None, observe_publication=None, dispatch_role=None, cycle_id=None, overlap_allowance_requests=None, observe_overlap_allowance=None, observe_overlap_conflict=None, sync_writer=None, reconcile_overlap_sync=None, observe_dispatch_quiescence=None, observe_overlap_sync_inventory=None, observe_reservations=None, replan_request=None, observe_replan_trigger=None, controller_clock=None, observe_host_resources=None, verify_host_observation=None, planning_resource_producer_sha256=None, project_config_sha256=None, operating_config_sha256=None, planning_state_store=None, planning_config=None, planning_operating_snapshot=None, planning_provider=None, observe_planning_backlog=None, verify_planning_backlog=None, observe_planning_events=None, verify_planning_events=None, verify_planning_owner=None, configure_budgeting=None, budget_ledger_path=None, observe_owner_ready=None, observe_review_candidate=None, deliver_review_batch=None, observe_review_delivery=None, reporting_providers=None, configure_reporting=None, observe_reporting_sources=None, verify_reporting_sources=None, verify_reporting_link=None):
+def production_controller_cycle(store, *, controller_config, now, host_capacity=None, inventory_binding, repository_root, repository_head_sha, repository_tree_sha, observe_inventory, dispatch_ticket, observe_dispatch, deliver_status, publication_config=None, observe_publication=None, dispatch_role=None, cycle_id=None, overlap_allowance_requests=None, observe_overlap_allowance=None, observe_overlap_conflict=None, sync_writer=None, reconcile_overlap_sync=None, observe_dispatch_quiescence=None, observe_overlap_sync_inventory=None, observe_reservations=None, replan_request=None, observe_replan_trigger=None, controller_clock=None, observe_host_resources=None, verify_host_observation=None, planning_resource_producer_sha256=None, project_config_sha256=None, operating_config_sha256=None, planning_state_store=None, planning_config=None, planning_operating_snapshot=None, planning_provider=None, observe_planning_backlog=None, verify_planning_backlog=None, observe_planning_events=None, verify_planning_events=None, verify_planning_owner=None, configure_budgeting=None, budget_ledger_path=None, observe_owner_ready=None, observe_review_candidate=None, deliver_review_batch=None, observe_review_delivery=None, reporting_providers=None, configure_reporting=None, observe_reporting_sources=None, verify_reporting_sources=None, verify_reporting_link=None, standards_host=None):
 	# Validate before durable recovery or any provider observation. Only bools grant authority.
 	_require(isinstance(controller_config, dict), 'controller must be a mapping')
 	for key in ('dispatch_enabled', 'auto_dispatch', 'auto_request_critic', 'auto_resume_amendments'):
@@ -3748,6 +3874,9 @@ def production_controller_cycle(store, *, controller_config, now, host_capacity=
 	from .budgeting import project_ledger_path, resolve_settings, protected_state_roots
 	# All protected domains use the independently selected repository and refusal.
 	policy_root = Path(repository_root).resolve(strict=True)
+	admission_driver = AdmissionDriver(policy_root, planning_config or {}, standards_host)
+	if standards_host is not None:
+		standards_host._admission_driver = admission_driver
 	from .shared_owner_policy import _refuse_hidden_opt_out
 	if publication_config is not None:
 		_refuse_hidden_opt_out(publication_config, policy_root)
@@ -3773,12 +3902,12 @@ def production_controller_cycle(store, *, controller_config, now, host_capacity=
 	if configure_budgeting is None:
 		configure_budgeting = getattr(dispatch_ticket, 'configure_budgeting', None)
 	if callable(configure_budgeting):
-		configure_budgeting(path=project_ledger_path(planning_config['project']['id'], path=budget_ledger_path,
+		require_current_admission(None, admission_driver, effect=lambda: configure_budgeting(path=project_ledger_path(planning_config['project']['id'], path=budget_ledger_path,
 			accounting_enabled=budget_settings['accounting_enabled'],
 			worktree_roots=state_roots,
 			previous_paths=(store.path.with_suffix('.routing.sqlite3'),)),
 			governance=planning_config, operating=accepted_operating, repository_root=policy_root, worktree_roots=state_roots,
-			legacy_store=planning_state_store)
+			legacy_store=planning_state_store))
 	else:
 		_require(not budget_settings['accounting_enabled'] or 'legacy_behavior' in budget_settings,
 			'Enabled budgeting requires a reviewed dispatch budgeting adapter')
@@ -3786,43 +3915,43 @@ def production_controller_cycle(store, *, controller_config, now, host_capacity=
 	planning_binding = {**inventory_binding, 'repository_head_sha': repository_head_sha,
 		'project_config_sha256': project_config_sha256, 'cycle_id': cycle_id}
 	planning_request = {'provider': deepcopy(planning_provider), 'binding': deepcopy(planning_binding), 'observed_at': now}
-	planning_snapshot = observe_planning_backlog(deepcopy(planning_request))
+	planning_snapshot = require_current_admission(None, admission_driver, effect=lambda: observe_planning_backlog(deepcopy(planning_request)))
 	backlog = tickets_from_provider_snapshot(planning_snapshot, planning_config,
 		expected_binding=planning_binding, expected_provider=planning_provider, now=now,
 		verify_provider_snapshot=verify_planning_backlog)
-	event_snapshot = observe_planning_events(deepcopy(planning_request))
+	event_snapshot = require_current_admission(None, admission_driver, effect=lambda: observe_planning_events(deepcopy(planning_request)))
 	_require(isinstance(event_snapshot, dict) and set(event_snapshot) == {'binding', 'observed_at', 'events', 'authentication'}, 'Planning event observation must be closed')
 	_require(event_snapshot['binding'] == planning_binding and event_snapshot['observed_at'] == now and isinstance(event_snapshot['events'], list), 'Planning events are foreign, stale or incomplete')
 	auth = event_snapshot['authentication']
 	_require(isinstance(auth, dict) and set(auth) == {'evidence_id'} and isinstance(auth['evidence_id'], str) and auth['evidence_id'], 'Planning events require independent evidence identity')
-	verified = verify_planning_events(deepcopy(auth), deepcopy(planning_request))
+	verified = require_current_admission(None, admission_driver, effect=lambda: verify_planning_events(deepcopy(auth), deepcopy(planning_request)))
 	_require(verified == {'status': 'VERIFIED', 'evidence_id': auth['evidence_id'], 'snapshot': {k: deepcopy(v) for k, v in event_snapshot.items() if k != 'authentication'}}, 'Planning events differ from independent authenticated evidence')
 	store.recover_dispatches(now)
 
 	def observe_current_reservations(observed_at, current_inventory_sha256):
 		if callable(observe_reservations):
 			_require(re.fullmatch('[0-9a-f]{64}', current_inventory_sha256 or '') is not None, 'Reservation observation requires the exact current inventory digest')
-			raw = observe_reservations({'repository_id': inventory_binding['repository_id'], 'repository_root': str(Path(repository_root).resolve(strict=True)), 'head_sha': repository_head_sha, 'tree_sha': repository_tree_sha, 'inventory_sha256': current_inventory_sha256, 'observed_at': observed_at})
+			raw = require_current_admission(None, admission_driver, effect=lambda: observe_reservations({'repository_id': inventory_binding['repository_id'], 'repository_root': str(Path(repository_root).resolve(strict=True)), 'head_sha': repository_head_sha, 'tree_sha': repository_tree_sha, 'inventory_sha256': current_inventory_sha256, 'observed_at': observed_at}))
 			_require(isinstance(raw, dict), 'Reservation observer must return one authenticated complete envelope')
-			return canonical_reservation_sources(raw, repository_root, repository_head_sha, repository_tree_sha, inventory_binding['repository_id'], observed_at, inventory_sha256=current_inventory_sha256)
+			return require_current_admission(None, admission_driver, effect=lambda: canonical_reservation_sources(raw, repository_root, repository_head_sha, repository_tree_sha, inventory_binding['repository_id'], observed_at, inventory_sha256=current_inventory_sha256))
 		# Contract-only mock stores cannot authenticate provider/Git sources. Real
 		# protected stores always fail closed, and the production CLI always wires
 		# the reviewed reservation observer.
 		_require(type(store) is not ContinuousControllerStore, 'Authenticated parked and worktree-diff reservation observation is required')
 		return []
 
-	tickets, repository_binding, observation = _observe_controller_inventory(observe_inventory, now=now, inventory_binding=inventory_binding, repository_root=repository_root, repository_head_sha=repository_head_sha, repository_tree_sha=repository_tree_sha)
+	tickets, repository_binding, observation = require_current_admission(None, admission_driver, effect=lambda: _observe_controller_inventory(observe_inventory, now=now, inventory_binding=inventory_binding, repository_root=repository_root, repository_head_sha=repository_head_sha, repository_tree_sha=repository_tree_sha))
 	store.bind_repository(repository_binding)
-	reservations = observe_current_reservations(now, observation['inventory_sha256'])
+	reservations = require_current_admission(None, admission_driver, effect=lambda: observe_current_reservations(now, observation['inventory_sha256']))
 	if replan_request is not None:
 		_require(isinstance(replan_request, dict) and set(replan_request) == {'comment_id'} and type(replan_request['comment_id']) is int and replan_request['comment_id'] > 0, 'Replan request must contain one provider comment locator')
 		_require(callable(observe_replan_trigger), 'Replan requires the reviewed authenticated trigger observer')
 		context = store.replan_context()
 		_require(isinstance(context['prior_inventory_sha256'], str) and context['nonterminal'], 'Replan has no durable prior inventory and non-terminal dispatch set')
 		request = {**replan_request, 'repository_id': inventory_binding['repository_id'], 'prior_inventory_sha256': context['prior_inventory_sha256'], 'next_inventory_sha256': observation['inventory_sha256'], 'nonterminal_dispatch_ids': [item['dispatch_id'] for item in context['nonterminal']]}
-		raw_trigger = observe_replan_trigger(deepcopy(request))
+		raw_trigger = require_current_admission(None, admission_driver, effect=lambda: observe_replan_trigger(deepcopy(request)))
 		trigger_now = post_provider_time()
-		trigger = validate_replan_trigger_observation(publication_config, request, raw_trigger, now=trigger_now, accepted_policy_root=policy_root)
+		trigger = require_current_admission(None, admission_driver, effect=lambda: validate_replan_trigger_observation(publication_config, request, raw_trigger, now=trigger_now, accepted_policy_root=policy_root))
 		store.seal_round_boundary_replan(trigger, trigger_now, owner_config=publication_config, accepted_policy_root=policy_root)
 	from .publication_readiness import require_publication_readiness
 	publication_reports, errors = ({}, [])
@@ -3837,9 +3966,9 @@ def production_controller_cycle(store, *, controller_config, now, host_capacity=
 			named_tickets = [item.get('ticket') for item in raw_request['pull_requests'] if isinstance(item, dict) and isinstance(item.get('ticket'), str)]
 		try:
 			request = _allowance_request(raw_request, inventory_binding['repository_id'], cycle_id)
-			plan_observation = observe_overlap_allowance(deepcopy(request), 'PLAN')
+			plan_observation = require_current_admission(None, admission_driver, effect=lambda: observe_overlap_allowance(deepcopy(request), 'PLAN'))
 			plan_now = post_provider_time()
-			record = validate_overlap_allowance_observation(publication_config, request, plan_observation, tickets, now=plan_now, expected_repository_id=inventory_binding['repository_id'], expected_cycle_id=cycle_id, allow_expired=True, accepted_policy_root=policy_root)
+			record = require_current_admission(None, admission_driver, effect=lambda: validate_overlap_allowance_observation(publication_config, request, plan_observation, tickets, now=plan_now, expected_repository_id=inventory_binding['repository_id'], expected_cycle_id=cycle_id, allow_expired=True, accepted_policy_root=policy_root))
 			store.register_overlap_allowance(record, plan_now, owner_config=publication_config, accepted_policy_root=policy_root)
 			if timestamp(plan_now) >= timestamp(record['expires_at']):
 				gate = store.expire_overlap_allowance(record['allowance_id'], plan_now)
@@ -3891,12 +4020,12 @@ def production_controller_cycle(store, *, controller_config, now, host_capacity=
 			quiescence = store.overlap_sync_quiescence(gate['gate_id'])
 			for pending in quiescence['observations']:
 				_require(callable(observe_dispatch_quiescence), 'Expired overlap allowance needs terminal proof for accepted dispatches')
-				terminal = observe_dispatch_quiescence(deepcopy(pending['payload']))
+				terminal = require_current_admission(None, admission_driver, effect=lambda: observe_dispatch_quiescence(deepcopy(pending['payload'])))
 				store.confirm_dispatch_quiescence(pending['dispatch_id'], terminal, now)
 			quiescence = store.overlap_sync_quiescence(gate['gate_id'])
 			_require(quiescence['ready'], 'Expired overlap allowance is waiting for both bound lanes to become quiescent: ' + canonical(quiescence['blockers']).decode())
 			_require(callable(observe_overlap_conflict), 'Expired overlap allowance needs a conflict observer')
-			decision = observe_overlap_conflict(deepcopy(gate))
+			decision = require_current_admission(None, admission_driver, effect=lambda: observe_overlap_conflict(deepcopy(gate)))
 			decision_now = post_provider_time()
 			decided = store.execute_overlap_sync_gate(gate['gate_id'], decision, sync_writer, decision_now, owner_config=publication_config, accepted_policy_root=policy_root)
 			allowance_audit.append({'allowance_id': gate['allowance_id'], 'phase': 'SYNC_DECISION', 'status': decided['status'], 'gate_id': gate['gate_id']})
@@ -3912,7 +4041,7 @@ def production_controller_cycle(store, *, controller_config, now, host_capacity=
 	for gate in already_synced:
 		try:
 			_require(callable(observe_overlap_sync_inventory), 'Post-sync inventory requires a fresh provider PR-head observer')
-			provider_heads = observe_overlap_sync_inventory(deepcopy(gate))
+			provider_heads = require_current_admission(None, admission_driver, effect=lambda: observe_overlap_sync_inventory(deepcopy(gate)))
 			provider_heads_now = post_provider_time()
 			completed = store.confirm_overlap_sync_inventory(gate['gate_id'], tickets, inventory_sha256=observation['inventory_sha256'], observed_at=provider_heads_now, provider_observation=provider_heads, owner_config=publication_config, accepted_policy_root=policy_root)
 			allowance_audit.append({'allowance_id': gate['allowance_id'], 'phase': 'POST_SYNC_INVENTORY', 'status': completed['status'], 'gate_id': gate['gate_id']})
@@ -3923,14 +4052,14 @@ def production_controller_cycle(store, *, controller_config, now, host_capacity=
 	if newly_synced:
 		try:
 			reservations = None
-			refreshed_tickets, refreshed_binding, refreshed_observation = _observe_controller_inventory(observe_inventory, now=provider_controller_time, inventory_binding=inventory_binding, repository_root=repository_root, repository_head_sha=repository_head_sha, repository_tree_sha=repository_tree_sha)
+			refreshed_tickets, refreshed_binding, refreshed_observation = require_current_admission(None, admission_driver, effect=lambda: _observe_controller_inventory(observe_inventory, now=provider_controller_time, inventory_binding=inventory_binding, repository_root=repository_root, repository_head_sha=repository_head_sha, repository_tree_sha=repository_tree_sha))
 			store.bind_repository(refreshed_binding)
 			tickets = refreshed_tickets
 			observation = refreshed_observation
-			reservations = observe_current_reservations(provider_controller_time, observation['inventory_sha256'])
+			reservations = require_current_admission(None, admission_driver, effect=lambda: observe_current_reservations(provider_controller_time, observation['inventory_sha256']))
 			for gate in newly_synced:
 				_require(callable(observe_overlap_sync_inventory), 'Post-sync inventory requires a fresh provider PR-head observer')
-				provider_heads = observe_overlap_sync_inventory(deepcopy(gate))
+				provider_heads = require_current_admission(None, admission_driver, effect=lambda: observe_overlap_sync_inventory(deepcopy(gate)))
 				provider_heads_now = post_provider_time()
 				completed = store.confirm_overlap_sync_inventory(gate['gate_id'], tickets, inventory_sha256=observation['inventory_sha256'], observed_at=provider_heads_now, provider_observation=provider_heads, owner_config=publication_config, accepted_policy_root=policy_root)
 				allowance_audit.append({'allowance_id': gate['allowance_id'], 'phase': 'POST_SYNC_INVENTORY', 'status': completed['status'], 'gate_id': gate['gate_id']})
@@ -3943,9 +4072,9 @@ def production_controller_cycle(store, *, controller_config, now, host_capacity=
 	if allowance_plans:
 		try:
 			reservations = None
-			tickets, lane_binding, observation = _observe_controller_inventory(observe_inventory, now=provider_controller_time, inventory_binding=inventory_binding, repository_root=repository_root, repository_head_sha=repository_head_sha, repository_tree_sha=repository_tree_sha)
+			tickets, lane_binding, observation = require_current_admission(None, admission_driver, effect=lambda: _observe_controller_inventory(observe_inventory, now=provider_controller_time, inventory_binding=inventory_binding, repository_root=repository_root, repository_head_sha=repository_head_sha, repository_tree_sha=repository_tree_sha))
 			store.bind_repository(lane_binding)
-			reservations = observe_current_reservations(provider_controller_time, observation['inventory_sha256'])
+			reservations = require_current_admission(None, admission_driver, effect=lambda: observe_current_reservations(provider_controller_time, observation['inventory_sha256']))
 		except Exception as exc:
 			lane_allowance_plans = []
 			for _request, planned in allowance_plans:
@@ -3970,7 +4099,7 @@ def production_controller_cycle(store, *, controller_config, now, host_capacity=
 		try:
 			_require(callable(observe_publication) and isinstance(publication_config, dict), 'PUBLICATION_UNOBSERVED: a reviewed publication observer and accepted configuration are required')
 			_require(str(publication_config.get('github', {}).get('repository_id')) == inventory_binding['repository_id'], 'Publication repository differs from the controller inventory binding')
-			publication_reports[item['ticket']] = require_publication_readiness(publication_config, observe_publication(loads(canonical(item).decode())), ticket=item['ticket'], now=now)
+			publication_reports[item['ticket']] = require_publication_readiness(publication_config, require_current_admission(None, admission_driver, effect=lambda: observe_publication(loads(canonical(item).decode()))), ticket=item['ticket'], now=now)
 		except Exception as exc:
 			reason = str(exc) if isinstance(exc, ValidationError) else 'PUBLICATION_UNOBSERVED: ' + type(exc).__name__
 			tickets[index] = {**item, 'disposition': 'BLOCKED', 'reason': reason, 'next_action': 'Resolve the named publication blocker and obtain a fresh observation', 'resume_trigger': 'the exact completion path passes publication readiness'}
@@ -3978,9 +4107,9 @@ def production_controller_cycle(store, *, controller_config, now, host_capacity=
 	active_allowances = []
 	for request, planned in lane_allowance_plans:
 		try:
-			lane_observation = observe_overlap_allowance(deepcopy(request), 'LANE_START')
+			lane_observation = require_current_admission(None, admission_driver, effect=lambda: observe_overlap_allowance(deepcopy(request), 'LANE_START'))
 			lane_now = post_provider_time()
-			current = validate_overlap_allowance_observation(publication_config, request, lane_observation, tickets, now=lane_now, expected_repository_id=inventory_binding['repository_id'], expected_cycle_id=cycle_id, accepted_policy_root=policy_root)
+			current = require_current_admission(None, admission_driver, effect=lambda: validate_overlap_allowance_observation(publication_config, request, lane_observation, tickets, now=lane_now, expected_repository_id=inventory_binding['repository_id'], expected_cycle_id=cycle_id, accepted_policy_root=policy_root))
 			store.recheck_overlap_allowance(planned['allowance_id'], current, lane_now, owner_config=publication_config, accepted_policy_root=policy_root)
 			active_allowances.append({'allowance_id': current['allowance_id'], 'path': current['binding']['path'], 'tickets': current['binding']['tickets'], 'record': current})
 			allowance_audit.append({'allowance_id': current['allowance_id'], 'phase': 'LANE_START', 'status': 'ACTIVE'})
@@ -4018,7 +4147,7 @@ def production_controller_cycle(store, *, controller_config, now, host_capacity=
 	def verify_planning_allowance(record, binding):
 		_require(binding == overlap_binding and record in planning_allowances,
 			'Planning allowance was not authenticated by this controller cycle')
-		_overlap_owner_evidence(record, publication_config, policy_root)
+		require_current_admission(None, admission_driver, effect=lambda: _overlap_owner_evidence(record, publication_config, policy_root))
 		return deepcopy(record)
 	plan = store.plan_production_cycle(planning_state_store, tickets, planning_config,
 		backlog=backlog, events=event_snapshot['events'], verify_owner_source=verify_planning_owner,
@@ -4092,14 +4221,23 @@ def production_controller_cycle(store, *, controller_config, now, host_capacity=
 				from .codex_skill import observe_codex_awf_skills
 				launch_directory = store.worktree_roots[0] if store.worktree_roots else repository_root
 				launch_environment = dict(os.environ)
-				selection = observe_codex_awf_skills(launch_directory, launch_directory, launch_environment)
+				selection = require_current_admission(None, admission_driver, effect=lambda: observe_codex_awf_skills(launch_directory, launch_directory, launch_environment))
 				store.record_dispatch_skill_selection(dispatch_id, selection, now)
 				if selection['status'] != 'PASS':
 					reason = 'Codex AWF skill selection refused: ' + '; '.join(selection['problems'])
 					store.cancel_pending_dispatch(dispatch_id, now, reason)
 					errors.append({'operation': 'dispatch', 'dispatch_id': dispatch_id, 'state': 'REFUSED', 'reason': reason})
 					continue
-				payload = store.begin_dispatch(dispatch_id, now, owner_config=publication_config, accepted_policy_root=policy_root)
+				admission = prepare_controller_standards(store, policy_root,
+					planning_config, payload, standards_host, now, retain=True)
+				admission_driver._standards_observations[dispatch_id] = admission
+				with store.connection() as db:
+					key = 'coding-standards-admission:' + dispatch_id
+					raw = admission.observation.evidence_json.decode('utf-8')
+					prior = db.execute('SELECT value FROM controller_meta WHERE key=?', (key,)).fetchone()
+					_require(prior is None or prior[0] == raw, 'CODING_STANDARDS_POLICY_CHANGED')
+					db.execute('INSERT OR IGNORE INTO controller_meta VALUES(?,?)', (key, raw))
+				payload = require_current_admission(None, admission_driver, effect=lambda: store.begin_dispatch(dispatch_id, now, owner_config=publication_config, accepted_policy_root=policy_root))
 				role = payload.get('role')
 				lifecycle_stage = payload.get('lifecycle_stage')
 				if role is None or lifecycle_stage is None:
@@ -4107,23 +4245,50 @@ def production_controller_cycle(store, *, controller_config, now, host_capacity=
 					role = dispatch_role
 					lifecycle_stage = 'implementation' if role == 'writer' else 'independent_review'
 				_require(dispatch_role is None or dispatch_role == role, 'Cycle-wide compatibility role conflicts with per-ticket authority')
-				receipt = dispatch_ticket({**payload, 'role': role, 'lifecycle_stage': lifecycle_stage, 'worktree': str(launch_directory)})
+				standards_options = {}
+				if admission is not None:
+					from .coding_standards_host import require_retained_admission
+					require_retained_admission(admission, standards_host, policy_root,
+						planning_config, role=admission.role, run_id=admission.run_id)
+					standards_options['coding_standards_admission'] = admission
+				receipt = require_current_admission(admission, admission_driver, effect=lambda: dispatch_ticket({**payload, 'role': role, 'lifecycle_stage': lifecycle_stage, 'worktree': str(launch_directory), **standards_options}))
 				dispatches.append(store.finish_dispatch(dispatch_id, receipt, now))
 			else:
-				payload = store.begin_dispatch_reconciliation(dispatch_id, now)
-				receipt = observe_dispatch(payload)
+				with store.connection() as db:
+					prior = db.execute('SELECT value FROM controller_meta WHERE key=?',
+						('coding-standards-admission:' + dispatch_id,)).fetchone()
+				if prior is not None:
+					from .coding_standards_host import AdmissionObservation
+					admission_driver._standards_observations[dispatch_id] = AdmissionObservation(
+						prior[0].encode('utf-8'), standards_host, policy_root, canonical(None))
+				else:
+					from .coding_standards_host import observe_admission
+					_, observed = observe_admission(standards_host, policy_root, planning_config)
+					_require('default_commit' not in json.loads(observed.evidence_json),
+						'CODING_STANDARDS_SNAPSHOT_MISSING')
+				payload = require_current_admission(None, admission_driver, effect=lambda: store.begin_dispatch_reconciliation(dispatch_id, now))
+				receipt = require_current_admission(None, admission_driver, effect=lambda: observe_dispatch(payload))
 				dispatches.append(store.finish_dispatch(dispatch_id, receipt, now, reconcile=True))
 		except Exception as exc:
+			if str(exc).startswith('CODING_STANDARDS_') and operation['status'] == 'PENDING':
+				try:
+					store.cancel_pending_dispatch(dispatch_id, now, str(exc))
+				except Exception:
+					pass
+				else:
+					errors.append({'operation': 'dispatch', 'dispatch_id': dispatch_id, 'state': 'REFUSED', 'reason': str(exc)})
+					continue
 			try:
 				store.mark_dispatch_unknown(dispatch_id, now)
 			except Exception:
 				pass
-			errors.append({'operation': 'dispatch', 'dispatch_id': dispatch_id, 'state': 'UNKNOWN', 'reason': type(exc).__name__})
+			errors.append({'operation': 'dispatch', 'dispatch_id': dispatch_id, 'state': 'UNKNOWN',
+				'reason': str(exc) if str(exc).startswith('CODING_STANDARDS_') else type(exc).__name__})
 	digest = store.digest(now, calendar=calendar, owner_config=publication_config, accepted_policy_root=policy_root)
 	delivery = None
 	if digest is not None:
 		try:
-			receipt = deliver_status(digest)
+			receipt = require_current_admission(None, admission_driver, effect=lambda: deliver_status(digest))
 			_require(isinstance(receipt, dict) and {'delivery_id', 'status', 'observed_at'} <= set(receipt)
 				and set(receipt) <= {'delivery_id', 'status', 'observed_at', 'evidence_kind', 'channel_delivery'}
 				and receipt['delivery_id'] == digest['delivery_id'] and receipt['status'] == 'DELIVERED',
@@ -4164,7 +4329,7 @@ def production_controller_cycle(store, *, controller_config, now, host_capacity=
 			if callable(observe_owner_ready):
 				observe_owner_ready = source_review_budget.observer(observe_owner_ready)
 			if callable(configure_reporting):
-				reporting_providers = configure_reporting(planning_operating_snapshot, report_binding, repository_root=policy_root)
+				reporting_providers = require_current_admission(None, admission_driver, effect=lambda: configure_reporting(planning_operating_snapshot, report_binding, repository_root=policy_root))
 			selected = {'teams', 'slack'} if report_settings['mode'] == 'both' else {report_settings['mode']}
 			_require(isinstance(reporting_providers, dict) and selected <= reporting_providers.keys(), 'REPORT_PROVIDERS_REQUIRED')
 			with SourceBudget():
@@ -4173,7 +4338,7 @@ def production_controller_cycle(store, *, controller_config, now, host_capacity=
 				context['review_demand'] = callable(observe_owner_ready)
 				if callable(observe_owner_ready):
 					try:
-						demand = observe_owner_ready({'binding': deepcopy(inventory_binding), 'observed_at': post_provider_time()})
+						demand = require_current_admission(None, admission_driver, effect=lambda: observe_owner_ready({'binding': deepcopy(inventory_binding), 'observed_at': post_provider_time()}))
 						context['review_demand'] = bool(demand.get('candidates')) if isinstance(demand, dict) else True
 					except Exception:
 						context['coverage']['review_demand'] = 'UNAVAILABLE'
@@ -4320,12 +4485,12 @@ def production_controller_cycle(store, *, controller_config, now, host_capacity=
 		try:
 			if port is not None:
 				report_delivery_budget.remaining()
-			review_batching = production_review_batching_cycle(store, calendar=calendar,
+			review_batching = require_current_admission(None, admission_driver, effect=lambda: production_review_batching_cycle(store, calendar=calendar,
 				repository_root=policy_root, config=planning_config, operating_snapshot=accepted_operating,
 				binding=inventory_binding, clock=post_provider_time,
 				observe_owner_ready=observe_owner_ready, observe_review_candidate=observe_review_candidate,
 				deliver_review_batch=deliver_review_batch, observe_review_delivery=observe_review_delivery,
-				candidate_limit=MAX_REVIEW_CANDIDATES if report_settings['mode'] != 'off' else None)
+				candidate_limit=MAX_REVIEW_CANDIDATES if report_settings['mode'] != 'off' else None))
 			errors.extend(review_batching['errors'])
 		except Exception as exc:
 			if isinstance(exc, ValidationError) and str(exc) == 'REPORT_DESTINATION_BUDGET':
@@ -4336,10 +4501,10 @@ def production_controller_cycle(store, *, controller_config, now, host_capacity=
 		# Newly stuck/exhausted reviews alert through the existing immediate status
 		# port, even with periodic reports OFF. They never block work or reporting.
 		if review_batching.get('owner_alerts'):
-			alert = store.digest(post_provider_time(), calendar=calendar)
+			alert = store.digest(post_provider_time(), calendar=calendar, owner_config=publication_config, accepted_policy_root=policy_root)
 			if alert is not None:
 				try:
-					receipt = deliver_status(alert)
+					receipt = require_current_admission(None, admission_driver, effect=lambda: deliver_status(alert))
 					_require(isinstance(receipt, dict) and {'delivery_id', 'status', 'observed_at'} <= set(receipt)
 						and set(receipt) <= {'delivery_id', 'status', 'observed_at', 'evidence_kind', 'channel_delivery'}
 						and receipt['delivery_id'] == alert['delivery_id'] and receipt['status'] == 'DELIVERED',
@@ -4369,12 +4534,14 @@ def production_controller_cycle(store, *, controller_config, now, host_capacity=
 		finish_periodic_observations()
 
 
-def _observe_jira_write_policy(config, issue, observer, now):
+def _observe_jira_write_policy(config, issue, observer, now, *, store=None):
 	"""Obtain fresh canonical scope evidence from the reviewed adapter."""
 	from .canonical import fresh
 	from .jira_lifecycle import require_jira_issue_scope
 	_require(callable(observer), 'Jira scope observer is unavailable')
-	value = deepcopy(observer(issue))
+	from .jira_owner_policy import project_policy_scope
+	with project_policy_scope(store, config):
+		value = deepcopy(require_current_admission(None, None, effect=lambda: observer(issue)))
 	_require(isinstance(value, dict) and set(value) == {'issue_key', 'issue_type', 'snapshot', 'observed_at'} and
 		value['issue_key'] == issue and value['issue_type'] in {'LEAF', 'EPIC'},
 		'Jira scope observation differs from the canonical issue')
@@ -4412,6 +4579,39 @@ def _jira_lifecycle_binding_identity(binding, config):
 
 
 def production_jira_lifecycle(store, *, config, contract, event, facts, binding, issue_type, state, producer_id, run_id, now, evidence, transition_id, read_current_status, write_transition, read_transition, observe_provider_identity=None, merge_result_id=None, observe_issue_identity=None, observe_issue_policy=None, observe_jira_operation_identity=None, read_assignment=None):
+	"""Keep accepted project reads bound through the instrumented operation."""
+	arguments = {
+		'store': store,
+		'config': config,
+		'contract': contract,
+		'event': event,
+		'facts': facts,
+		'binding': binding,
+		'issue_type': issue_type,
+		'state': state,
+		'producer_id': producer_id,
+		'run_id': run_id,
+		'now': now,
+		'evidence': evidence,
+		'transition_id': transition_id,
+		'read_current_status': read_current_status,
+		'write_transition': write_transition,
+		'read_transition': read_transition,
+		'observe_provider_identity': observe_provider_identity,
+		'merge_result_id': merge_result_id,
+		'observe_issue_identity': observe_issue_identity,
+		'observe_issue_policy': observe_issue_policy,
+		'observe_jira_operation_identity': observe_jira_operation_identity,
+		'read_assignment': read_assignment,
+	}
+	if config.get('jira', {}).get('enabled', True) is False:
+		return require_current_admission(None, None, effect=lambda: _production_jira_lifecycle(**arguments))
+	from .jira_owner_policy import project_policy_scope
+	with project_policy_scope(store, config):
+		return require_current_admission(None, None, effect=lambda: _production_jira_lifecycle(**arguments))
+
+
+def _production_jira_lifecycle(store, *, config, contract, event, facts, binding, issue_type, state, producer_id, run_id, now, evidence, transition_id, read_current_status, write_transition, read_transition, observe_provider_identity=None, merge_result_id=None, observe_issue_identity=None, observe_issue_policy=None, observe_jira_operation_identity=None, read_assignment=None):
 	_require(isinstance(store, ContinuousControllerStore), 'Jira lifecycle production needs the protected controller store')
 	config = deepcopy(config)
 	_require(all((callable(adapter) for adapter in (read_current_status, write_transition, read_transition))), 'Jira lifecycle read/write/readback adapters must be callable')
@@ -4423,7 +4623,7 @@ def production_jira_lifecycle(store, *, config, contract, event, facts, binding,
 			'writes_stopped': True, 'execution_authority': False}
 	# Keep caller mutation out of intent, stop, ownership and callback identity.
 	binding = deepcopy(binding)
-	issue = _require_canonical_issue(binding.get('issue_id'), now=now)
+	issue = require_current_admission(None, None, effect=lambda: _require_canonical_issue(binding.get('issue_id'), now=now))
 	from .provider_identity import ProviderIdentityError, expected_jira_identity, require_jira_write_identity
 	expected = {'cloud_id': config.get('jira', {}).get('cloud_id'), 'site': config.get('jira', {}).get('site'), 'project_id': config.get('jira', {}).get('provider_project_id'), 'project_key': config.get('jira', {}).get('project_key'), 'account_id': config.get('jira', {}).get('controller_actor_id')}
 	observed_identity = None
@@ -4431,7 +4631,7 @@ def production_jira_lifecycle(store, *, config, contract, event, facts, binding,
 		expected_jira_identity(config)
 		if not callable(observe_provider_identity):
 			raise ProviderIdentityError('IDENTITY_UNOBSERVED', 'Jira provider identity adapter is unavailable', expected=expected)
-		observed_identity = observe_provider_identity()
+		observed_identity = require_current_admission(None, None, effect=lambda: observe_provider_identity())
 		provider = require_jira_write_identity(config, observed_identity)
 		if producer_id != provider['controller_actor_id']:
 			raise ProviderIdentityError('IDENTITY_MISMATCH', 'Jira lifecycle producer differs from the configured controller actor', expected=expected, observed=observed_identity)
@@ -4440,16 +4640,16 @@ def production_jira_lifecycle(store, *, config, contract, event, facts, binding,
 		return {'planned': False, 'status': exc.code, 'reason': str(exc), 'expected_identity': exc.expected or expected, 'observed_identity': exc.observed if exc.observed is not None else observed_identity, 'issue_lookups': 0, 'writes_stopped': True, 'reads_allowed': True, 'execution_authority': False}
 	except Exception as exc:
 		return {'planned': False, 'status': 'IDENTITY_UNOBSERVED', 'reason': 'Jira provider identity observation failed: ' + type(exc).__name__, 'expected_identity': expected, 'observed_identity': None, 'issue_lookups': 0, 'writes_stopped': True, 'reads_allowed': True, 'execution_authority': False}
-	_require_canonical_issue(issue, observe_issue_identity=observe_issue_identity, now=now)
+	require_current_admission(None, None, effect=lambda: _require_canonical_issue(issue, observe_issue_identity=observe_issue_identity, now=now))
 	try:
-		policy = _observe_jira_write_policy(config, issue, observe_issue_policy, now)
+		policy = require_current_admission(None, None, effect=lambda: _observe_jira_write_policy(config, issue, observe_issue_policy, now, store=store))
 		_require(policy['issue_type'] == issue_type, 'Jira issue type differs from its observed policy')
 	except Exception as exc:
 		return {'planned': False, 'status': 'SCOPE_REFUSED', 'reason': str(exc), 'writes_stopped': True, 'execution_authority': False}
 	adapter_binding = {'issue_id': issue, 'jira_provider': provider}
 	start_time = timestamp(now)
 	try:
-		current = read_current_status(adapter_binding)
+		current = require_current_admission(None, None, effect=lambda: read_current_status(adapter_binding))
 		_require(isinstance(current, dict) and set(current) == {'issue_id', 'status_id', 'observed_at', 'jira_provider'} and (current['issue_id'] == issue) and (current['jira_provider'] == provider) and isinstance(current['status_id'], str) and current['status_id'], 'Jira pre-write observation is missing or mismatched')
 		current_time = timestamp(current['observed_at'])
 		_require(current_time >= start_time, 'Jira pre-write observation predates the lifecycle operation')
@@ -4458,19 +4658,27 @@ def production_jira_lifecycle(store, *, config, contract, event, facts, binding,
 	except Exception as exc:
 		return {'planned': False, 'status': 'NOT_ATTEMPTED', 'reason': f'Jira pre-write observation failed: {type(exc).__name__}', 'writes_stopped': True, 'execution_authority': False}
 	from .jira_lifecycle import planned_write, transition_record, apply_read_back, owner_closure_required
+	owner_closure_contract = deepcopy(contract)
 	contract = deepcopy(contract)
 	contract['owner_closure_required'] = bool(contract.get('owner_closure_required')) or owner_closure_required(config, policy['snapshot'])
 	durable = store.jira_operations(issue)
 	_jira_lifecycle_binding_identity(binding, config)
-	require_jira_binding_identity(store, config, binding, observe_jira_operation_identity)
+	require_current_admission(None, None, effect=lambda: require_jira_binding_identity(store, config, binding, observe_jira_operation_identity))
 	def owner_closeout():
-		return _observe_owner_jira_closeout(store, config, binding=binding, provider=provider, producer_id=producer_id,
+		return require_current_admission(None, None, effect=lambda: _observe_owner_jira_closeout(store, config, binding=binding, provider=provider, producer_id=producer_id,
 			run_id=run_id, now=now, evidence=evidence, transition_id=transition_id, merge_result_id=merge_result_id,
-			facts=facts, read_current_status=read_current_status)
+			facts=facts, read_current_status=read_current_status, contract=owner_closure_contract, policy=policy))
+	from .shared_owner_policy import configured_shared_jira_actor_id
+	if (event == 'JIRA_RECONCILED' and issue_type == 'LEAF' and contract['owner_closure_required']
+			and current['status_id'] == config['jira']['status_map']['done']
+			and configured_shared_jira_actor_id(config) is not None):
+		# Shared-account admission inspects the original journal before recovery
+		# can turn an attempted/unknown Done operation into a successful receipt.
+		return require_current_admission(None, None, effect=lambda: owner_closeout())
 	for row, table in _jira_ticket_operations(store, issue):
 		if _jira_operator_resolution(store, config, row) is not None and row['event'] == event:
 			if event == 'JIRA_RECONCILED' and issue_type == 'LEAF' and current['status_id'] == config['jira']['status_map']['done']:
-				return owner_closeout()
+				return require_current_admission(None, None, effect=lambda: owner_closeout())
 			return {'planned': False, 'status': 'HELD', 'reason': 'Operator abandoned this lifecycle event; never replay or count it as success',
 				'operation_id': row['operation_id'], 'writes_stopped': False, 'execution_authority': False}
 	for operation_row in durable:
@@ -4482,13 +4690,13 @@ def production_jira_lifecycle(store, *, config, contract, event, facts, binding,
 		if jira_assignment_state(store).get('jira_assignment_write_stops', {}).get(issue) or any(row['status'] in {'IN_FLIGHT', 'UNKNOWN', 'FAILED'} for row, table in _jira_ticket_operations(store, issue)):
 			with _batch_jira_ownership(store, issue_id=issue) as owned:
 				_require(owned, 'Jira issue is owned by another operation')
-				recovered = _recover_jira_ticket(store, config=config, issue=issue, provider=provider,
+				recovered = require_current_admission(None, None, effect=lambda: _recover_jira_ticket(store, config=config, issue=issue, provider=provider,
 					now=now, current_time=current_time, read_transition=read_transition,
-					observe_jira_operation_identity=observe_jira_operation_identity, resume_unattempted=event == 'BLOCK', read_assignment=read_assignment if event == 'BLOCK' else None)
+					observe_jira_operation_identity=observe_jira_operation_identity, resume_unattempted=event == 'BLOCK', read_assignment=read_assignment if event == 'BLOCK' else None))
 		else:
 			# Completed batch history also binds the next ordinary write's identity.
-			_recover_jira_ticket(store, config=config, issue=issue, provider=provider, now=now,
-				observe_jira_operation_identity=observe_jira_operation_identity)
+			require_current_admission(None, None, effect=lambda: _recover_jira_ticket(store, config=config, issue=issue, provider=provider, now=now,
+				observe_jira_operation_identity=observe_jira_operation_identity))
 	except Exception as exc:
 		return {'planned': False, 'reason': 'Jira recovery was not proven successful: ' + str(exc),
 			'writes_stopped': True, 'current_observation': current, 'execution_authority': False}
@@ -4512,7 +4720,7 @@ def production_jira_lifecycle(store, *, config, contract, event, facts, binding,
 		prior_writes.append(record)
 	if event == 'JIRA_RECONCILED' and issue_type == 'LEAF' and contract['owner_closure_required']:
 		if current['status_id'] == config['jira']['status_map']['done']:
-			return owner_closeout()
+			return require_current_admission(None, None, effect=lambda: owner_closeout())
 	key, target = planned_write(config, contract, event, facts, issue_type=issue_type, current_status=current['status_id'], prior_writes=prior_writes, state=state)
 	if key is None:
 		return {'planned': False, 'reason': target, 'writes_stopped': False, 'current_observation': current, 'execution_authority': False}
@@ -4523,7 +4731,7 @@ def production_jira_lifecycle(store, *, config, contract, event, facts, binding,
 		return {'planned': False, 'reason': 'Durable Jira operation already succeeded', 'operation_id': record['operation_id'], 'current_observation': current, 'execution_authority': False}
 	_require(intent['status'] == 'PENDING', 'Jira operation is unresolved; writes remain stopped')
 	try:
-		latest_identity = observe_provider_identity()
+		latest_identity = require_current_admission(None, None, effect=lambda: observe_provider_identity())
 		latest_provider = require_jira_write_identity(config, latest_identity)
 		if latest_provider != provider:
 			raise ProviderIdentityError('IDENTITY_MISMATCH', 'Jira provider identity moved after the issue pre-read', expected=expected, observed=latest_identity)
@@ -4554,12 +4762,12 @@ def production_jira_lifecycle(store, *, config, contract, event, facts, binding,
 				_stop_unattempted_jira(store, record['operation_id'], now)
 				return {'planned': False, 'reason': 'Jira issue is owned or durably stopped; no write attempted', 'writes_stopped': True, 'operation_id': record['operation_id'], 'execution_authority': False}
 			try:
-				policy = _observe_jira_write_policy(config, issue, observe_issue_policy, now)
+				policy = require_current_admission(None, None, effect=lambda: _observe_jira_write_policy(config, issue, observe_issue_policy, now, store=store))
 				_require(policy['issue_type'] == issue_type, 'Jira issue type changed before the write')
 				_require(event != 'JIRA_RECONCILED' or not owner_closure_required(config, policy['snapshot']),
 					'owner_closure_required: ticket stays In Review until an owner-closure record arrives')
-				require_jira_ticket_writes_allowed(store, config, binding, operation_id=record['operation_id'],
-					observe_jira_operation_identity=observe_jira_operation_identity)
+				require_current_admission(None, None, effect=lambda: require_jira_ticket_writes_allowed(store, config, binding, operation_id=record['operation_id'],
+					observe_jira_operation_identity=observe_jira_operation_identity))
 			except Exception as exc:
 				_stop_unattempted_jira(store, record['operation_id'], now)
 				return {'planned': False, 'status': 'SCOPE_REFUSED', 'reason': str(exc), 'writes_stopped': True, 'execution_authority': False}
@@ -4569,7 +4777,7 @@ def production_jira_lifecycle(store, *, config, contract, event, facts, binding,
 				return {'planned': False, 'reason': 'Jira claim is no longer this live IN_FLIGHT claim; no write attempted', 'writes_stopped': True, 'execution_authority': False}
 			try:
 				try:
-					operation = write_transition(record)
+					operation = require_current_admission(None, None, effect=lambda: write_transition(record))
 				except JiraTransitionNotAttempted as exc:
 					_stop_unattempted_jira(store, record['operation_id'], now, retryable=True)
 					return {'planned': False, 'status': 'NOT_ATTEMPTED', 'reason': str(exc),
@@ -4581,7 +4789,7 @@ def production_jira_lifecycle(store, *, config, contract, event, facts, binding,
 				# timeout/restart can then recover with this same observer, no write.
 				with store.transaction() as db:
 					db.execute("UPDATE controller_jira_operation SET operation_json=? WHERE operation_id=? AND status='IN_FLIGHT'", (canonical(operation).decode(), record['operation_id']))
-				observation = read_transition(deepcopy(record), deepcopy(operation))
+				observation = require_current_admission(None, None, effect=lambda: read_transition(deepcopy(record), deepcopy(operation)))
 				_require(isinstance(observation, dict) and set(observation) == {'issue_id', 'status', 'actor', 'observed_at', 'jira_provider'} and (observation['issue_id'] == issue) and (observation['jira_provider'] == provider) and (observation['actor'] == provider['controller_actor_id']), 'Jira readback has an invalid or mismatched shape')
 				readback_time = timestamp(observation['observed_at'])
 				_require(readback_time >= operation_time, 'Jira readback predates the write receipt')
@@ -4597,7 +4805,7 @@ def production_jira_lifecycle(store, *, config, contract, event, facts, binding,
 
 def production_post_merge_progress(**adapters):
 	_require(isinstance(adapters.get('count_gate'), dict), 'Production post-merge counting requires validated closeout gate inputs')
-	return post_merge_jira_progress(**adapters)
+	return require_current_admission(None, None, effect=lambda: post_merge_jira_progress(**adapters))
 
 def production_merge_observed(*, lifecycle_state, lifecycle_facts, jira_progress):
 	_require(lifecycle_state in {'MERGING', 'MERGE_UNKNOWN'}, 'Production merge observation needs a merge-in-progress state')
@@ -4605,5 +4813,5 @@ def production_merge_observed(*, lifecycle_state, lifecycle_facts, jira_progress
 	_require(isinstance(jira_progress.get('count_gate'), dict), 'Production merge observation requires validated closeout gate inputs')
 	from .lifecycle import transition
 	state = transition(lifecycle_state, 'MERGE_OBSERVED', lifecycle_facts)
-	progress = production_post_merge_progress(**jira_progress)
+	progress = require_current_admission(None, None, effect=lambda: production_post_merge_progress(**jira_progress))
 	return {'schema_version': 3, 'state': state, 'jira_progress': progress, 'execution_authority': False}

@@ -11,3 +11,5 @@ Do not implement repairs, mutate the candidate or manufacture passing evidence. 
 Respect the [routing floor](../docs/27-MODEL-ROUTING.md). If the approved reviewer model, effort, budget or independent context is unavailable, stop and report the exact constraint; never downgrade or reuse the implementation context.
 
 Check worker validation command, exit_code, tested_tree_sha and clean_checkout against evidence; unavailable tests remain unverified. On credential exposure, unexpected mutation or contradictory state, pause affected review and preserve evidence. Every handoff states: state, next action, owner, resume trigger, exact user action (or None). A clean verdict never authorizes merge.
+
+If supplied a standards snapshot, follow [read/adherence/deviation/lint instructions](../docs/coding-standards.md) before review; report evidence and uncertainty.

@@ -14,6 +14,7 @@ import re
 import unicodedata
 
 from . import ValidationError
+from .coding_standards_host import require_current_admission
 from .gittree import candidate_tree, verify_publisher_tree
 from .interaction import writer_commit_message
 from .publication import scan_repository
@@ -22,6 +23,7 @@ from .provenance import (_validate_object_path, decode_git_paths, parse_writer_t
                          read_commit_message_bytes, create_canonical_commit,
                          _FORMAT_CONTROLS)
 from .review_loop import (complete_first_draft, confirm_first_draft_publication,
+                          _compact_standards_enabled, _validate_compact_standards,
                           enroll, first_draft_failure,
                           record_first_draft_publication, require,
                           record_first_draft_worker_receipt,
@@ -123,10 +125,13 @@ def render_first_draft_body(contract, *, risk_tier, worker_model, reasoning_effo
     return rendered
 
 
-def validate_worker_receipt(receipt, *, allowed_paths):
+def validate_worker_receipt(receipt, *, allowed_paths, standards_context=None,
+                            standards_binding=None, run_id=None):
     """Validate the small, host-authenticated receipt returned by a worker."""
     require(isinstance(receipt, dict), "First-draft worker receipt must be an object")
-    require(set(receipt) == {"outcome", "changes", "tested_tree", "ignored_untracked", "summary"},
+    enabled = _compact_standards_enabled(standards_context)
+    required = {"outcome", "changes", "tested_tree", "ignored_untracked", "summary"} | ({'coding_standards'} if enabled else set())
+    require(set(receipt) == required,
             "First-draft worker receipt has unsupported or missing fields")
     require(receipt["outcome"] == "CHANGED", "First-draft worker did not produce a changed tree")
     require(isinstance(receipt["summary"], str) and receipt["summary"].strip()
@@ -150,6 +155,9 @@ def validate_worker_receipt(receipt, *, allowed_paths):
     _validate_receipt_path_inventories(paths, ignored)
     require(all(path in allowed_paths for path in paths),
             "First-draft worker changed a path outside its exact scope")
+    if enabled:
+        _validate_compact_standards(receipt, standards_context, role='worker', binding=standards_binding,
+                                    run_id=run_id, paths=paths)
     return copy.deepcopy(receipt)
 
 
@@ -170,9 +178,9 @@ def _validate_receipt_path_inventories(*inventories):
         raise ValidationError(f"WORKER_RECEIPT_INVALID: {exc}") from exc
 
 
-def publication_scan(root, base, head, body, *, mapping_path=None):
+def publication_scan(root, base, head, body, *, mapping_path=None, admission_driver=None):
     """Run the history-aware scan bound to the exact prospective PR body."""
-    result = scan_repository(root, base, head, pr_body_texts=[body], mapping_path=mapping_path)
+    result = require_current_admission(None, admission_driver, effect=lambda: scan_repository(root, base, head, pr_body_texts=[body], mapping_path=mapping_path))
     require(result["status"] == "PASS", "Publication scan blocked first push")
     return result
 
@@ -201,8 +209,8 @@ def excluded_worktree_inventory(git, changes):
         if change["action"] == "added"
     }
     paths = _decode_git_path_inventories(
-        git.run("ls-files", "--others", "--exclude-standard", "-z"),
-        git.run("ls-files", "--others", "--ignored", "--exclude-standard", "-z"))
+        require_current_admission(None, getattr(git, 'admission_driver', None), effect=lambda: git.run("ls-files", "--others", "--exclude-standard", "-z")),
+        require_current_admission(None, getattr(git, 'admission_driver', None), effect=lambda: git.run("ls-files", "--others", "--ignored", "--exclude-standard", "-z")))
     return sorted(paths - declared_additions)
 
 
@@ -211,9 +219,10 @@ def publish_codex_tested_tree(root, base, branch, receipt, *, body,
                               allowed_paths, mapping_path=None, title=None,
                               prepare_publication=None, prepare_plan=None,
                               publication_plan=None, git_guard=None,
-                              provenance_check=None):
+                              provenance_check=None, standards_context=None,
+                              standards_binding=None, run_id=None):
     """Publish a Codex-written first draft with its required Writer trailer."""
-    return publish_tested_tree(
+    return require_current_admission(standards_context, getattr(git, 'admission_driver', None), effect=lambda: publish_tested_tree(
         root, base, branch, receipt,
         body=body,
         commit_message=commit_message,
@@ -227,7 +236,8 @@ def publish_codex_tested_tree(root, base, branch, receipt, *, body,
         publication_plan=publication_plan,
         git_guard=git_guard,
         provenance_check=provenance_check,
-    )
+        standards_context=standards_context, standards_binding=standards_binding, run_id=run_id,
+    ))
 
 
 def publish_tested_tree(root, base, branch, receipt, *, body, commit_message,
@@ -235,12 +245,14 @@ def publish_tested_tree(root, base, branch, receipt, *, body, commit_message,
                         git, allowed_paths, mapping_path=None, title=None,
                         prepare_publication=None, prepare_plan=None,
                         publication_plan=None, git_guard=None,
-                        provenance_check=None):
+                        provenance_check=None, standards_context=None,
+                        standards_binding=None, run_id=None):
     """Commit/push exactly a worker-tested tree, then return a publication receipt.
 
     ``git`` is a narrow host adapter with ``run(*args)``.  It is intentionally
     injected so tests can prove scan denial and tree mismatch without a remote.
     """
+    admission_driver = getattr(git, 'admission_driver', None)
     # This is the commit boundary, not merely a convenience wrapper.  Format
     # the message here so every caller must supply the authenticated Codex
     # execution identity before any Git mutation can occur.
@@ -260,16 +272,17 @@ def publish_tested_tree(root, base, branch, receipt, *, body, commit_message,
     require(isinstance(branch, str) and re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._/-]*', branch)
             and '..' not in branch and not branch.endswith(('.', '.lock')),
             "First-draft branch is unsafe")
-    receipt = validate_worker_receipt(receipt, allowed_paths=set(allowed_paths))
+    receipt = validate_worker_receipt(receipt, allowed_paths=set(allowed_paths),
+        standards_context=standards_context, standards_binding=standards_binding, run_id=run_id)
     if git_guard:
-        git_guard()
-    require(git.run("symbolic-ref", "--short", "HEAD") == branch,
+        require_current_admission(standards_context, getattr(git, 'admission_driver', None), effect=lambda: git_guard())
+    require(require_current_admission(standards_context, getattr(git, 'admission_driver', None), effect=lambda: git.run("symbolic-ref", "--short", "HEAD")) == branch,
             "First-draft worker changed the publication branch")
-    starting_head = git.run("rev-parse", "HEAD")
-    expected = candidate_tree(root, base, receipt["changes"])
+    starting_head = require_current_admission(standards_context, getattr(git, 'admission_driver', None), effect=lambda: git.run("rev-parse", "HEAD"))
+    expected = require_current_admission(standards_context, getattr(git, 'admission_driver', None), effect=lambda: candidate_tree(root, base, receipt["changes"]))
     require(expected.tested_tree == receipt["tested_tree"],
             "Worker tested_tree does not match the declared worktree changes")
-    excluded = excluded_worktree_inventory(git, receipt["changes"])
+    excluded = require_current_admission(standards_context, getattr(git, 'admission_driver', None), effect=lambda: excluded_worktree_inventory(git, receipt["changes"]))
     require(sorted(receipt["ignored_untracked"]) == excluded,
             "Worker ignored_untracked inventory does not match the candidate tree")
     plan = {"base": base, "head_tree": receipt["tested_tree"], "branch": branch,
@@ -279,43 +292,43 @@ def publish_tested_tree(root, base, branch, receipt, *, body, commit_message,
     require(publication_plan is None or publication_plan == plan,
             "First-draft publication plan changed during recovery")
     if git_guard:
-        git_guard()
+        require_current_admission(standards_context, getattr(git, 'admission_driver', None), effect=lambda: git_guard())
     if starting_head == base:
         if prepare_plan:
-            prepare_plan(plan)
-        require(git.run("symbolic-ref", "--short", "HEAD") == branch
-                and git.run("rev-parse", "HEAD") == base,
+            require_current_admission(standards_context, getattr(git, 'admission_driver', None), effect=lambda: prepare_plan(plan))
+        require(require_current_admission(standards_context, getattr(git, 'admission_driver', None), effect=lambda: git.run("symbolic-ref", "--short", "HEAD")) == branch
+                and require_current_admission(standards_context, getattr(git, 'admission_driver', None), effect=lambda: git.run("rev-parse", "HEAD")) == base,
                 "First-draft HEAD or branch changed before publisher staging")
-        git.run("add", "--", *[x["path"] for x in receipt["changes"]])
+        require_current_admission(standards_context, getattr(git, 'admission_driver', None), effect=lambda: git.run("add", "--", *[x["path"] for x in receipt["changes"]]))
         if git_guard:
-            git_guard()
-        require(git.run("symbolic-ref", "--short", "HEAD") == branch
-                and git.run("rev-parse", "HEAD") == base,
+            require_current_admission(standards_context, getattr(git, 'admission_driver', None), effect=lambda: git_guard())
+        require(require_current_admission(standards_context, getattr(git, 'admission_driver', None), effect=lambda: git.run("symbolic-ref", "--short", "HEAD")) == branch
+                and require_current_admission(standards_context, getattr(git, 'admission_driver', None), effect=lambda: git.run("rev-parse", "HEAD")) == base,
                 "First-draft HEAD or branch changed before publisher commit")
-        create_canonical_commit(root, base, branch, commit_message)
+        require_current_admission(standards_context, getattr(git, 'admission_driver', None), effect=lambda: create_canonical_commit(root, base, branch, commit_message))
         if git_guard:
-            git_guard()
+            require_current_admission(standards_context, getattr(git, 'admission_driver', None), effect=lambda: git_guard())
     else:
         # A failed durable-publication write can leave the exact unpublished
         # publisher commit locally.  Reconstruct only that one-child identity;
         # never replay the worker or create another commit around unknown HEAD.
         require(publication_plan == plan,
                 "First-draft worker changed HEAD from the provider base")
-        parents = git.run("rev-list", "--parents", "-n", "1", starting_head).split()
+        parents = require_current_admission(standards_context, getattr(git, 'admission_driver', None), effect=lambda: git.run("rev-list", "--parents", "-n", "1", starting_head)).split()
         require(parents == [starting_head, base],
                 "First-draft worker changed HEAD from the provider base")
-        require(git.run("show", "-s", "--format=%B", starting_head) == commit_message,
+        require(require_current_admission(standards_context, getattr(git, 'admission_driver', None), effect=lambda: git.run("show", "-s", "--format=%B", starting_head)) == commit_message,
                 "Retained first-draft publisher commit title changed during recovery")
-    actual = verify_publisher_tree(root, receipt["tested_tree"])
-    head = git.run("rev-parse", "HEAD")
-    committed_message = read_commit_message_bytes(root, head)
+    actual = require_current_admission(standards_context, getattr(git, 'admission_driver', None), effect=lambda: verify_publisher_tree(root, receipt["tested_tree"]))
+    head = require_current_admission(standards_context, getattr(git, 'admission_driver', None), effect=lambda: git.run("rev-parse", "HEAD"))
+    committed_message = require_current_admission(standards_context, getattr(git, 'admission_driver', None), effect=lambda: read_commit_message_bytes(root, head))
     require(committed_message == commit_message.encode('utf-8'),
             "Created commit message bytes differ from the canonical emitter output")
     parse_writer_trailer(committed_message.decode('utf-8', 'strict'))
-    parents = git.run("rev-list", "--parents", "-n", "1", head).split()
+    parents = require_current_admission(standards_context, getattr(git, 'admission_driver', None), effect=lambda: git.run("rev-list", "--parents", "-n", "1", head)).split()
     require(len(parents) == 2 and parents == [head, base],
             "First-draft publisher commit is not a single child of the provider base")
-    require(git.run("symbolic-ref", "--short", "HEAD") == branch,
+    require(require_current_admission(standards_context, getattr(git, 'admission_driver', None), effect=lambda: git.run("symbolic-ref", "--short", "HEAD")) == branch,
             "First-draft publication branch changed during publisher commit")
     publication = {"base": base, "head": head, "head_tree": actual,
                    "branch": branch, "body": body,
@@ -323,36 +336,37 @@ def publish_tested_tree(root, base, branch, receipt, *, body, commit_message,
                    "title": title or commit_title,
                    "ignored_untracked": excluded}
     if provenance_check is not None:
-        provenance_check(base, head)
+        require_current_admission(standards_context, getattr(git, 'admission_driver', None), effect=lambda: provenance_check(base, head))
     if prepare_publication:
-        prepare_publication(publication)
-    scan = publication_scan(root, base, head, body, mapping_path=mapping_path)
+        require_current_admission(standards_context, getattr(git, 'admission_driver', None), effect=lambda: prepare_publication(publication))
+    scan = require_current_admission(standards_context, getattr(git, 'admission_driver', None), effect=lambda: publication_scan(root, base, head, body, mapping_path=mapping_path))
     publication["publication_scan"] = scan
     if git_guard:
-        git_guard()
-    git.run("push", "origin", f"{head}:refs/heads/{branch}")
+        require_current_admission(standards_context, getattr(git, 'admission_driver', None), effect=lambda: git_guard())
+    require_current_admission(standards_context, getattr(git, 'admission_driver', None), effect=lambda: git.run("push", "origin", f"{head}:refs/heads/{branch}"))
     return publication
 
 
 def republish_prepared_tree(root, publication, *, git, mapping_path=None, git_guard=None):
     """Retry only the exact frozen push after provider observation proved its absence."""
+    admission_driver = getattr(git, 'admission_driver', None)
     require(isinstance(publication, dict), 'Prepared first-draft publication is missing')
     if git_guard:
-        git_guard()
-    require(git.run('rev-parse', 'HEAD') == publication.get('head'),
+        require_current_admission(None, getattr(git, 'admission_driver', None), effect=lambda: git_guard())
+    require(require_current_admission(None, getattr(git, 'admission_driver', None), effect=lambda: git.run('rev-parse', 'HEAD')) == publication.get('head'),
             'Local HEAD does not match the prepared first-draft publication')
-    require(git.run('symbolic-ref', '--short', 'HEAD') == publication.get('branch'),
+    require(require_current_admission(None, getattr(git, 'admission_driver', None), effect=lambda: git.run('symbolic-ref', '--short', 'HEAD')) == publication.get('branch'),
             'Local branch does not match the prepared first-draft publication')
-    require(verify_publisher_tree(root, publication.get('head_tree')) == publication.get('head_tree'),
+    require(require_current_admission(None, getattr(git, 'admission_driver', None), effect=lambda: verify_publisher_tree(root, publication.get('head_tree'))) == publication.get('head_tree'),
             'Local tree does not match the prepared first-draft publication')
     require(sha256(publication.get('body', '').encode()).hexdigest()
             == publication.get('body_sha256'),
             'Prepared first-draft body digest mismatch')
-    publication_scan(root, publication['base'], publication['head'], publication['body'],
-                     mapping_path=mapping_path)
+    require_current_admission(None, getattr(git, 'admission_driver', None), effect=lambda: publication_scan(root, publication['base'], publication['head'], publication['body'],
+                     mapping_path=mapping_path))
     if git_guard:
-        git_guard()
-    git.run('push', 'origin', f"{publication['head']}:refs/heads/{publication['branch']}")
+        require_current_admission(None, getattr(git, 'admission_driver', None), effect=lambda: git_guard())
+    require_current_admission(None, getattr(git, 'admission_driver', None), effect=lambda: git.run('push', 'origin', f"{publication['head']}:refs/heads/{publication['branch']}"))
     return publication
 
 
@@ -370,7 +384,8 @@ def enroll_created_pr(store, config, snapshot, *, first_draft_run=True):
 
 
 def run_first_draft(store, config, *, worker, publisher, observe_pr, republisher=None,
-                    git_controls=None):
+                    git_controls=None, standards_context=None, standards_binding=None,
+                    standards_evidence=None):
     """Run the native handoff and enroll only the PR identity observed afterward.
 
     The callbacks are host adapters: ``worker`` returns a receipt, ``publisher``
@@ -378,20 +393,37 @@ def run_first_draft(store, config, *, worker, publisher, observe_pr, republisher
     provider after creation. Keeping those operations separate prevents a
     guessed PR number or a publication result from becoming loop authority.
     """
+    admission_driver = getattr(standards_evidence, '__self__', None)
     reservation = reserve_first_draft(store, config, git_controls=git_controls)
     try:
         publication = reservation.get('first_draft_publication')
         if publication is None:
             receipt = reservation.get('first_draft_worker_receipt')
             if receipt is None:
-                receipt = worker(reservation['inflight']['id'])
+                receipt = require_current_admission(standards_context, admission_driver, effect=lambda: worker(reservation['inflight']['id']))
+                if callable(standards_evidence):
+                    options = standards_evidence(reservation['inflight']['id'], 'worker')
+                    standards_context = options.get('standards_context')
+                    standards_binding = options.get('standards_binding')
                 receipt = validate_worker_receipt(
-                    receipt, allowed_paths=set(config['allowed_paths']))
-                record_first_draft_worker_receipt(store, config, receipt)
+                    receipt, allowed_paths=set(config['allowed_paths']),
+                    standards_context=standards_context, standards_binding=standards_binding,
+                    run_id=reservation['inflight']['id'])
+                record_first_draft_worker_receipt(store, config, receipt,
+                    standards_context=standards_context, standards_binding=standards_binding,
+                    run_id=reservation['inflight']['id'])
             else:
+                if callable(standards_evidence):
+                    options = standards_evidence(reservation['inflight']['id'], 'worker')
+                    standards_context = options.get('standards_context')
+                    standards_binding = options.get('standards_binding')
                 receipt = validate_worker_receipt(
-                    receipt, allowed_paths=set(config['allowed_paths']))
-            publication = publisher(receipt)
+                    receipt, allowed_paths=set(config['allowed_paths']),
+                    standards_context=standards_context, standards_binding=standards_binding,
+                    run_id=reservation['inflight']['id'])
+            if callable(standards_evidence):
+                standards_evidence(reservation['inflight']['id'], 'worker')
+            publication = require_current_admission((standards_evidence, reservation['inflight']['id'], 'worker'), admission_driver, effect=lambda: publisher(receipt))
             require(isinstance(publication, dict) and publication.get('head'),
                     'First-draft publisher returned no observed head')
             record_first_draft_publication(store, config, publication)
@@ -399,12 +431,16 @@ def run_first_draft(store, config, *, worker, publisher, observe_pr, republisher
         elif reservation.get('first_draft_publication_status') == 'RETRY_PUSH':
             require(republisher is not None,
                     'Prepared first-draft push retry has no exact-tree publisher')
-            publication = republisher(publication)
+            if callable(standards_evidence):
+                standards_evidence(reservation['inflight']['id'], 'worker')
+            publication = require_current_admission((standards_evidence, reservation['inflight']['id'], 'worker'), admission_driver, effect=lambda: republisher(publication))
             confirm_first_draft_publication(store, config, publication)
         else:
             require(reservation.get('first_draft_publication_status') == 'PUSHED',
                     'Prepared first-draft publication must be reconciled before retry')
-        snapshot = observe_pr(publication)
+        snapshot = require_current_admission(
+            (standards_evidence, reservation['inflight']['id'], 'worker'),
+            effect=lambda: observe_pr(publication))
         require(isinstance(snapshot, dict) and snapshot.get('head') == publication['head'],
                 'Created PR observation does not match the published head')
         require(snapshot.get('base') == publication['base'],
