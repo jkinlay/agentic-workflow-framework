@@ -1,0 +1,83 @@
+{
+  "template_for": "jira-plan-proposal",
+  "status": "UNFILLED",
+  "instructions": "Replace all draft values, extract record, then validate shape AND semantics. This wrapper cannot satisfy a runtime record schema.",
+  "record": {
+    "format": "awf-jira-plan-proposal-1",
+    "source_specification_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+    "planning_defaults": {
+      "team": "UNFILLED",
+      "sprint_length_working_days": 1,
+      "capacity_working_days": "UNFILLED",
+      "lane_capacity": 1,
+      "start_date": "UNFILLED",
+      "sprint_goal": "UNFILLED",
+      "labels": [
+        "UNFILLED"
+      ],
+      "field_mapping": {
+        "team": "UNFILLED",
+        "start_date": "UNFILLED",
+        "story_points": "UNFILLED"
+      }
+    },
+    "epics": [
+      {
+        "id": "UNFILLED",
+        "project": "UNFILLED",
+        "summary": "UNFILLED",
+        "component": "UNFILLED",
+        "relative_size": 1,
+        "labels": [
+          "UNFILLED"
+        ]
+      }
+    ],
+    "tickets": [
+      {
+        "id": "UNFILLED",
+        "project": "UNFILLED",
+        "epic": "UNFILLED",
+        "summary": "UNFILLED",
+        "acceptance_criteria": [
+          {
+            "text": "UNFILLED",
+            "requirements": [
+              "UNFILLED"
+            ]
+          }
+        ],
+        "named_test": "UNFILLED",
+        "estimate": {
+          "working_days": "UNFILLED",
+          "assumptions": [
+            "UNFILLED"
+          ]
+        },
+        "priority": "Highest",
+        "risk_tier": 1,
+        "closure_standard": "FULL",
+        "dependencies": [],
+        "files": [],
+        "components": [],
+        "labels": [
+          "UNFILLED"
+        ]
+      }
+    ],
+    "milestones": [
+      {
+        "id": "UNFILLED",
+        "sprint_index": 1,
+        "component": "UNFILLED",
+        "what_to_show": "UNFILLED",
+        "pass_checks": [
+          "UNFILLED"
+        ],
+        "required_ticket_ids": [
+          "UNFILLED"
+        ]
+      }
+    ]
+  }
+}
