@@ -7,6 +7,7 @@ project lifetime, including failed reviews and owner-authorized continuations.
 from contextlib import contextmanager
 from hashlib import sha256
 from pathlib import Path
+import os
 import re
 import sqlite3
 
@@ -45,6 +46,12 @@ def controller_state(root, config):
     path = project_ledger_path(config['project']['id'], accounting_enabled=True,
                                worktree_roots=(root,)).with_name('jira-plans.sqlite3')
     path = protected_state_path(path, protected_state_roots(root))
+    try:
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except FileExistsError:
+        pass
+    else:
+        os.close(fd)
     db = sqlite3.connect(path, timeout=10, isolation_level=None)
     try:
         configure_database(db, path, 0x4157504c)

@@ -3,7 +3,6 @@ from copy import deepcopy
 from datetime import datetime, timezone
 from hashlib import sha256
 import json
-from types import SimpleNamespace
 import unittest
 
 import test_awf319_jira_write_ports as base
@@ -32,11 +31,13 @@ def proposal(config):
         acceptance_criteria=[dict(text='Works', requirements=['REQ-001'])],
         named_test='TEST-001', estimate=dict(working_days=1, assumptions=['One lane']),
         story_points=3, priority='High', dependencies=[], risk_tier=3,
+        milestone='M-1',
         closure_standard='FULL', files=['src/component.py'], components=['COMP-001']),
         dict(common, id='T-2', epic='E-1', summary='Integrate component',
         acceptance_criteria=[dict(text='Integrated', requirements=['REQ-002'])],
         named_test='TEST-002', estimate=dict(working_days=1, assumptions=['One lane']),
         story_points=5, priority='Medium', dependencies=['T-1'], risk_tier=2,
+        milestone='M-1',
         closure_standard='FULL', files=['src/integration.py'], components=['COMP-001'])]
     demo = dict(summary='Demonstrate component', what_to_show='Working component',
                 pass_checks=['Output is correct'], depends_on=['T-1', 'T-2'],
@@ -48,14 +49,25 @@ def proposal(config):
         epics=[dict(common, id='E-1', summary='Component', component='COMP-001', relative_size=8)],
         tickets=tickets, next_sprint=dict(ticket_ids=['T-1'], start_date='2026-11-30',
         end_date='2026-12-14'), milestones=[dict(id='M-1', sprint_index=1,
+        start_date='2026-11-30',
         component='COMP-001', what_to_show='Working component', pass_checks=['Output is correct'],
         required_ticket_ids=['T-1', 'T-2'], release_date='2026-12-14', demo_story=demo)]))
 
 
 def approval(plan, **changes):
-    return SimpleNamespace(**dict(dict(verified=True, plan_sha256=plan['plan_sha256'],
-        specification_sha256=plan['source_specification_sha256'], review_sha256='b' * 64,
-        expires_at='2026-12-01T00:00:00Z'), **changes))
+    # Unit orchestration uses an in-process verifier stand-in. The joined tests
+    # exercise issuance/loading through the real protected verifier and reject
+    # dictionaries, SimpleNamespace and unissued capability objects.
+    from agentic.jira_plan_commands import VerifiedPlanApproval, _VERIFIED_APPROVALS
+    request = dict(sealed_plan_sha256=changes.get('plan_sha256', plan['plan_sha256']),
+        specification_sha256=changes.get('specification_sha256', plan['source_specification_sha256']),
+        review_sha256=changes.get('review_sha256', 'b' * 64),
+        expires_at=changes.get('expires_at', '2026-12-01T00:00:00Z'))
+    if changes.get('verified', True) is not True:
+        return None
+    value = object.__new__(VerifiedPlanApproval)
+    _VERIFIED_APPROVALS[value] = dict(request=request, recheck=lambda *args: None)
+    return value
 
 
 class Crash(BaseException):
@@ -392,9 +404,9 @@ class ApplyTests(unittest.TestCase):
             if mode == 'points':
                 plan['tickets'][0].pop('story_points')
             elif mode == 'release':
-                plan['milestones'][0]['required_ticket_ids'].remove('T-2')
+                plan['tickets'][1]['milestone'] = 'MISSING-1'
             elif mode == 'existing':
-                plan['epics'][0]['existing_epic_key'] = 'EX-10'
+                plan['epics'][0]['existing_epic_key'] = 'FOREIGN-10'
             else:
                 plan['milestones'][0]['sprint_index'] = 2
             seal(plan)

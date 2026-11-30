@@ -88,6 +88,8 @@ shapes = {
     'assign_to_sprint': {'issue', 'creation_operation_id', 'sprint_id'},
 }
 optional = {kind: {'specification_sha256', 'specification_item_id'} for kind in kinds}
+optional['create_epic'] |= {'existing_issue_key'}
+optional['create_plan_ticket'] |= {'existing_issue_key'}
 optional['create_release'] |= {'existing_release_id'}
 optional['ensure_next_sprint'] |= {'start_date', 'end_date', 'existing_sprint_id'}
 optional['assign_to_sprint'] |= {'existing_issue_key'}
@@ -179,6 +181,8 @@ def validate_write_request(kind, request, jira, policy=None):
                 'Missing configured sprint length')
     fields = None
     if kind in ('create_epic', 'create_plan_ticket'):
+        if 'existing_issue_key' in request:
+            issue_key(jira, request['existing_issue_key'])
         for name in ('summary', 'team'):
             text(request[name], name)
         description = request['description']
@@ -227,6 +231,30 @@ def validate_write_request(kind, request, jira, policy=None):
         text(request['creation_operation_id'], 'Creation operation')
         require(type(request['sprint_id']) is int and request['sprint_id'] > 0, 'Invalid sprint ID')
     return fields
+
+
+def require_issue_fields(value, fields, request, jira):
+    """Compare requested identity fields, allowing provider display metadata."""
+    actual = value['fields']
+    mappings = jira['plan_writes']['field_ids']
+    for name, expected in fields.items():
+        found = actual.get(name)
+        if name == 'description':
+            require(description_text(found) == description_text(request['description']), 'Created issue description differs')
+        elif name == 'labels':
+            require(isinstance(found, list) and all(isinstance(v, str) for v in found)
+                    and set(found) == set(expected), 'Created issue labels differ')
+        elif name == mappings['team']:
+            require((found.get('id') if isinstance(found, dict) else found) == expected, 'Created issue team differs')
+        elif name == mappings['story_points']:
+            require(type(found) in (int, float) and found == expected, 'Created issue story points differ')
+        elif isinstance(expected, dict):
+            require(isinstance(found, dict) and all(found.get(k) == v for k, v in expected.items()), 'Created issue fields differ')
+        elif name == 'fixVersions':
+            require(isinstance(found, list) and [v.get('id') for v in found] == [v['id'] for v in expected],
+                    'Created issue fix version differs')
+        else:
+            require(found == expected, 'Created issue fields differ')
 
 
 def build_plan_write_ports(jira, record_dir, scope_config, provider_identity,
@@ -326,7 +354,11 @@ def build_plan_write_ports(jira, record_dir, scope_config, provider_identity,
                 continue
             if record['status'] != 'OBSERVED':
                 continue  # Execution retains the durable no-reissue fence.
-            if record.get('did_write') and record['kind'] in ('create_epic', 'create_plan_ticket', 'create_release', 'ensure_next_sprint'):
+            retained_identity = {
+                'create_epic': 'existing_issue_key', 'create_plan_ticket': 'existing_issue_key',
+                'create_release': 'existing_release_id', 'ensure_next_sprint': 'existing_sprint_id',
+            }.get(record['kind'])
+            if retained_identity and (record.get('did_write') or request.get(retained_identity) is not None):
                 ledger.setdefault(request['specification_item_id'], []).append(record)
         missing, adopted = [], {}
         for item, records in sorted(ledger.items()):
@@ -344,10 +376,16 @@ def build_plan_write_ports(jira, record_dir, scope_config, provider_identity,
             elif step['port'] != 'ensure_next_sprint':
                 adopted[step['operation_id']] = dict(result=deepcopy(foreign[0]['response']),
                     creation_operation_id=foreign[0]['request']['operation_id'])
-        require(not missing, 'Specification has written items requiring matching existing identities and provider ownership: ' + ', '.join(sorted(missing)))
+        require(not missing, 'Specification has retained items requiring matching existing identities and provider ownership: ' + ', '.join(sorted(missing)))
         for step in current.values():
             if step.get('existing') is not None and step['port'] in ('create_epic', 'create_plan_ticket'):
-                require(step['operation_id'] in adopted, 'Existing issue needs this specification ledger: ' + step['item_id'])
+                request = step['validation_request']
+                fields = validate_write_request(step['port'], request, jira, policy)
+                admitted_issue(step['existing'], policy, 'EPIC' if step['port'] == 'create_epic' else 'LEAF')
+                value = issue_read(step['existing'])
+                require_issue_fields(value, fields, request, jira)
+                if step['operation_id'] in adopted:
+                    require(value['id'] == adopted[step['operation_id']]['result']['id'], 'Adopted issue identity changed')
         return adopted
 
     def check_plan_releases(steps, adopted):
@@ -489,34 +527,16 @@ def build_plan_write_ports(jira, record_dir, scope_config, provider_identity,
                             'Planned parent must be an Epic')
                     scope(policy, labels=request['labels'], epics=[parent['key']])
                     read_version(request['fix_version'])
-                response = post('/rest/api/3/issue', {'fields': fields})
-                require(isinstance(response, dict) and isinstance(response.get('id'), str), 'Missing created issue identity')
-                value = read_issue(response.get('key'))
+                if 'existing_issue_key' in request:
+                    admitted_issue(request['existing_issue_key'], policy, 'EPIC' if kind == 'create_epic' else 'LEAF')
+                    value = read_issue(request['existing_issue_key'])
+                    response = observed_reuse(value)
+                else:
+                    response = post('/rest/api/3/issue', {'fields': fields})
+                    require(isinstance(response, dict) and isinstance(response.get('id'), str), 'Missing created issue identity')
+                    value = read_issue(response.get('key'))
                 require(value['id'] == response['id'], 'Created issue identity differs')
-                actual = value['fields']
-                # Jira enriches references with names/IDs; compare the requested
-                # identity fields, not provider-owned display metadata.
-                for name, expected in fields.items():
-                    found = actual.get(name)
-                    if name == 'description':
-                        require(description_text(found) == description_text(request['description']),
-                                'Created issue description differs')
-                    elif name == 'labels':
-                        require(isinstance(found, list) and all(isinstance(v, str) for v in found)
-                                and set(found) == set(expected), 'Created issue labels differ')
-                    elif name == mappings['team']:
-                        require((found.get('id') if isinstance(found, dict) else found) == expected,
-                                'Created issue team differs')
-                    elif name == mappings['story_points']:
-                        require(type(found) is int and found == expected, 'Created issue story points differ')
-                    elif isinstance(expected, dict):
-                        require(isinstance(found, dict) and all(found.get(k) == v for k, v in expected.items()),
-                                'Created issue fields differ')
-                    elif name == 'fixVersions':
-                        require(isinstance(found, list) and [v.get('id') for v in found] == [v['id'] for v in expected],
-                                'Created issue fix version differs')
-                    else:
-                        require(found == expected, 'Created issue fields differ')
+                require_issue_fields(value, fields, request, jira)
                 admitted_issue(value['key'], policy, 'EPIC' if kind == 'create_epic' else 'LEAF')
                 result = value
             elif kind == 'create_release':

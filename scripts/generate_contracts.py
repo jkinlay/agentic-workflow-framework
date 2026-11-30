@@ -343,6 +343,7 @@ def specification_schemas():
 def jira_plan_schemas():
     """Offline proposal and recorded review; neither grants write authority."""
     key = text(pattern=r'^[A-Z][A-Z0-9_]*-[1-9][0-9]*$')
+    points = {'type': 'integer', **enum(1, 2, 3, 5, 8, 13, 21)}
     strings = arr(text(pattern=r'\S'), 1, uniqueItems=True)
     defaults = obj({
         'team': text(pattern=r'\S'),
@@ -356,7 +357,7 @@ def jira_plan_schemas():
                               for name in ('team', 'start_date', 'story_points')})})
     epic = obj({'id': key, 'project': text(), 'summary': text(pattern=r'\S'),
         'component': text(pattern=r'^COMP-[0-9]{3,}$'),
-        'relative_size': enum(1, 2, 3, 5, 8, 13, 21), 'labels': strings,
+        'relative_size': points, 'labels': strings,
         'existing_epic_key': key}, required=['id', 'project', 'summary', 'component',
                                             'relative_size', 'labels'])
     ticket = obj({'id': key, 'project': text(), 'epic': key,
@@ -367,21 +368,32 @@ def jira_plan_schemas():
         'named_test': text(pattern=r'^TEST-[0-9]{3,}$'),
         'estimate': obj({'working_days': {'type': 'number', 'exclusiveMinimum': 0,
             'maximum': 260}, 'assumptions': strings}),
+        'story_points': points, 'milestone': key,
+        'existing_issue_key': key,
         'priority': enum('Highest', 'High', 'Medium', 'Low', 'Lowest'),
         'risk_tier': integer(1, maximum=3), 'closure_standard': const('FULL'),
         'dependencies': arr(key, uniqueItems=True), 'files': arr(text(), uniqueItems=True),
         'components': arr(text(pattern=r'^COMP-[0-9]{3,}$'), uniqueItems=True),
         'labels': strings})
+    ticket['required'].remove('existing_issue_key')
     ticket['anyOf'] = [{'properties': {field: {'minItems': 1}}}
                        for field in ('files', 'components')]
     milestone = obj({'id': key, 'sprint_index': integer(1, maximum=260),
         'component': text(pattern=r'^COMP-[0-9]{3,}$'),
         'what_to_show': text(pattern=r'\S'), 'pass_checks': strings,
-        'required_ticket_ids': arr(key, 1, uniqueItems=True)})
+        'required_ticket_ids': arr(key, 1, uniqueItems=True),
+        'demo_story_points': points,
+        'demo_priority': enum('Highest', 'High', 'Medium', 'Low', 'Lowest'),
+        'existing_release_id': text(pattern=r'^[1-9][0-9]*$'),
+        'existing_demo_issue_key': key})
+    for field in ('existing_release_id', 'existing_demo_issue_key'):
+        milestone['required'].remove(field)
     proposal = obj({'format': const('awf-jira-plan-proposal-1'),
         'source_specification_sha256': DIGEST, 'planning_defaults': defaults,
         'epics': arr(epic, 1, maxItems=128), 'tickets': arr(ticket, 1, maxItems=512),
-        'milestones': arr(milestone, 1, maxItems=260)})
+        'milestones': arr(milestone, 1, maxItems=260),
+        'existing_sprint_id': integer(1)})
+    proposal['required'].remove('existing_sprint_id')
     resolution = nullable(obj({
         **{name: text(pattern=r'\S') for name in ('actor', 'reason', 'evidence')},
         'kind': enum('PLAN_CHANGE', 'OWNER_DECISION'), 'plan_sha256': DIGEST,

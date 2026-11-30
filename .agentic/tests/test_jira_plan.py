@@ -46,6 +46,7 @@ def fixture():
                 {'text': 'returns the specified literal', 'requirements': ['REQ-001']}],
             'named_test': 'TEST-001', 'estimate': {'working_days': days,
                 'assumptions': ['one engineer, no interruptions']},
+            'story_points': 3, 'milestone': 'MILESTONE-1',
             'priority': 'Medium', 'risk_tier': 2, 'closure_standard': 'FULL',
             'dependencies': deps, 'files': [f'src/part{i}.py'],
             'components': ['COMP-001'], 'labels': ['planned']})
@@ -55,6 +56,7 @@ def fixture():
         'epics': [{'id': 'EPIC-1', 'project': 'DEMO', 'summary': 'Deliver formatter',
             'component': 'COMP-001', 'relative_size': 5, 'labels': ['planned']}],
         'tickets': tickets, 'milestones': [{'id': 'MILESTONE-1', 'sprint_index': 1,
+            'demo_story_points': 1, 'demo_priority': 'High',
             'component': 'COMP-001', 'what_to_show': 'Run formatter end to end',
             'pass_checks': ['literal equals expected'], 'required_ticket_ids': ['PLAN-1']}]}
     return proposal, raw, config
@@ -72,6 +74,15 @@ class JiraPlanTests(unittest.TestCase):
             ticket['acceptance_criteria'][0]['requirements'] = ['REQ-999']
         with self.assertRaisesRegex(PlanError, 'J-01'):
             self.build()
+
+    def test_points_and_relative_sizes_require_actual_integers(self):
+        for inventory, field in (('epics', 'relative_size'), ('tickets', 'story_points'),
+                                  ('milestones', 'demo_story_points')):
+            with self.subTest(inventory=inventory, field=field):
+                proposal = copy.deepcopy(self.proposal)
+                proposal[inventory][0][field] = 1.0
+                with self.assertRaisesRegex(PlanError, 'J-12'):
+                    build_plan(proposal, self.spec, self.config)
 
     def test_declared_requirement_without_any_ticket(self):
         from agentic.specification_checks import fences
@@ -126,6 +137,7 @@ class JiraPlanTests(unittest.TestCase):
 
     def test_selected_tickets_finish_inside_next_sprint(self):
         self.proposal['tickets'][1]['estimate']['working_days'] = 5
+        self.proposal['milestones'][0]['sprint_index'] = 2
         # A dependent on the critical path uses the sole lane first. A later
         # ready ticket must not be assigned with a due date outside this Sprint.
         plan = self.build()
@@ -328,8 +340,8 @@ class AdvisoryBuilderTests(unittest.TestCase):
         with self.assertRaisesRegex(PlanError, 'Sprint selection'):
             build_plan(self.p, self.s, self.c)
         self.p['milestones'][0]['sprint_index'] = 2
-        with self.assertRaisesRegex(PlanError, 'Sprint selection'):
-            build_plan(self.p, self.s, self.c)
+        plan = build_plan(self.p, self.s, self.c)
+        self.assertEqual(2, plan['milestones'][0]['demo_story']['sprint_index'])
 
     def test_new_epic_uses_project_team_label_scope(self):
         self.c['jira']['scope']['included_epics'] = ['DEMO-12']

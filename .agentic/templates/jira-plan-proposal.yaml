@@ -55,6 +55,9 @@
             "UNFILLED"
           ]
         },
+        "story_points": 1,
+        "milestone": "UNFILLED",
+        "existing_issue_key": "UNFILLED",
         "priority": "Highest",
         "risk_tier": 1,
         "closure_standard": "FULL",
@@ -77,8 +80,13 @@
         ],
         "required_ticket_ids": [
           "UNFILLED"
-        ]
+        ],
+        "demo_story_points": 1,
+        "demo_priority": "Highest",
+        "existing_release_id": "UNFILLED",
+        "existing_demo_issue_key": "UNFILLED"
       }
-    ]
+    ],
+    "existing_sprint_id": 1
   }
 }

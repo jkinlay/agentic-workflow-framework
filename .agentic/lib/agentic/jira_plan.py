@@ -72,7 +72,7 @@ def _summary(value):
     return ' '.join(unicodedata.normalize('NFKC', value).casefold().split())
 
 
-def check_boundary(proposal, config, existing):
+def check_boundary(proposal, config, existing, *, require_observed=False):
     """Check supplied inventory and planned scope; never query existing items."""
     jira = config['jira']
     scope = jira['scope']
@@ -92,11 +92,22 @@ def check_boundary(proposal, config, existing):
              'BOUNDARY', 'unsupported scope selector requires later adapter evaluation')
     rows = proposal['epics'] + proposal['tickets']
     summaries = {_summary(row['summary']) for row in existing}
+    adopted = set()
     seen = set()
     epics = {row['id']: row for row in proposal['epics']}
     for row in rows:
         summary = _summary(row['summary'])
-        _require(summary not in summaries and summary not in seen,
+        key = row.get('existing_epic_key', row.get('existing_issue_key'))
+        if key:
+            _require(key.startswith(jira['project_key'] + '-') and key not in adopted,
+                     'BOUNDARY', 'foreign or repeated existing issue key')
+            adopted.add(key)
+            if require_observed:
+                matches = [r for r in existing if r.get('key') == key]
+                _require(len(matches) == 1 and _summary(matches[0]['summary']) == summary,
+                         'BOUNDARY', 'existing key must match one observed summary')
+        duplicate = any(_summary(r['summary']) == summary and r.get('key') != key for r in existing)
+        _require(not duplicate and (summary not in summaries or key) and summary not in seen,
                  'BOUNDARY', 'duplicate summary')
         seen.add(summary)
         _require(row['project'] == jira['project_key'], 'BOUNDARY', 'foreign project')
@@ -184,6 +195,10 @@ def build_plan(proposal, specification, config):
     binds prose as well as the structured document. No acceptance is inferred.
     """
     validate_schema(proposal, 'jira-plan-proposal', 'J-12')
+    _require(all(type(row[field]) is int
+                 for name, field in (('epics', 'relative_size'), ('tickets', 'story_points'),
+                                     ('milestones', 'demo_story_points'))
+                 for row in proposal[name]), 'J-12', 'Relative sizes and story points require integers')
     # Set-like inventories have one canonical ordering before sealing or output.
     proposal, config = deepcopy(proposal), deepcopy(config)
     for name in ('epics', 'tickets', 'milestones'):
@@ -215,7 +230,7 @@ def build_plan(proposal, specification, config):
     tests = _unique(doc['tests'], 'J-01')
     tickets = _unique(proposal['tickets'], 'J-01')
     epics = _unique(proposal['epics'], 'J-12')
-    _unique(proposal['milestones'], 'J-12')
+    milestones = _unique(proposal['milestones'], 'J-12')
     identities = [r['id'] for r in proposal['tickets'] + proposal['epics'] + proposal['milestones']]
     _require(len(identities) == len(set(identities)), 'J-12', 'proposed identifiers collide')
     check_boundary(proposal, config, [])
@@ -231,6 +246,7 @@ def build_plan(proposal, specification, config):
     except KeyError as exc:
         raise PlanError('J-09', 'risk tier policy required') from exc
     for key, row in sorted(tickets.items()):
+        _require(row['milestone'] in milestones, 'J-12', 'unknown ticket milestone Release')
         cited = {r for ac in row['acceptance_criteria'] for r in ac['requirements']}
         _require(cited and cited <= set(requirements), 'J-01', 'missing or unknown requirement')
         _require(row['named_test'] in tests, 'J-01', 'unknown named specification test')
@@ -331,25 +347,33 @@ def build_plan(proposal, specification, config):
     result['next_sprint'] = {'ticket_ids': selected, 'goal': settings['sprint_goal'],
         'start_date': dates[0], 'end_date': dates[sprint_length - 1],
         'capacity_working_days': settings['capacity_working_days']}
+    if 'existing_sprint_id' in proposal:
+        result['next_sprint']['existing_sprint_id'] = proposal['existing_sprint_id']
     by_id = {t['id']: t for t in result['tickets']}
     result['milestones'] = []
     for milestone in sorted(proposal['milestones'], key=lambda m: (m['sprint_index'], m['id'])):
         _require(set(milestone['required_ticket_ids']) <= set(tickets)
                  and milestone['component'] in components, 'J-12', 'unknown milestone reference')
         row = deepcopy(milestone)
+        row['start_date'] = dates[(row['sprint_index'] - 1) * sprint_length]
         row['release_date'] = dates[row['sprint_index'] * sprint_length - 1]
+        _require(all(t['due_date'] <= row['release_date'] for t in result['tickets']
+                     if t['milestone'] == row['id']), 'J-06', 'ticket finishes after its milestone Release')
         _require(all(by_id[k]['due_date'] <= row['release_date'] for k in row['required_ticket_ids']),
                  'J-06', 'milestone precedes required work')
         # This slice selects only the next Sprint. Later assignments are not
         # inferred from dates: refuse until the brief selects all prerequisites.
-        _require(set(row['required_ticket_ids']) <= set(selected), 'J-06',
+        _require(row['sprint_index'] != 1 or set(row['required_ticket_ids']) <= set(selected), 'J-06',
                  'milestone prerequisites absent from Sprint selection; select them before planning the demo')
         row['demo_story'] = {'what_to_show': row['what_to_show'],
             'pass_checks': row['pass_checks'], 'depends_on': row['required_ticket_ids'],
             'sprint_index': row['sprint_index'], 'project': config['jira']['project_key'],
             'labels': deepcopy(settings['labels']),
+            'story_points': row['demo_story_points'], 'priority': row['demo_priority'],
             'epic': by_id[row['required_ticket_ids'][0]]['epic'],
             'summary': f"Demonstrate {row['component']}: {row['what_to_show']}"}
+        if 'existing_demo_issue_key' in row:
+            row['demo_story']['existing_issue_key'] = row['existing_demo_issue_key']
         result['milestones'].append(row)
     result['overlap_warnings'] = []
     def reachable(before, after):
@@ -413,7 +437,7 @@ def check_plan(proposal, specification, config, plan, existing_tickets):
         boundary_input['tickets'].extend({
             **m['demo_story'], 'id': m['id'], 'components': [m['component']]}
             for m in expected['milestones'])
-        check_boundary(boundary_input, config, existing_tickets)
+        check_boundary(boundary_input, config, existing_tickets, require_observed=True)
     except PlanError as exc:
         checks[exc.criterion] = {'status': 'FAIL', 'errors': [str(exc)]}
     except (KeyError, TypeError, ValueError, OSError):

@@ -17,21 +17,10 @@ from hashlib import sha256
 import json
 import re
 import time
-from typing import Protocol
 
 from agentic import ValidationError
 from agentic.jira_plan_writes import (PlanWriteStopped, require_sprint_dates,
                                      validate_write_request)
-
-
-class VerifiedApproval(Protocol):
-    """Trusted verifier output, never a raw approval request or dictionary."""
-
-    plan_sha256: str
-    specification_sha256: str
-    review_sha256: str
-    expires_at: str
-    verified: bool
 
 
 def _require(condition, reason):
@@ -70,6 +59,10 @@ def _compile(plan, config):
     plan_id = plan['plan_sha256']
     project = config['jira']['provider_project_id']
     project_key = config['jira']['project_key']
+    mapping = plan['planning_defaults'].get('field_mapping')
+    if mapping is not None:
+        _require(all(value == config['jira']['plan_writes']['field_ids'][key]
+                     for key, value in mapping.items()), 'Planning and write field mappings differ')
     epics, tickets, milestones = plan['epics'], plan['tickets'], plan['milestones']
     _require(epics and tickets and milestones, 'Plan inventories must not be empty')
     for row in epics + tickets + milestones:
@@ -95,24 +88,22 @@ def _compile(plan, config):
         return identity
 
     releases = {}
-    owners = {key: [] for key in ticket_ids}
+    milestone_ids = {row['id'] for row in milestones}
+    owners = {row['id']: row['milestone'] for row in tickets}
+    _require(set(owners.values()) <= milestone_ids, 'Every ticket needs a milestone Release')
     for row in milestones:
-        _require(row['sprint_index'] == 1 and row['demo_story']['sprint_index'] == 1,
-                 'Only the next Sprint is resolvable; later milestone Sprint unavailable')
+        _require(type(row['sprint_index']) is int and row['sprint_index'] >= 1
+                 and row['demo_story']['sprint_index'] == row['sprint_index'], 'Invalid milestone Sprint')
         required = row['required_ticket_ids']
         _require(required and len(set(required)) == len(required) and set(required) <= ticket_ids,
                  'Invalid milestone ticket references')
-        _require(row['release_date'] == plan['next_sprint']['end_date'],
+        _require(row['sprint_index'] != 1 or row['release_date'] == plan['next_sprint']['end_date'],
                  'Milestone Release must be dated at its Sprint end')
-        for key in required:
-            owners[key].append(row['id'])
         releases[row['id']] = add(row['id'], 'release', 'create_release',
             plan_item_id=operation(row['id'], 'release-item'), name=row['id'],
-            start_date=plan['next_sprint']['start_date'], release_date=row['release_date'],
+            start_date=row['start_date'], release_date=row['release_date'],
             **({'existing_release_id': row['existing_release_id']} if row.get('existing_release_id') is not None else {}))
         steps[-1]['existing'] = row.get('existing_release_id')
-    _require(all(len(values) == 1 for values in owners.values()),
-             'Every ticket needs an unambiguous milestone Release')
 
     def issue_fields(row, points, description):
         _require(row['project'] == project_key, 'Foreign planned issue project')
@@ -126,6 +117,7 @@ def _compile(plan, config):
     for row in epics:
         created_epics[row['id']] = add(row['id'], 'epic', 'create_epic',
             plan_item_id=operation(row['id'], 'epic-item'),
+            **({'existing_issue_key': row['existing_epic_key']} if row.get('existing_epic_key') else {}),
             **issue_fields(row, row['relative_size'], row.get('description', row['summary'])))
         steps[-1]['existing'] = row.get('existing_epic_key')
 
@@ -141,10 +133,11 @@ def _compile(plan, config):
             'Risk tier: ' + str(row['risk_tier']), 'Closure: ' + row['closure_standard']])
         created_tickets[row['id']] = add(row['id'], 'ticket', 'create_plan_ticket',
             plan_item_id=operation(row['id'], 'ticket-item'),
+            **({'existing_issue_key': row['existing_issue_key']} if row.get('existing_issue_key') else {}),
             **issue_fields(row, row['story_points'], description),
             issue_type=row.get('issue_type', 'Task'), priority=row['priority'],
             parent_epic=_Ref(created_epics[row['epic']], 'key'),
-            fix_version=_Ref(releases[owners[row['id']][0]], 'id'))
+            fix_version=_Ref(releases[owners[row['id']]], 'id'))
         steps[-1]['existing'] = row.get('existing_issue_key')
     for row in tickets:
         for dependency in sorted(row['dependencies']):
@@ -174,16 +167,18 @@ def _compile(plan, config):
                  and demo['epic'] in epic_ids and demo['what_to_show'] == row['what_to_show']
                  and demo['pass_checks'] == row['pass_checks'], 'Milestone demo intent differs')
         fields = dict(demo, team=plan['planning_defaults']['team'],
-            start_date=plan['next_sprint']['start_date'], due_date=row['release_date'])
+            start_date=row['start_date'], due_date=row['release_date'])
         description = 'What to show: ' + demo['what_to_show'] + '\nPass checks:\n' + '\n'.join(demo['pass_checks'])
         creation = add(row['id'], 'demo', 'create_plan_ticket',
             plan_item_id=operation(row['id'], 'demo-item'),
+            **({'existing_issue_key': demo['existing_issue_key']} if demo.get('existing_issue_key') else {}),
             **issue_fields(fields, demo['story_points'], description),
             issue_type=demo.get('issue_type', 'Story'), priority=demo['priority'],
             parent_epic=_Ref(created_epics[demo['epic']], 'key'), fix_version=_Ref(releases[row['id']], 'id'))
         _require(demo.get('issue_type', 'Story') == 'Story', 'Milestone demo must be a Story')
         steps[-1]['existing'] = demo.get('existing_issue_key')
-        assign(row['id'], creation)
+        if row['sprint_index'] == 1:
+            assign(row['id'], creation)
         for dependency in sorted(row['required_ticket_ids']):
             step = 'demo-dependency:' + dependency
             add(row['id'], step, 'link_issues', plan_item_id=operation(row['id'], step + '-item'),
@@ -208,7 +203,7 @@ def _compile(plan, config):
     return steps
 
 
-def apply_plan(plan, verified_approval: VerifiedApproval, ports, config, now):
+def apply_plan(plan, verified_approval, ports, config, now):
     """Return observed operations, the stopped operation and unattempted tail.
 
     Admission errors raise ValidationError without calling any port. Exceptions
@@ -220,9 +215,12 @@ def apply_plan(plan, verified_approval: VerifiedApproval, ports, config, now):
     admitted_now = _time(now() if callable(now) else now)
 
     def check_approval():
+        from .jira_plan_commands import VerifiedPlanApproval
+        _require(type(verified_approval) is VerifiedPlanApproval, 'Verified approval required')
         current = _time(now()) if callable(now) else admitted_now + timedelta(seconds=time.monotonic() - started)
         if current >= _time(verified_approval.expires_at):
             raise PlanWriteStopped('VALIDATION_REFUSED', 'Approval expired')
+        verified_approval.recheck(plan, config, current)
 
     try:
         plan, config = deepcopy(plan), deepcopy(config)
@@ -231,14 +229,19 @@ def apply_plan(plan, verified_approval: VerifiedApproval, ports, config, now):
         bound = plan.get('plan_sha256')
         unsigned = {key: value for key, value in plan.items() if key != 'plan_sha256'}
         _require(_hash(bound) and _digest(unsigned) == bound, 'Plan seal differs')
-        _require(not isinstance(verified_approval, dict)
-                 and getattr(verified_approval, 'verified', None) is True, 'Verified approval required')
+        from .jira_plan_commands import VerifiedPlanApproval
+        _require(type(verified_approval) is VerifiedPlanApproval
+                 and verified_approval.verified is True, 'Verified approval required')
         _require(verified_approval.plan_sha256 == bound
                  and _hash(verified_approval.specification_sha256)
                  and verified_approval.specification_sha256 == plan['source_specification_sha256']
                  and _hash(verified_approval.review_sha256), 'Approval digest binding differs')
         check_approval()
-        _require(plan['configuration_sha256'] == _digest(config), 'Plan configuration binding differs')
+        sealed_config = deepcopy(config)
+        for name in ('working_weekdays', 'holidays'):
+            if name in sealed_config.get('operating_calendar', {}):
+                sealed_config['operating_calendar'][name].sort()
+        _require(plan['configuration_sha256'] == _digest(sealed_config), 'Plan configuration binding differs')
         enabled = config['jira']['enabled']
         _require(type(enabled) is bool, 'Explicit Jira enabled setting required')
         if not enabled:
@@ -288,17 +291,11 @@ def apply_plan(plan, verified_approval: VerifiedApproval, ports, config, now):
     for index, step in enumerate(steps):
         try:
             check_approval()
-            if step['operation_id'] in adopted:
-                observed = adopted[step['operation_id']]['result']
-                category = 'adopted'
-            else:
-                request = {key: resolve(value) for key, value in step['request'].items()}
-                if step['port'] == 'assign_to_sprint' and request['creation_operation_id'] in adopted:
-                    request['creation_operation_id'] = adopted[request['creation_operation_id']]['creation_operation_id']
-                observed = ports[step['port']](deepcopy(request), before_write=check_approval)
-                category = 'replayed' if getattr(observed, 'replayed', False) else 'written'
-                if hasattr(observed, 'wrote') and not observed.wrote and not observed.replayed:
-                    category = 'adopted' if step['existing'] is not None else 'observed'
+            request = {key: resolve(value) for key, value in step['request'].items()}
+            observed = ports[step['port']](deepcopy(request), before_write=check_approval)
+            category = 'replayed' if getattr(observed, 'replayed', False) else 'written'
+            if hasattr(observed, 'wrote') and not observed.wrote and not observed.replayed:
+                category = 'adopted' if step['existing'] is not None else 'observed'
             if not isinstance(observed, dict) or observed.get('status') in ('STOPPED', 'UNKNOWN', 'INTENT', 'CREATED'):
                 raise PlanWriteStopped('UNKNOWN_OUTCOME', 'Port outcome unknown or STOPPED; never reissue')
             field = 'key' if step['port'] in ('create_epic', 'create_plan_ticket', 'assign_to_sprint') else 'id'

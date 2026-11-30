@@ -30,6 +30,8 @@ Plan an early end-to-end working slice. Every Sprint milestone demonstrates a
 working component: state what to show, falsifiable pass checks and required
 ticket IDs. It becomes a Sprint-end Release plus linked demo Story. Respect
 the builder's explicit next-Sprint selection limit; never infer later assignment.
+Declare ticket story_points and milestone Release ID, plus milestone
+demo_story_points and demo_priority. Existing-item keys must be observed.
 
 Use `workflow.py jira-plan propose --spec PATH --proposal PATH`, then the
 offline checker with explicit inputs. Code computes coverage, graph, critical

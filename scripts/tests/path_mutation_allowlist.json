@@ -4299,5 +4299,16 @@
     "created_by_us": "not applicable",
     "disposition": "NON-MUTATING",
     "justification": "Only str values reach this call through isinstance; it returns an ISO timestamp string for parsing and performs no pathname mutation."
+  },
+  {
+    "path": ".agentic/lib/agentic/jira_plan_state.py",
+    "context": "controller_state",
+    "line": 50,
+    "call": "os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 384)",
+    "fingerprint": "a315b9582033dbe8f7b36b6ea5d1aa4c0dedc05746ec02702ac51267667dfc32",
+    "object": "controller-owned Jira plan ledger",
+    "created_by_us": true,
+    "disposition": "SAFE-UNDER-BOUNDARY",
+    "justification": "Exclusively creates the protected external controller ledger with mode 0600 before SQLite opens it; existing state is never replaced or permission-modified."
   }
 ]

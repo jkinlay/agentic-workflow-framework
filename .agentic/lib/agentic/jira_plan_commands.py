@@ -1,9 +1,10 @@
-"""Jira proposals and controller-retained owner approval; no Jira effects."""
-from datetime import datetime, timedelta
+"""Jira planning and protected owner approval; only apply dispatches writes."""
+from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 from pathlib import Path
 import os
 import uuid
+from weakref import WeakKeyDictionary
 
 from jsonschema import Draft202012Validator, FormatChecker
 from referencing import Registry
@@ -75,26 +76,39 @@ def render_preview(plan):
             '&': '&amp;', '<': '&lt;', '>': '&gt;', '|': '&#124;', '\r': ' ', '\n': ' '}))
 
     lines = ['# Jira plan preview', '', 'Provisional; execution_authority: false.', '',
-             'Plan digest: `' + plan['plan_sha256'] + '`', '', '## Epics', '',
-             '| ID | Summary | Component | Size | Start | Due |', '| --- | --- | --- | --- | --- | --- |']
+             'Plan digest: `' + plan['plan_sha256'] + '`', '',
+             'Team: ' + text(plan['planning_defaults']['team']), '', '## Epics', '',
+             '| ID | Existing key | Summary | Component | Size | Start | Due |',
+             '| --- | --- | --- | --- | --- | --- | --- |']
     for row in plan['epics']:
-        lines.append('| ' + ' | '.join(text(row[k]) for k in
-            ('id', 'summary', 'component', 'relative_size', 'start_date', 'due_date')) + ' |')
-    lines += ['', '## Tickets', '', '| ID | Epic | Summary | Start | Due | Priority | Tier | Days | Dependencies |',
-              '| --- | --- | --- | --- | --- | --- | --- | --- | --- |']
+        values = [row['id'], row.get('existing_epic_key', '-')]
+        values += [row[k] for k in ('summary', 'component', 'relative_size', 'start_date', 'due_date')]
+        lines.append('| ' + ' | '.join(map(text, values)) + ' |')
+    lines += ['', '## Tickets', '',
+              '| ID | Existing key | Epic | Summary | Start | Due | Priority | Tier | Days | Points | Release | Dependencies |',
+              '| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |']
     for row in sorted(plan['tickets'], key=lambda r: r['id']):
-        values = [row[k] for k in ('id', 'epic', 'summary', 'start_date', 'due_date', 'priority', 'risk_tier')]
-        values += [row['estimate']['working_days'], ', '.join(row['dependencies'])]
+        values = [row['id'], row.get('existing_issue_key', '-')]
+        values += [row[k] for k in ('epic', 'summary', 'start_date', 'due_date', 'priority', 'risk_tier')]
+        values += [row['estimate']['working_days'], row['story_points'], row['milestone'], ', '.join(row['dependencies'])]
         lines.append('| ' + ' | '.join(map(text, values)) + ' |')
     sprint = plan['next_sprint']
     lines += ['', '## Critical path', '', ' -> '.join(map(text, plan['critical_path'])), '',
               '## Sprint', '', text(sprint['goal']), '',
               text(sprint['start_date']) + ' to ' + text(sprint['end_date']), '',
               'Capacity (working days): ' + text(sprint['capacity_working_days']), '',
+              'Existing Sprint ID: ' + text(sprint.get('existing_sprint_id', '-')), '',
+              'Only the next Sprint is assigned; later work remains dated in the backlog.', '',
               'Required tickets: ' + ', '.join(map(text, sprint['ticket_ids'])), '', '## Milestones', '']
     for row in plan['milestones']:
         lines += ['### ' + text(row['id']), '', 'Sprint ' + text(row['sprint_index']) +
                   '; Release: ' + text(row['release_date']) + '; Component: ' + text(row['component']), '',
+                  'Release start: ' + text(row['start_date']) + '; Existing Release ID: ' +
+                  text(row.get('existing_release_id', '-')), '',
+                  'Demo points: ' + text(row['demo_story']['story_points']) + '; Priority: ' +
+                  text(row['demo_story']['priority']) + '; Existing demo key: ' +
+                  text(row['demo_story'].get('existing_issue_key', '-')), '',
+                  'Demo assignment: ' + ('next Sprint' if row['sprint_index'] == 1 else 'dated backlog'), '',
                   'Show: ' + text(row['what_to_show']), '',
                   'Pass checks: ' + '; '.join(map(text, row['pass_checks'])), '',
                   'Required tickets: ' + ', '.join(map(text, row['required_ticket_ids'])), '']
@@ -223,6 +237,7 @@ def approve_request(root, *, plan, spec, review, config, actor, ticket, number,
                            result['gate'] == 'FAIL' and (rows[-1][0] == 3 or generation > 0))
                 if allowed:
                     request = dict(format='awf-jira-plan-approval-request-2', execution_authority=False,
+                        inputs=dict(plan=plan, spec=spec, review=review, config=config),
                         action=action, request_id=uuid.uuid4().hex, actor=actor, ticket=ticket,
                         repository_id=cfg['github']['repository_id'], number=number, target_kind=target_kind,
                         issued_at=now, expires_at=end, previous=list(previous), generation=generation,
@@ -256,42 +271,55 @@ def verify_approval(root, *, request, approval, plan, spec, review, config, now=
         with Tree(root, authenticate_root=False) as tree:
             inputs = Inputs(tree)
             req, rec = inputs.json(request), inputs.json(approval)
-            with controller_state(root, cfg) as db:
+            def admit(db, current):
                 saved = db.execute('SELECT raw,consumed FROM requests WHERE id=?', (req['request_id'],)).fetchone()
                 _require(saved is not None and saved[0] == canonical_bytes(req), 'request not issued by protected controller')
                 _require(not saved[1], 'approval request replay refused')
                 subject = subject_key(req['specification_sha256'], req['ticket'])
-                binding, _, rows, artifacts = _review_binding(root, inputs, plan=plan, spec=spec, review=review,
+                binding, gate, rows, artifacts = _review_binding(root, inputs, plan=plan, spec=spec, review=review,
                     config=config, previous=req['previous'], trusted=cfg['merge_gate']['trusted_owner_ids'],
                     prior=continuation_prior(db, subject))
                 _require(all(req[k] == v for k, v in binding.items()), 'approval artifact digest mismatch')
+                _require(req['action'] != 'APPROVE_PLAN' or gate['gate'] == 'PASS', 'review gate PASS required')
                 generation = retain_rounds(db, subject, rows, artifacts)
                 _require(generation == req['generation'], 'request belongs to an earlier review generation')
-                result = verify_record(rec, req, None, cfg, contracts, now, accepted_policy_root=root)
+                result = verify_record(rec, req, None, cfg, contracts, current, accepted_policy_root=root)
                 _require(result['decision'] == 'AUTHORIZE', 'owner authorization required')
-                _require(callable(provider_verifier), 'authenticated provider adapter unavailable')
-                try:
-                    observation = provider_verifier(deepcopy(rec['source']), deepcopy(req))
-                except Exception as exc:
-                    raise CommandError('authenticated provider observation failed') from exc
-                now = supplied_now or now_text()
-                _require(_time(req['issued_at']) <= _time(now) < _time(req['expires_at']),
-                         'approval request expired during provider observation')
-                source = rec['source']
-                expected = dict(status='VERIFIED', source_id=('github-issue-comment:' if req['target_kind'] == 'issue'
-                    else 'github-pr-comment:') + str(source['comment_id']),
-                    configuration_status='ACCEPTED', configuration_sha256=req['configuration_sha256'])
-                expected.update({key: source[key] for key in ('actor_id', 'actor_login', 'repository_id', 'pr_number',
-                    'created_at', 'updated_at', 'raw_body_sha256')})
-                _require(isinstance(observation, dict) and set(observation) == set(expected) | {'observed_at'}
-                         and all(type(observation[k]) is type(v) and observation[k] == v for k, v in expected.items()),
-                         'provider observation differs from owner source or accepted configuration')
-                _require(timestamp(source['created_at']) <= timestamp(observation['observed_at']) <= timestamp(now),
-                         'provider observation time outside trusted interval')
-                _require((timestamp(now) - timestamp(observation['observed_at'])).total_seconds() <=
-                         cfg['merge_gate']['authorization_ttl_seconds'], 'stale provider observation')
+                return subject, generation
+
+            with controller_state(root, cfg) as db:
+                admit(db, now)
+            # Provider I/O never holds the controller's SQLite write lock.
+            _require(callable(provider_verifier), 'authenticated provider adapter unavailable')
+            try:
+                observation = provider_verifier(deepcopy(rec['source']), deepcopy(req))
+            except Exception as exc:
+                raise CommandError('authenticated provider observation failed') from exc
+            now = supplied_now or now_text()
+            _require(_time(req['issued_at']) <= _time(now) < _time(req['expires_at']),
+                     'approval request expired during provider observation')
+            source = rec['source']
+            expected = dict(status='VERIFIED', source_id=('github-issue-comment:' if req['target_kind'] == 'issue'
+                else 'github-pr-comment:') + str(source['comment_id']),
+                configuration_status='ACCEPTED', configuration_sha256=req['configuration_sha256'])
+            expected.update({key: source[key] for key in ('actor_id', 'actor_login', 'repository_id', 'pr_number',
+                'created_at', 'updated_at', 'raw_body_sha256')})
+            _require(isinstance(observation, dict) and set(observation) == set(expected) | {'observed_at'}
+                     and all(type(observation[k]) is type(v) and observation[k] == v for k, v in expected.items()),
+                     'provider observation differs from owner source or accepted configuration')
+            _require(timestamp(source['created_at']) <= timestamp(observation['observed_at']) <= timestamp(now),
+                     'provider observation time outside trusted interval')
+            _require((timestamp(now) - timestamp(observation['observed_at'])).total_seconds() <=
+                     cfg['merge_gate']['authorization_ttl_seconds'], 'stale provider observation')
+            # Recheck the complete admission after observation, then consume
+            # atomically. Concurrent verification or review movement refuses.
+            with controller_state(root, cfg) as db:
+                subject, generation = admit(db, supplied_now or now_text())
                 inputs.recheck()
                 _require(accepted_configuration(root)[0] == cfg, 'accepted configuration changed')
+                current = supplied_now or now_text()
+                _require(_time(req['issued_at']) <= _time(current) < _time(req['expires_at']),
+                         'approval request expired before consumption')
                 db.execute('INSERT INTO authorizations VALUES (?,?,?)',
                            (req['request_id'], inputs.read(approval), canonical_bytes(observation)))
                 db.execute('UPDATE requests SET consumed=1 WHERE id=?', (req['request_id'],))
@@ -304,9 +332,160 @@ def verify_approval(root, *, request, approval, plan, spec, review, config, now=
         raise CommandError(str(exc)) from exc
 
 
-def run_command(args):
+_VERIFIED_APPROVALS = WeakKeyDictionary()
+
+
+class VerifiedPlanApproval:
+    """Process-local capability issued only from a retained verify-approval result.
+
+    Raw comments, CLI summaries and caller-defined objects are never capabilities.
+    Every use rechecks original bytes, protected authorization and accepted policy.
+    """
+    def __init__(self):
+        raise CommandError('Load a retained verify-approval authorization')
+
+    def _binding(self):
+        _require(self in _VERIFIED_APPROVALS, 'Verified approval required')
+        return _VERIFIED_APPROVALS[self]
+
+    @property
+    def plan_sha256(self):
+        return self._binding()['request']['sealed_plan_sha256']
+
+    @property
+    def specification_sha256(self):
+        return self._binding()['request']['specification_sha256']
+
+    @property
+    def review_sha256(self):
+        return self._binding()['request']['review_sha256']
+
+    @property
+    def expires_at(self):
+        return self._binding()['request']['expires_at']
+
+    @property
+    def verified(self):
+        self._binding()
+        return True
+
+    def recheck(self, plan, config, now):
+        try:
+            self._binding()['recheck'](plan, config, now)
+        except CommandError as exc:
+            raise ValidationError(str(exc)) from exc
+
+
+def load_verified_approval(root, *, plan, approval, now):
+    """Reload the exact comment already authenticated by verify-approval.
+
+    Replay of an apply uses retained authorization; it never consumes or
+    reissues the owner request. OPEN_REVIEW can never authorize Jira writes.
+    """
+    from .authorization import verify_record
+    from .jira_plan_state import accepted_configuration, controller_state, subject_key, continuation_prior, retain_rounds
+    try:
+        cfg, contracts, _ = accepted_configuration(root)
+        with Tree(root, authenticate_root=False) as tree:
+            inputs = Inputs(tree)
+            raw = inputs.read(approval)
+            with controller_state(root, cfg) as db:
+                matches = db.execute('SELECT r.raw,a.observation FROM requests r JOIN authorizations a '
+                    'ON r.id=a.request_id WHERE r.consumed=1 AND a.record=?', (raw,)).fetchall()
+                _require(len(matches) == 1, 'Approval has no unique retained verify-approval result')
+                request_raw, observation_raw = matches[0]
+                req = bounded_json(request_raw)
+                _require(req['action'] == 'APPROVE_PLAN', 'PASS plan approval required')
+                paths = req['inputs']
+                subject = subject_key(req['specification_sha256'], req['ticket'])
+                binding, gate, rows, artifacts = _review_binding(root, inputs, plan=plan,
+                    spec=paths['spec'], config=paths['config'], review=paths['review'],
+                    previous=req['previous'], trusted=cfg['merge_gate']['trusted_owner_ids'],
+                    prior=continuation_prior(db, subject))
+                _require(gate['gate'] == 'PASS' and all(req[k] == v for k, v in binding.items()),
+                         'Approval differs from bound plan, specification or PASS review')
+                _require(retain_rounds(db, subject, rows, artifacts) == req['generation'],
+                         'Approval belongs to an earlier review generation')
+                verify_record(inputs.json(approval), req, None, cfg, contracts, now,
+                              accepted_policy_root=root)
+            planned_config = inputs.json(paths['config'])
+            if planned_config['jira']['enabled']:
+                _require(cfg['jira']['enabled'] is True and all(
+                    planned_config['jira'][key] == cfg['jira'][key] for key in
+                    ('cloud_id', 'site', 'provider_project_id', 'project_key', 'controller_actor_id', 'scope')),
+                    'Planning Jira identity or scope differs from accepted configuration')
+            snapshot = dict(inputs.raw)
+            expected_plan = inputs.json(plan)
+            inputs.recheck()
+
+        def recheck(candidate, config, current):
+            _require(candidate == expected_plan and config == planned_config,
+                     'Approval plan or planning configuration differs')
+            stamp = current.astimezone(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+            _require(_time(req['issued_at']) <= current < _time(req['expires_at']), 'Approval expired or not yet issued')
+            _require(accepted_configuration(root)[0] == cfg, 'Accepted configuration changed')
+            with Tree(root, authenticate_root=False) as tree:
+                _require(all(tree.read(name, MAX_FILE) == value for name, value in snapshot.items()),
+                         'Approved input bytes changed')
+            with controller_state(root, cfg) as db:
+                saved = db.execute('SELECT r.raw,r.consumed,a.record,a.observation FROM requests r '
+                    'JOIN authorizations a ON r.id=a.request_id WHERE r.id=?', (req['request_id'],)).fetchone()
+                _require(saved == (request_raw, 1, raw, observation_raw), 'Retained authorization changed')
+                generation = db.execute('SELECT COUNT(*) FROM continuations WHERE subject=?', (subject,)).fetchone()[0]
+                _require(generation == req['generation'], 'Authorization review generation changed')
+                retained = db.execute('SELECT round,record,plan,result FROM rounds WHERE subject=? AND generation=? '
+                    'ORDER BY round', (subject, generation)).fetchall()
+                _require(retained == rows, 'Authorization review head changed')
+            verify_record(bounded_json(raw), req, None, cfg, contracts, stamp, accepted_policy_root=root)
+
+        value = object.__new__(VerifiedPlanApproval)
+        _VERIFIED_APPROVALS[value] = dict(request=req, recheck=recheck)
+        value.recheck(expected_plan, planned_config, _time(now))
+        return value, planned_config
+    except (OSError, ValidationError, ValueError, TypeError, KeyError, AttributeError) as exc:
+        raise CommandError(str(exc)) from exc
+
+
+def _apply_ports(args, planning):
+    # Reuse the controller's reviewed adapter loader and its existing injection port.
+    import importlib.util
+    from .canonical import load
+    _require(args.adapter_config is not None, 'Reviewed controller adapter configuration required')
+    host = load(args.adapter_config)
+    _require(all(host['jira'].get(key) == planning['jira'].get(key) for key in
+        ('enabled', 'cloud_id', 'site', 'provider_project_id', 'project_key', 'controller_actor_id', 'plan_writes')),
+        'Adapter Jira identity or field mapping differs from approved planning configuration')
+    script = Path(__file__).absolute().parents[2] / 'scripts/continuous_controller.py'
+    spec = importlib.util.spec_from_file_location('awf_jira_plan_controller', script)
+    controller = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(controller)
+    return controller._load_reviewed_adapters(args.adapter_module, args.adapter_sha256, args.adapter_config)
+
+
+def apply(root, *, plan, approval, ports=None, clock=None):
+    """Only this command dispatches Jira writes; time is a trusted host service."""
+    from .canonical import now_text
+    from .jira_plan_apply import apply_plan
+    clock = clock or now_text
+    verified, config = load_verified_approval(root, plan=plan, approval=approval, now=clock())
+    with Tree(root, authenticate_root=False) as tree:
+        value = bounded_json(tree.read(plan, MAX_FILE))
+    return apply_plan(value, verified, ports or {}, config, lambda: _time(clock()))
+
+
+def run_command(args, *, ports=None, clock=None):
     from .output import emit_json
     from .jira_plan import canonical_bytes
+    if args.jira_plan_command == 'apply':
+        # Disabled Jira never loads a transport, including its factory side effects.
+        from .canonical import now_text
+        current = clock or now_text
+        _, config = load_verified_approval(args.root, plan=args.plan, approval=args.approval, now=current())
+        if config['jira']['enabled'] and ports is None:
+            ports = _apply_ports(args, config)
+        result = apply(args.root, plan=args.plan, approval=args.approval, ports=ports, clock=current)
+        emit_json(result)
+        return 0 if result['status'] in ('APPLIED', 'LOCAL_PROVISIONAL') else 1
     if args.jira_plan_command == 'check':
         if args.review:
             result, code = record_review(args.root, review=args.review, ticket=args.ticket, previous=args.previous)

@@ -20,8 +20,14 @@ RENDER_INPUT_MAXIMUM = 1_048_576
 
 
 def _register_jira_plan_commands(sub):
-    parser = sub.add_parser('jira-plan', help='Offline accepted-specification planning and owner bindings; no Jira effects')
+    parser = sub.add_parser('jira-plan', help='Reviewed specification planning; only apply dispatches Jira writes')
     commands = parser.add_subparsers(dest='jira_plan_command', required=True)
+    p = commands.add_parser('apply', help='Apply a plan using its retained verified owner comment')
+    p.add_argument('--plan', required=True)
+    p.add_argument('--approval', required=True)
+    p.add_argument('--adapter-module', type=Path, help='Absolute reviewed controller adapter path')
+    p.add_argument('--adapter-sha256', help='Reviewed adapter SHA-256 pin')
+    p.add_argument('--adapter-config', type=Path, help='Controller host adapter configuration')
     p = commands.add_parser('propose', help='Validate proposal; create new sealed JSON plan and Markdown preview')
     p.add_argument('--spec', required=True, help='Accepted specification, relative to --root; acceptance is a caller prerequisite')
     p.add_argument('--proposal', required=True)

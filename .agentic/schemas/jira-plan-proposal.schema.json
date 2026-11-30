@@ -134,6 +134,7 @@
             "pattern": "^COMP-[0-9]{3,}$"
           },
           "relative_size": {
+            "type": "integer",
             "enum": [
               1,
               2,
@@ -177,6 +178,8 @@
           "acceptance_criteria",
           "named_test",
           "estimate",
+          "story_points",
+          "milestone",
           "priority",
           "risk_tier",
           "closure_standard",
@@ -263,6 +266,28 @@
                 "uniqueItems": true
               }
             }
+          },
+          "story_points": {
+            "type": "integer",
+            "enum": [
+              1,
+              2,
+              3,
+              5,
+              8,
+              13,
+              21
+            ]
+          },
+          "milestone": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^[A-Z][A-Z0-9_]*-[1-9][0-9]*$"
+          },
+          "existing_issue_key": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^[A-Z][A-Z0-9_]*-[1-9][0-9]*$"
           },
           "priority": {
             "enum": [
@@ -352,7 +377,9 @@
           "component",
           "what_to_show",
           "pass_checks",
-          "required_ticket_ids"
+          "required_ticket_ids",
+          "demo_story_points",
+          "demo_priority"
         ],
         "properties": {
           "id": {
@@ -394,11 +421,47 @@
             },
             "minItems": 1,
             "uniqueItems": true
+          },
+          "demo_story_points": {
+            "type": "integer",
+            "enum": [
+              1,
+              2,
+              3,
+              5,
+              8,
+              13,
+              21
+            ]
+          },
+          "demo_priority": {
+            "enum": [
+              "Highest",
+              "High",
+              "Medium",
+              "Low",
+              "Lowest"
+            ]
+          },
+          "existing_release_id": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^[1-9][0-9]*$"
+          },
+          "existing_demo_issue_key": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^[A-Z][A-Z0-9_]*-[1-9][0-9]*$"
           }
         }
       },
       "minItems": 1,
       "maxItems": 260
+    },
+    "existing_sprint_id": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 9007199254740991
     }
   },
   "$schema": "https://json-schema.org/draft/2020-12/schema",
