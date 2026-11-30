@@ -1,16 +1,15 @@
 # Jira plan format and review
 
-Offline, provisional slice 1 takes an accepted
-[specification](54-SPECIFICATION-FORMAT.md), its exact UTF-8 Markdown bytes,
+Offline slice 1 takes accepted [specification](54-SPECIFICATION-FORMAT.md) bytes,
 reviewed configuration and existing-ticket snapshot. It grants no authority
-and performs no Jira, network, dispatch, approval or lifecycle actions.
+and performs no external actions.
 
 ## Proposal and configuration
 
 The [proposal schema](../schemas/jira-plan-proposal.schema.json)
-defines closed objects. IDs are local proposals, never existing Jira
-keys to update. The source SHA-256 hashes all specification bytes, including
-prose. Every acceptance criterion cites requirements; each ticket names a
+defines closed objects. IDs are local proposals. An optional Epic
+`existing_epic_key` identifies existing membership, never an update. The source SHA-256 binds all specification bytes. Every
+acceptance criterion cites requirements; each ticket names a
 specification test, estimate assumptions, priority, risk tier, FULL closure,
 dependencies, files or components. Epics declare one deliverable component
 and a relative size from 1, 2, 3, 5, 8, 13, 21.
@@ -18,53 +17,48 @@ and a relative size from 1, 2, 3, 5, 8, 13, 21.
 Supply `jira.planning` in the configuration passed to this library:
 `team`, `sprint_length_working_days`, `capacity_working_days`, `lane_capacity`,
 `start_date`, `sprint_goal`, `labels`, and `field_mapping` with site-specific
-`team`, `start_date`, `story_points` field IDs. The proposal's
-`planning_defaults` must equal this complete object. There is no shipped team
-name or implicit capacity. An absent or empty team refuses planning. This
-library input contract adds no operating-settings or controller CLI wiring.
+`team`, `start_date`, `story_points` field IDs. The proposal's `planning_defaults` must match. Missing team or capacity refuses.
 
-The configuration also supplies `jira.project_key`, `jira.scope`,
-`execution.max_parallel_tickets`, `execution.max_lanes`,
-`execution.risk_tiers` and `operating_calendar`. The latter declares timezone,
-`work_mode` (`continuous` or `business_hours`), explicit ISO `working_weekdays`
-and `holidays`. Both modes honor those explicit working days; no local clock
-or inferred weekend policy is used. Calendar integration into the existing
-operating-settings surface remains outside this slice.
+Configuration also supplies `jira.project_key`, `jira.scope`, execution lane
+limits, `execution.risk_tiers` and `operating_calendar`: timezone, `work_mode`,
+ISO `working_weekdays` and `holidays`. Both calendar modes honor explicit days.
 
 ## Deterministic builder and checker
 
-`agentic.jira_plan.build_plan` validates inputs, refuses coverage gaps and
-unreferenced tickets, and reuses the ticket graph planner. Cycles refuse.
-Estimates have centiday precision; graph minute-named fields carry abstract
-centiday ticks here, never elapsed minutes. Dependencies, file serialization
-and the minimum configured lane capacity constrain scheduling. Dates use the
-working day containing each start and last occupied tick. Epic dates span
-children. Critical-path priorities rise one level, capped at Highest. Equal
-choices use lexical ticket IDs.
+`agentic.jira_plan.build_plan` refuses coverage gaps, unjustified tickets and
+cycles, reusing the ticket graph planner. Minute-named graph fields carry
+abstract centiday ticks. Dependencies, file serialization and lane capacity
+constrain dates, rounded to occupied working days. Epic dates span
+children. The critical path measures dependencies, without resource limits.
+Critical-path priorities rise one level, capped at Highest.
 
 The next Sprint holds only initially unblocked tickets, ordered critical path
 first, then priority and ID, whose total effort fits capacity and scheduled
-dates fit the Sprint. Milestone indices are one-based; each produces a Release
-date on its Sprint's final working day and inert demo-Story fields naming
-what to show, pass checks and required tickets. A milestone cannot precede
-its prerequisites. Sorted-key compact UTF-8 JSON seals the complete output
-except `plan_sha256` itself. No timestamps or random identities are added.
+dates fit the Sprint. One-based milestones produce Sprint-end Release dates and inert demo-Story
+fields naming demonstrations, checks and prerequisites. Milestones refuse when prerequisites finish late or lack selection into that
+or an earlier Sprint. Only next-Sprint selection exists here: later assignments
+are never inferred from due dates. Epic, ticket, dependency, milestone and
+calendar inventories are sorted by ID/date/value before sealing; submission
+order cannot change output. Compact sorted-key UTF-8 JSON seals the output
+except `plan_sha256`.
 
 Run `python -B .agentic/scripts/check_jira_plan.py --root ROOT --proposal P --spec S --config C --plan L --existing E`.
-All five paths are explicit relative input files. `E` is a supplied JSON array
-of existing records containing summaries, including Epics. The checker
-recomputes rather than trusting stored results. Exit 0 means PASS, 1 means
+All five paths are explicit relative input files. `E` supplies existing summaries, including Epics. The checker recomputes results. Exit 0 means PASS, 1 means
 mechanical failure, 2 means invalid, unsafe or unavailable inputs. All results
-carry `execution_authority: false`. Snapshot completeness and authenticity
-remain caller obligations; empty supplied inventory is not a live observation.
+carry `execution_authority: false`. Snapshot completeness and authenticity remain caller obligations.
 
 ## Independent review
 
 Attach the complete mechanical output. Record all twelve integer marks 0–10,
 reasons, findings with evidence and dispositions in the
-[review schema](../schemas/jira-plan-review.schema.json). Bind the record to
-the plan and mechanical digests; the offline gate checks recorded consistency,
-not reviewer independence or owner authenticity.
+[review schema](../schemas/jira-plan-review.schema.json). Records bind SHA-256 of the actual plan and checker-report file bytes.
+Each record inventories its six `inputs` files. Run
+`check_jira_plan.py --root ROOT --review R --previous R1 --previous R2`,
+supplying every earlier record chronologically (none for round one).
+Validation replays each checker, recomputes digests and verifies the complete
+previous-record digest chain. Gaps, resets and fourth rounds refuse. Every
+non-PASS check seeds a retained Major finding (`seed_id` = criterion ID);
+missing seeds refuse. Prior findings retain identity through closure.
 
 | ID | Required challenge |
 | --- | --- |
@@ -82,16 +76,21 @@ not reviewer independence or owner authenticity.
 | J-12 | Configured team, field mappings, labels, sizes and dates. Mechanical. |
 
 Boundary, unscored: normalized duplicate summaries refuse; every proposed
-Epic/ticket stays in the configured project and Epic/label/component scope.
-Restricted selectors combine with AND; arbitrary JQL and unsupported selector
-modes refuse. No existing item is transitioned. Later adapters must preserve
-operation identities, per-write readback and stop-on-unknown behavior.
+Epic/ticket stays within configured project, team and label/component scope.
+Existing-Epic selectors apply only to an explicit `existing_epic_key`;
+new Epics need no existing key. Restricted selectors combine with AND;
+arbitrary JQL and unsupported selector modes refuse.
 
-Pass requires no open Blocker, all Majors fixed or owner-accepted with reason,
-and every mark at least 9 except at most one 8 without an open Major. Under the
-30 November decision, a criterion whose only outstanding findings are
-owner-accepted Majors is exempt; its mark stays below 8. Other criteria retain
-the score threshold. Boundary findings cannot be waived. Fixes need evidence.
-`evaluate_review` allows at most three rounds; failure at round three returns
-`OWNER_DECISION_REQUIRED`, never an automatic fourth round. A passing record
-still requires independent review and later owner approval binding before use.
+Pass requires no open Blocker, all Majors fixed or owner-accepted, and every
+mark at least 9 except one 8. Contradictory marks refuse. Ten requires no findings for that criterion;
+unfixed Majors/Blockers forbid 8+. An accepted Major exempts its criterion
+below 8 when all other outstanding findings are also owner-accepted, including
+Minors. Boundary findings cannot be waived.
+
+FIXED requires a previous finding and PLAN_CHANGE resolution bound to a new
+plan digest. OWNER_ACCEPTED requires OWNER_DECISION resolution naming the
+plan digest and a decision file's path/digest. That file binds kind, plan,
+finding, actor and reason; an actor string alone proves nothing. The offline
+validator checks consistency, not owner authenticity. Slice 2's approval step
+re-verifies owner records before use. Failed round three returns
+OWNER_DECISION_REQUIRED. Passing still needs independent review and owner approval.

@@ -356,7 +356,9 @@ def jira_plan_schemas():
                               for name in ('team', 'start_date', 'story_points')})})
     epic = obj({'id': key, 'project': text(), 'summary': text(pattern=r'\S'),
         'component': text(pattern=r'^COMP-[0-9]{3,}$'),
-        'relative_size': enum(1, 2, 3, 5, 8, 13, 21), 'labels': strings})
+        'relative_size': enum(1, 2, 3, 5, 8, 13, 21), 'labels': strings,
+        'existing_epic_key': key}, required=['id', 'project', 'summary', 'component',
+                                            'relative_size', 'labels'])
     ticket = obj({'id': key, 'project': text(), 'epic': key,
         'summary': text(pattern=r'\S'),
         'acceptance_criteria': arr(obj({'text': text(pattern=r'\S'),
@@ -380,16 +382,21 @@ def jira_plan_schemas():
         'source_specification_sha256': DIGEST, 'planning_defaults': defaults,
         'epics': arr(epic, 1, maxItems=128), 'tickets': arr(ticket, 1, maxItems=512),
         'milestones': arr(milestone, 1, maxItems=260)})
-    resolution = nullable(obj({name: text(pattern=r'\S')
-                              for name in ('actor', 'reason', 'evidence')}))
+    resolution = nullable(obj({
+        **{name: text(pattern=r'\S') for name in ('actor', 'reason', 'evidence')},
+        'kind': enum('PLAN_CHANGE', 'OWNER_DECISION'), 'plan_sha256': DIGEST,
+        'owner_decision': nullable(obj({'path': text(pattern=r'\S'), 'sha256': DIGEST}))}))
     review = obj({'format': const('awf-jira-plan-review-1'),
         'plan_sha256': DIGEST, 'mechanical_sha256': DIGEST,
-        'round': integer(1, maximum=3),
+        'round': integer(1, maximum=3), 'previous_record_sha256': nullable(DIGEST),
+        'inputs': obj({name: text(pattern=r'\S') for name in
+                       ('proposal', 'spec', 'config', 'plan', 'existing', 'mechanical')}),
         'reviewer': obj({'identity': text(pattern=r'\S'), 'family': text(pattern=r'\S')}),
         'marks': arr(obj({'criterion_id': enum(*(f'J-{i:02}' for i in range(1, 13))),
             'mark': integer(0, maximum=10), 'reason': text(pattern=r'\S')}), 12, maxItems=12),
         'findings': arr(obj({'id': text(pattern=r'^JF-[0-9]{3,}$'),
             'criterion_id': enum('BOUNDARY', *(f'J-{i:02}' for i in range(1, 13))),
+            'seed_id': nullable(enum('BOUNDARY', 'J-01', 'J-05', 'J-06', 'J-09', 'J-12')),
             'severity': enum('BLOCKER', 'MAJOR', 'MINOR', 'NOTE'),
             'status': enum('OPEN', 'FIXED', 'OWNER_ACCEPTED'),
             'evidence': text(pattern=r'\S'), 'description': text(pattern=r'\S'),

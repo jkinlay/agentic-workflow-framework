@@ -6,6 +6,8 @@
     "plan_sha256",
     "mechanical_sha256",
     "round",
+    "previous_record_sha256",
+    "inputs",
     "reviewer",
     "marks",
     "findings"
@@ -28,6 +30,62 @@
       "type": "integer",
       "minimum": 1,
       "maximum": 3
+    },
+    "previous_record_sha256": {
+      "oneOf": [
+        {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "inputs": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "proposal",
+        "spec",
+        "config",
+        "plan",
+        "existing",
+        "mechanical"
+      ],
+      "properties": {
+        "proposal": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "\\S"
+        },
+        "spec": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "\\S"
+        },
+        "config": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "\\S"
+        },
+        "plan": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "\\S"
+        },
+        "existing": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "\\S"
+        },
+        "mechanical": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "\\S"
+        }
+      }
     },
     "reviewer": {
       "type": "object",
@@ -99,6 +157,7 @@
         "required": [
           "id",
           "criterion_id",
+          "seed_id",
           "severity",
           "status",
           "evidence",
@@ -126,6 +185,23 @@
               "J-10",
               "J-11",
               "J-12"
+            ]
+          },
+          "seed_id": {
+            "oneOf": [
+              {
+                "enum": [
+                  "BOUNDARY",
+                  "J-01",
+                  "J-05",
+                  "J-06",
+                  "J-09",
+                  "J-12"
+                ]
+              },
+              {
+                "type": "null"
+              }
             ]
           },
           "severity": {
@@ -161,7 +237,10 @@
                 "required": [
                   "actor",
                   "reason",
-                  "evidence"
+                  "evidence",
+                  "kind",
+                  "plan_sha256",
+                  "owner_decision"
                 ],
                 "properties": {
                   "actor": {
@@ -178,6 +257,44 @@
                     "type": "string",
                     "minLength": 1,
                     "pattern": "\\S"
+                  },
+                  "kind": {
+                    "enum": [
+                      "PLAN_CHANGE",
+                      "OWNER_DECISION"
+                    ]
+                  },
+                  "plan_sha256": {
+                    "type": "string",
+                    "minLength": 1,
+                    "pattern": "^[0-9a-f]{64}$"
+                  },
+                  "owner_decision": {
+                    "oneOf": [
+                      {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": [
+                          "path",
+                          "sha256"
+                        ],
+                        "properties": {
+                          "path": {
+                            "type": "string",
+                            "minLength": 1,
+                            "pattern": "\\S"
+                          },
+                          "sha256": {
+                            "type": "string",
+                            "minLength": 1,
+                            "pattern": "^[0-9a-f]{64}$"
+                          }
+                        }
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   }
                 }
               },

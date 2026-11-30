@@ -102,10 +102,17 @@ def check_boundary(proposal, config, existing):
         _require(row['project'] == jira['project_key'], 'BOUNDARY', 'foreign project')
         epic_id = row.get('epic', row['id'])
         _require(epic_id in epics, 'BOUNDARY', 'ticket outside proposed Epic scope')
+        existing_key = epics[epic_id].get('existing_epic_key')
+        if existing_key:
+            _require(existing_key.startswith(jira['project_key'] + '-'),
+                     'BOUNDARY', 'foreign existing Epic project')
         if not scope.get('allow_entire_project', False):
-            selectors = False
+            if existing_key and scope['included_epics']:
+                _require(existing_key in scope['included_epics'], 'BOUNDARY',
+                         'outside configured existing Epic scope')
+            selectors = bool(existing_key and scope['included_epics'])
             for field, values in (
-                ('included_epics', [epic_id]), ('labels_any', row['labels']),
+                ('labels_any', row['labels']),
                 ('components_any', row.get('components', [row.get('component')]))):
                 configured = scope.get(field, [])
                 if configured:
@@ -177,6 +184,23 @@ def build_plan(proposal, specification, config):
     binds prose as well as the structured document. No acceptance is inferred.
     """
     validate_schema(proposal, 'jira-plan-proposal', 'J-12')
+    # Set-like inventories have one canonical ordering before sealing or output.
+    proposal, config = deepcopy(proposal), deepcopy(config)
+    for name in ('epics', 'tickets', 'milestones'):
+        proposal[name].sort(key=lambda row: row['id'])
+    for ticket in proposal['tickets']:
+        ticket['dependencies'].sort()
+    for milestone in proposal['milestones']:
+        milestone['required_ticket_ids'].sort()
+    _require(isinstance(config, dict) and isinstance(config.get('operating_calendar'), dict),
+             'J-12', 'operating calendar required')
+    for name in ('working_weekdays', 'holidays'):
+        values = config['operating_calendar'].get(name)
+        _require(isinstance(values, list), 'J-06', 'calendar inventory required')
+        try:
+            values.sort()
+        except TypeError as exc:
+            raise PlanError('J-06', 'invalid calendar inventory') from exc
     settings, lane_cap, calendar = _settings(proposal, config)
     _require(isinstance(specification, bytes), 'J-01', 'exact specification bytes required')
     _require(sha256(specification).hexdigest() == proposal['source_specification_sha256'],
@@ -316,6 +340,10 @@ def build_plan(proposal, specification, config):
         row['release_date'] = dates[row['sprint_index'] * sprint_length - 1]
         _require(all(by_id[k]['due_date'] <= row['release_date'] for k in row['required_ticket_ids']),
                  'J-06', 'milestone precedes required work')
+        # This slice selects only the next Sprint. Later assignments are not
+        # inferred from dates: refuse until the brief selects all prerequisites.
+        _require(set(row['required_ticket_ids']) <= set(selected), 'J-06',
+                 'milestone prerequisites absent from Sprint selection; select them before planning the demo')
         row['demo_story'] = {'what_to_show': row['what_to_show'],
             'pass_checks': row['pass_checks'], 'depends_on': row['required_ticket_ids'],
             'sprint_index': row['sprint_index'], 'project': config['jira']['project_key'],
@@ -352,6 +380,12 @@ def check_plan(proposal, specification, config, plan, existing_tickets):
     PASS describes supplied records only, never an observed Jira inventory or
     accepted specification, review, approval or permission to execute writes.
     """
+    if not isinstance(plan, dict):
+        raise ValueError('plan must be an object')
+    if not isinstance(existing_tickets, list) or not all(
+            isinstance(row, dict) and isinstance(row.get('summary'), str)
+            and row['summary'].strip() for row in existing_tickets):
+        raise ValueError('complete ticket-summary snapshot must be an array')
     checks = {key: {'status': 'UNEVALUATED', 'errors': []} for key in CRITERIA}
     report = {'format': 'awf-jira-plan-mechanical-1', 'execution_authority': False,
         'checks': checks, 'plan_sha256': None,

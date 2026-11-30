@@ -108,6 +108,7 @@ class JiraPlanTests(unittest.TestCase):
             ticket['risk_tier'] = 3
         self.proposal['tickets'][0]['dependencies'] = ['PLAN-2']
         self.proposal['tickets'][1]['dependencies'] = []
+        self.proposal['milestones'][0]['required_ticket_ids'] = ['PLAN-2']
         plan = self.build()
         self.assertEqual(['PLAN-2', 'PLAN-1'], plan['critical_path'])
 
@@ -158,6 +159,7 @@ class JiraPlanTests(unittest.TestCase):
         self.assertEqual('Medium', tickets['PLAN-3']['priority'])
 
     def test_capacity_skips_unfitting_ticket_and_blocked_tickets(self):
+        self.proposal['milestones'][0]['required_ticket_ids'] = ['PLAN-3']
         self.config['jira']['planning']['capacity_working_days'] = 1
         self.proposal['planning_defaults']['capacity_working_days'] = 1
         self.assertEqual(['PLAN-3'], self.build()['next_sprint']['ticket_ids'])
@@ -299,6 +301,87 @@ class JiraPlanTests(unittest.TestCase):
         args[-1] = '../escape.json'
         with contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(2, checker.main(args))
+
+
+class AdvisoryBuilderTests(unittest.TestCase):
+    def setUp(self):
+        self.p, self.s, self.c = fixture()
+
+    def test_order_independent_complete_output(self):
+        self.p['epics'].append({**self.p['epics'][0], 'id': 'EPIC-2', 'summary': 'Second Epic'})
+        self.p['tickets'][2]['epic'] = 'EPIC-2'
+        self.p['tickets'][2]['dependencies'] = ['PLAN-1', 'PLAN-2']
+        self.p['milestones'].append({**self.p['milestones'][0], 'id': 'MILESTONE-2',
+                                    'sprint_index': 2})
+        self.c['operating_calendar']['holidays'] = ['2026-12-25', '2026-12-24']
+        a = build_plan(self.p, self.s, self.c)
+        for key in ('epics', 'tickets', 'milestones'):
+            self.p[key].reverse()
+        for ticket in self.p['tickets']:
+            ticket['dependencies'].reverse()
+        for key in ('holidays', 'working_weekdays'):
+            self.c['operating_calendar'][key].reverse()
+        self.assertEqual(canonical_bytes(a), canonical_bytes(build_plan(self.p, self.s, self.c)))
+
+    def test_milestone_requires_actual_sprint_selection(self):
+        self.p['milestones'][0]['required_ticket_ids'] = ['PLAN-2']
+        with self.assertRaisesRegex(PlanError, 'Sprint selection'):
+            build_plan(self.p, self.s, self.c)
+        self.p['milestones'][0]['sprint_index'] = 2
+        with self.assertRaisesRegex(PlanError, 'Sprint selection'):
+            build_plan(self.p, self.s, self.c)
+
+    def test_new_epic_uses_project_team_label_scope(self):
+        self.c['jira']['scope']['included_epics'] = ['DEMO-12']
+        self.assertEqual('EPIC-1', build_plan(self.p, self.s, self.c)['epics'][0]['id'])
+        self.p['epics'][0]['labels'] = ['foreign']
+        with self.assertRaisesRegex(PlanError, 'BOUNDARY'):
+            build_plan(self.p, self.s, self.c)
+
+    def test_existing_epic_reference_is_scoped(self):
+        self.c['jira']['scope']['included_epics'] = ['DEMO-12']
+        self.p['epics'][0]['existing_epic_key'] = 'DEMO-13'
+        with self.assertRaisesRegex(PlanError, 'existing Epic'):
+            build_plan(self.p, self.s, self.c)
+        self.p['epics'][0]['existing_epic_key'] = 'DEMO-12'
+        self.assertEqual('DEMO-12', build_plan(self.p, self.s, self.c)['epics'][0]['existing_epic_key'])
+
+    def test_checker_invalid_shapes_and_unreadable_input(self):
+        root = Path(tempfile.gettempdir()) / ('awf319-invalid-' + uuid.uuid4().hex)
+        root.mkdir()
+        values = {'proposal.json': canonical_bytes(self.p), 'spec.md': self.s,
+                  'config.json': canonical_bytes(self.c), 'plan.json': b'[]', 'existing.json': b'[]'}
+        for name, raw in values.items():
+            (root / name).write_bytes(raw)
+        spec = importlib.util.spec_from_file_location('advisory_checker',
+            ROOT / '.agentic/scripts/check_jira_plan.py')
+        checker = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(checker)
+        args = ['--root', str(root)]
+        for flag in ('proposal', 'spec', 'config', 'plan', 'existing'):
+            args.extend(['--' + flag, 'spec.md' if flag == 'spec' else flag + '.json'])
+        for plan, existing in [(b'[]', b'[]'), (b'null', b'[]'),
+                               (canonical_bytes(build_plan(self.p, self.s, self.c)), b'{}'),
+                               (canonical_bytes(build_plan(self.p, self.s, self.c)), b'[{"key":"DEMO-1"}]')]:
+            (root / 'plan.json').write_bytes(plan)
+            (root / 'existing.json').write_bytes(existing)
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                self.assertEqual(2, checker.main(args))
+            self.assertIn('invalid or unavailable', out.getvalue())
+            if plan in (b'[]', b'null'):
+                self.assertIn('plan must be an object', out.getvalue())
+        args[-1] = 'absent.json'
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(2, checker.main(args))
+        self.assertIn('input file is unreadable or unavailable', out.getvalue())
+
+
+    def test_reviewer_self_dependency_probe(self):
+        self.p['tickets'][0]['dependencies'] = ['PLAN-1']
+        with self.assertRaisesRegex(PlanError, 'cycle'):
+            build_plan(self.p, self.s, self.c)
 
 
 if __name__ == '__main__':

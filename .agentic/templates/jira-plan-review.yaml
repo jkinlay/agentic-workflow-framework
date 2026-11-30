@@ -7,6 +7,15 @@
     "plan_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
     "mechanical_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
     "round": 1,
+    "previous_record_sha256": null,
+    "inputs": {
+      "proposal": "UNFILLED",
+      "spec": "UNFILLED",
+      "config": "UNFILLED",
+      "plan": "UNFILLED",
+      "existing": "UNFILLED",
+      "mechanical": "UNFILLED"
+    },
     "reviewer": {
       "identity": "UNFILLED",
       "family": "UNFILLED"

@@ -30,7 +30,8 @@
         "relative_size": 1,
         "labels": [
           "UNFILLED"
-        ]
+        ],
+        "existing_epic_key": "UNFILLED"
       }
     ],
     "tickets": [
