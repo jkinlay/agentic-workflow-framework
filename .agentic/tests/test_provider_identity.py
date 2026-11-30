@@ -25,6 +25,7 @@ from agentic.provider_identity import (
     require_jira_write_identity,
 )
 from agentic.upgrade import _insert_unbound_jira_identity
+from accepted_policy_fixture import AcceptedPolicyProject
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -242,6 +243,7 @@ class ProviderIdentityTests(unittest.TestCase):
             "authentication_evidence": ["urn:awf:fixture:owner-auth"]}
         with tempfile.TemporaryDirectory() as directory:
             folder = Path(directory)
+            ROOT = AcceptedPolicyProject(folder, value).root
             paths = {}
             for name, payload in (("config.json", value), ("connections.json", connections()),
                                   ("confirmation.json", confirmation)):
