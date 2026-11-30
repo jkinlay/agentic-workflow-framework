@@ -762,6 +762,9 @@ def _build(config):
 		after failure/timeout; restore its response/readback before reconciliation.
 		Reporting OFF uses the same creation response and no usage store/source.
 		"""
+		if isinstance(request, dict) and 'plan_id' in request:
+			_require('create_plan_ticket' in plan_write_ports, 'Plan Jira field mappings are not configured')
+			return plan_write_ports['create_plan_ticket'](request)
 		from agentic.reporting.usage_contracts import closed, record_digest, validate_estimate, validate_membership
 		closed(request, {'operation_id', 'fields', 'preparation'})
 		_text(request['operation_id'], 'Ticket creation operation', maximum=256)
@@ -818,6 +821,8 @@ def _build(config):
 		_require(inside_scope(dict(project_key=jira['project_key'], epic_ids=epics, labels=labels,
 			component_ids=component_ids), policy), 'Ticket creation scope is not admitted')
 		path = record_dir / ('ticket-create-' + record_digest(request['operation_id']) + '.json')
+		_require(not (record_dir / ('plan-write-' + fingerprint('jira-plan-operation', request['operation_id']) + '.json')).exists(),
+			'Ticket creation retry differs from retained intent for plan creation')
 		digest = record_digest(request)
 		if path.exists():
 			old = _read_record(path)
@@ -2628,6 +2633,10 @@ def _build(config):
 		verify_reporting_sources=verify_reporting_sources, verify_reporting_link=verify_reporting_link) if 'reporting' in config else {}
 	usage_ports = dict(configure_usage=configure_usage, create_ticket=create_ticket, observe_usage_assignee=observe_usage_assignee,
 		verify_usage_assignee=verify_usage_assignee) if 'usage' in config or '_usage_services' in config else {}
+	from agentic.jira_plan_writes import build_plan_write_ports
+	plan_write_ports = build_plan_write_ports(jira, record_dir, jira_scope_config, provider_identity,
+		jira_json, observe_issue_policy, _read_record, _write_record, lambda: _clock_text(clock)) if 'plan_writes' in jira else {}
+	usage_ports.update(plan_write_ports)
 	return {**usage_ports, **reporting_ports, 'observe_inventory': observe_inventory, 'observe_reservations': observe_reservations, 'observe_replan_trigger': observe_replan_trigger, 'dispatch_ticket': dispatch_ticket, 'observe_dispatch': observe_dispatch, 'observe_dispatch_quiescence': observe_dispatch_quiescence, 'deliver_status': deliver_status, 'observe_publication': observe_publication, 'observe_overlap_allowance': observe_overlap_allowance, 'observe_overlap_conflict': observe_overlap_conflict, 'observe_overlap_sync_inventory': observe_overlap_sync_inventory, 'sync_writer': sync_writer, 'reconcile_overlap_sync': reconcile_overlap_sync, 'observe_provider_identity': provider_identity, 'observe_issue_identity': observe_issue_identity, 'observe_issue_policy': observe_issue_policy, 'observe_jira_operation_identity': observe_jira_operation_identity, 'read_assignment': read_assignment, 'read_current_status': read_current_status, 'write_transition': write_transition, 'read_transition': read_transition, 'reconcile_merged_ticket': reconcile_merged_ticket, 'fetch_scope_page': fetch_scope_page, 'observe_accepted_project_config': observe_accepted_project_config, 'observe_closeout_record': observe_closeout_record, 'observe_jira_reconciliation': observe_jira_reconciliation, 'observe_host_resources': observe_host_resources, 'verify_host_observation': verify_host_observation, 'observe_planning_backlog': observe_planning_backlog, 'verify_planning_backlog': verify_planning_backlog, 'observe_planning_events': observe_planning_events, 'verify_planning_events': verify_planning_events, 'verify_planning_owner': verify_planning_owner}
 
 def build_adapters(config):

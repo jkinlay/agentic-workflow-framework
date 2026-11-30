@@ -62,3 +62,32 @@ remain; AWF-175 changelog pagination is deferred, including the 100-entry cap.
 
 Local fake-HTTP tests do not qualify a tenant. Use the separately supervised
 read-only probe; writes require separate owner approval.
+
+## Approved-plan ports
+
+The controller alone calls `create_epic`, `create_plan_ticket`, `create_release`,
+`link_issues`, `ensure_next_sprint` and `assign_to_sprint` after plan approval.
+Each request contains `operation_id`, `plan_id` and accepted provider `project_id`.
+`create_ticket` also accepts the planned-leaf request; legacy Task requests and
+usage preparation retain their existing interface.
+
+Adapter configuration `jira.plan_writes.field_ids` must map `team`, `start_date`,
+`story_points` and `sprint` to distinct site field IDs. Sprint operations require
+`jira.plan_writes.board_id`; creation also requires `sprint_name_pattern` containing
+`{start_date}` and `sprint_length_days`. No tenant field or board defaults exist.
+
+Epic requests carry summary, description, team, start/due dates, labels and
+story points (1,2,3,5,8,13,21). Planned Tasks/Stories additionally carry
+`issue_type`, priority, `parent_epic` and `fix_version` ID. Descriptions become
+Jira document objects. Releases carry name and start/release dates. Links carry
+source/target keys and `blocks` or `is blocked by`. Assignment carries issue,
+`creation_operation_id` and `sprint_id`.
+
+Every operation retains its intent before POST and returns read-back data.
+An identical retry returns only an `OBSERVED` retained result; changed intent
+refuses. Unknown outcomes or mismatches stop the plan, retain observations,
+report suspected external automation and never reissue. Existing identical
+releases, directed links and future sprints are observed and reused. Sprint
+creation derives dates from one active sprint; no port starts/closes sprints
+or transitions issues. Assignment requires this plan's observed leaf creation
+and refuses active/closed membership. Disabled Jira makes no requests.
