@@ -1,9 +1,11 @@
 # AWF budgeting
 
-Tier 3, FULL. Accounting/enforcement default OFF; dormant limits:
-4,000,000 tokens/ticket, 1,000,000,000/project lifetime. Limits enable neither
-switch; enforcement requires accounting; accounting OFF disables enforcement.
-Missing fields preserve legacy budgeting/reviewed limits.
+Tier 3, FULL. Existing-project/upgrade compatibility baseline:
+accounting/enforcement OFF, 4,000,000 tokens/ticket, 1,000,000,000/project lifetime.
+New projects: accounting/enforcement ON,
+`enforcement_mode: pre_run`, 6,000,000,000/ticket, 600,000,000,000/project lifetime.
+Limits enable neither; enforcement requires accounting.
+Omissions preserve legacy/reviewed.
 
 ## Settings in chat and PRs
 

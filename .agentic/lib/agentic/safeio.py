@@ -193,17 +193,22 @@ def run_bounded(argv, *, stdin=None, cwd=None, env=None, timeout=60,
     state_lock = threading.Lock()
     sink_lock = threading.Lock()
     issues = []
+    stdout_eof = False
+    read_errors = set()
     aggregate_size = 0
     stop = threading.Event()
 
     def drain(name, stream, limit):
-        nonlocal aggregate_size
+        nonlocal aggregate_size, stdout_eof
         try:
             while True:
                 # BufferedReader.read(size) may wait for the entire requested
                 # size. read1 keeps streaming latency bounded to one pipe read.
                 chunk = stream.read1(65536)
                 if not chunk:
+                    if name == "stdout":
+                        with state_lock:
+                            stdout_eof = chunk == b""
                     return
                 with state_lock:
                     issue = None
@@ -237,8 +242,19 @@ def run_bounded(argv, *, stdin=None, cwd=None, env=None, timeout=60,
                                 issues.append(exc)
                                 stop.set()
                         return
+        except BaseException:
+            # Preserve the historical runner outcome, but never let a lost
+            # reader authenticate a completed usage stream.
+            with state_lock:
+                read_errors.add(name)
+            raise
         finally:
-            stream.close()
+            try:
+                stream.close()
+            except BaseException:
+                with state_lock:
+                    read_errors.add(name)
+                raise
 
     def write_stdin():
         try:
@@ -345,12 +361,20 @@ def run_bounded(argv, *, stdin=None, cwd=None, env=None, timeout=60,
         "timeout": "SUBPROCESS_TIMEOUT: owned process tree exceeded its timeout",
     }
     if reason is not None:
-        raise ValidationError(messages[reason])
+        failure = ValidationError(messages[reason])
+        failure.returncode = process.returncode
+        failure.stdout_eof = stdout_eof
+        failure.stdout_read_error = bool(read_errors)
+        failure.completion_error = reason not in {"cancelled", "timeout"}
+        raise failure
     result = subprocess.CompletedProcess(
         list(argv), process.returncode,
         bytes(captured["stdout"]), bytes(captured["stderr"]),
     )
     result.watched_outputs = tuple(watcher.snapshot for watcher in watchers)
+    result.stdout_eof = stdout_eof
+    result.stdout_read_error = bool(read_errors)
+    result.completion_error = False
     return result
 
 
