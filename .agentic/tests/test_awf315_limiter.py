@@ -168,12 +168,30 @@ class LimiterTests(unittest.TestCase):
                 self.receipt_enabled = True
                 plan = self.prepare()
                 def replay(*args, **kwargs):
-                    kwargs['stream_sink']('stdout', prefix + tail)
-                    if returncode == 'cancel':
-                        raise ValidationError('SUBPROCESS_CANCELLED: synthetic idle cancellation')
                     if returncode is None:
+                        kwargs['stream_sink']('stdout', prefix + tail)
                         raise ValidationError('SUBPROCESS_STDOUT_LIMIT: synthetic incomplete stream')
-                    return mock.Mock(returncode=returncode)
+                    # Terminal fixtures need a real EOF witness as well as an
+                    # exit code. Keep every recorded case and assertion intact.
+                    from agentic.safeio import run_bounded
+                    payload = prefix + tail
+                    program = ('import sys,time\nsys.stdin.buffer.read()\n'
+                        'sys.stdout.buffer.write(' + repr(payload) + ')\n'
+                        'sys.stdout.buffer.flush()\n')
+                    if returncode == 'cancel':
+                        feed, size = kwargs['stream_sink'], 0
+                        def cancel_after_prefix(channel, chunk):
+                            nonlocal size
+                            feed(channel, chunk)
+                            if channel == 'stdout':
+                                size += len(chunk)
+                                if size == len(payload):
+                                    kwargs['cancel_event'].set()
+                        kwargs['stream_sink'] = cancel_after_prefix
+                        program += 'time.sleep(30)\n'
+                    else:
+                        program += 'raise SystemExit(' + str(returncode) + ')\n'
+                    return run_bounded([sys.executable, '-B', '-c', program], **kwargs)
                 with mock.patch('agentic.providers.codex_token_limiter.run_bounded', side_effect=replay):
                     result = self.limiter.run(plan['attempt_id'], prompt='synthetic', cwd=self.root)
                 self.assertEqual(100, result['lower_bound_tokens'])
