@@ -4288,5 +4288,16 @@
     "created_by_us": "not applicable",
     "disposition": "NON-MUTATING",
     "justification": "Replaces literal placeholders in validated string values; no pathname mutation."
+  },
+  {
+    "path": ".agentic/lib/agentic/jira_plan_apply.py",
+    "context": "_time",
+    "line": 49,
+    "call": "value.replace('Z', '+00:00')",
+    "fingerprint": "9ac266fae45b094981675059a2ec99c4b3e5b2d686999c01a13ca5e544e48189",
+    "object": "approval timestamp string",
+    "created_by_us": "not applicable",
+    "disposition": "NON-MUTATING",
+    "justification": "Only str values reach this call through isinstance; it returns an ISO timestamp string for parsing and performs no pathname mutation."
   }
 ]
