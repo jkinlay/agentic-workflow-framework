@@ -70,11 +70,27 @@ def location_digest(raw, location):
 
 
 def findings_gate(findings):
-    """Only findings determine the gate; no score or supplied verdict is read."""
+    """Compute the findings condition without trusting a supplied verdict."""
     return 'FAIL' if any(
         (row['severity'] == 'BLOCKER' and row['status'] != 'FIXED') or
         (row['severity'] == 'MAJOR' and row['status'] not in ('FIXED', 'OWNER_ACCEPTED'))
         for row in findings) else 'PASS'
+
+
+def review_gate(record):
+    """Require clear findings and 9+, allowing one 8 without an open Major."""
+    findings, scores = record['findings'], record['scorecard']
+    applicable = set(CORE) | {m for m, q in MODULES.items() if record['effective_profile'][q]['enabled']}
+    if (findings_gate(findings) != 'PASS' or len(scores) != len(applicable) or
+            {m['criterion'] for m in scores} != applicable or
+            any(type(m['mark']) is not int or m['mark'] < 8 for m in scores) or
+            sum(m['mark'] == 8 for m in scores) > 1):
+        return 'FAIL'
+    if any(m['mark'] == 8 and any(
+            f['criterion'] == m['criterion'] and f['severity'] == 'MAJOR' and
+            f['status'] not in ('FIXED', 'OWNER_ACCEPTED') for f in findings) for m in scores):
+        return 'FAIL'
+    return 'PASS'
 
 
 def previous_summary_consistent(record):
@@ -106,7 +122,7 @@ def validate_review(root, spec, mechanical, review, previous=None):
     """Validate explicit relative files; return a report and exit 0/1/2.
 
     Re-execute the mechanical checker to bind the supplied complete output.
-    No candidate instructions, score thresholds or asserted gates are executed.
+    Candidate instructions, supplied thresholds and asserted gates grant nothing.
     """
     report = {'format': 'awf-spec-review-validation-1', 'status': 'INVALID',
         'execution_authority': False, 'gate': None, 'round': None,
@@ -151,7 +167,7 @@ def validate_review(root, spec, mechanical, review, previous=None):
             if not validator.is_valid(record):
                 raise ValueError('record schema')
             report['round'] = record['round']
-            report['gate'] = findings_gate(record['findings'])
+            report['gate'] = review_gate(record)
             rubric_raw = installed.read('docs/53-SPECIFICATION-REVIEW.md', MAX_FILE)
             policy_raw = installed.read('defaults/specification-review-policy.json', MAX_FILE)
             require(record['rubric_sha256'] == sha(rubric_raw), 'SR-RUBRIC-BINDING')
@@ -170,7 +186,7 @@ def validate_review(root, spec, mechanical, review, previous=None):
                 if not validator.is_valid(old):
                     raise ValueError('previous schema')
                 require(record['previous_record_sha256'] == sha(previous_raw), 'SR-PREVIOUS-BINDING')
-                require(old['gate'] == findings_gate(old['findings']), 'SR-PREVIOUS-GATE')
+                require(old['gate'] == review_gate(old), 'SR-PREVIOUS-GATE')
                 require(previous_summary_consistent(old), 'SR-PREVIOUS-SUMMARY')
 
             overrides = record['overrides']

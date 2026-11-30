@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check one explicitly inventoried specification without side effects."""
+"""Check a specification and recompute findings-plus-marks review gates offline."""
 import argparse
 import json
 from pathlib import Path

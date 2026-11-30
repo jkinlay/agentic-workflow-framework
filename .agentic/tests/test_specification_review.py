@@ -1,4 +1,4 @@
-"""Synthetic offline review consistency and findings-only gate regressions."""
+"""Synthetic offline review consistency and findings-plus-marks gate regressions."""
 import copy
 import hashlib
 import json
@@ -32,6 +32,87 @@ def identity(family='synthetic-family', kind='MODEL'):
 
 
 class SpecificationReviewTests(unittest.TestCase):
+    def test_nine_plus_gate_with_clear_findings(self):
+        for mark in self.record['scorecard']:
+            mark['mark'] = 9
+        result, code = self.run_review()
+        self.assertEqual((0, 'PASS'), (code, result['gate']), result)
+
+    def test_single_eight_without_open_major_passes(self):
+        for mark in self.record['scorecard']:
+            mark['mark'] = 9
+        self.record['scorecard'][0]['mark'] = 8
+        result, code = self.run_review()
+        self.assertEqual((0, 'PASS'), (code, result['gate']), result)
+
+    def test_single_eight_with_open_major_fails(self):
+        self.add_finding()
+        self.record['scorecard'][3]['mark'] = 8
+        result = self.assert_invalid()
+        self.assertEqual('FAIL', result['gate'])
+        self.assertIn('SR-SCORE-OPEN-SERIOUS', result['errors'])
+
+    def test_two_eights_fail_clear_findings_gate(self):
+        for mark in self.record['scorecard'][:2]:
+            mark['mark'] = 8
+        self.record['gate'] = 'FAIL'
+        result, code = self.run_review()
+        self.assertEqual((1, 'FAIL'), (code, result['gate']), result)
+
+    def test_seven_fails_clear_findings_gate(self):
+        self.record['scorecard'][0]['mark'] = 7
+        self.record['gate'] = 'FAIL'
+        result, code = self.run_review()
+        self.assertEqual((1, 'FAIL'), (code, result['gate']), result)
+
+    def test_all_tens_cannot_override_open_blocker(self):
+        self.add_finding('BLOCKER')
+        self.record['scorecard'][3]['mark'] = 10
+        result = self.assert_invalid()
+        self.assertEqual('FAIL', result['gate'])
+
+    def test_marks_failure_at_round_three_requires_owner(self):
+        self.record['scorecard'][0]['mark'] = 7
+        self.record['gate'] = 'FAIL'
+        self.advance()
+        previous = self.advance()
+        result, code = self.run_review(previous)
+        self.assertEqual((1, 'FAIL', 'OWNER_DECISION_REQUIRED', 'OWNER_DECISION'),
+                         (code, result['gate'], result['status'], result['next_action']), result)
+        self.record['round'] = 4
+        self.assert_invalid(previous)
+
+    def test_first_review_without_marks_cannot_pass(self):
+        self.record['scorecard'] = []
+        self.assert_invalid()
+
+    def test_enabled_module_uses_the_same_single_eight_allowance(self):
+        self.enable('C')
+        self.record['scorecard'][-1]['mark'] = 8
+        self.assertEqual(0, self.run_review()[1])
+        self.record['scorecard'][0]['mark'] = 8
+        self.record['gate'] = 'FAIL'
+        self.assertEqual(1, self.run_review()[1])
+
+    def test_previous_gate_recomputed_from_marks(self):
+        self.record['scorecard'][0]['mark'] = 7
+        previous = self.advance()  # Forged historical PASS despite a seven.
+        self.record['gate'] = 'FAIL'
+        self.assertIn('SR-PREVIOUS-GATE', self.assert_invalid(previous)['errors'])
+
+    def test_cli_recomputes_marks_gate(self):
+        self.record['scorecard'][0]['mark'] = 7
+        self.record['gate'] = 'FAIL'
+        self.run_review()
+        command = [sys.executable, '-B', str(ROOT / '.agentic/scripts/check_specification.py'),
+                   'validate-review', '--root', str(self.root), '--spec', 'specification.md',
+                   '--mechanical', 'mechanical.json', '--review', 'review.json']
+        proc = subprocess.run(command, capture_output=True, timeout=30, env=os.environ.copy())
+        result = json.loads(proc.stdout)
+        self.assertEqual((1, 'FAIL', 'AMEND_WITHIN_CAP'),
+                         (proc.returncode, result['gate'], result['next_action']), result)
+        self.assertFalse(result['execution_authority'])
+
     def test_profile_override_cannot_remove_declared_independence(self):
         original = self.spec
         for module in 'AB':
@@ -117,7 +198,7 @@ class SpecificationReviewTests(unittest.TestCase):
         finding = self.finding(severity, criterion)
         self.record['findings'].append(finding)
         mark = next(m for m in self.record['scorecard'] if m['criterion'] == criterion)
-        mark.update(mark=5, findings=[finding['id']])
+        mark.update(mark=9 if severity == 'MINOR' else 5, findings=[finding['id']])
         self.record['gate'] = 'PASS' if severity == 'MINOR' else 'FAIL'
         return finding
 
@@ -165,7 +246,8 @@ class SpecificationReviewTests(unittest.TestCase):
         self.record['gate'] = 'PASS'
         self.assertIn('SR-OWNER-DECISION', self.assert_invalid()['errors'])
         self.owner_decision(finding)
-        self.assertEqual(0, self.run_review()[1])
+        self.record['gate'] = 'FAIL'
+        self.assertEqual(1, self.run_review()[1])
         for field in ('id', 'version', 'sha256'):
             self.owner_decision(finding)
             decision = json.loads((self.root / 'owner-decision.json').read_bytes())
@@ -195,15 +277,16 @@ class SpecificationReviewTests(unittest.TestCase):
         self.assertEqual(0, code)
         self.record = self.make_record()
 
-    def test_clean_and_low_marks_pass_without_authority(self):
+    def test_clean_passes_and_low_marks_fail_without_authority(self):
         result, code = self.run_review()
         self.assertEqual(0, code, result)
         self.assertEqual('PASS', result['gate'])
         self.assertFalse(result['execution_authority'])
         for mark in self.record['scorecard']:
             mark['mark'] = 0
+        self.record['gate'] = 'FAIL'
         again, code = self.run_review()
-        self.assertEqual((0, 'PASS'), (code, again['gate']))
+        self.assertEqual((1, 'FAIL'), (code, again['gate']))
 
     def test_forged_pass_recomputed(self):
         self.add_finding('BLOCKER')
@@ -300,7 +383,7 @@ class SpecificationReviewTests(unittest.TestCase):
         finding.update(seed_id=seed['id'], evidence=[seed['evidence']],
                        severity_reason='local, cheap link correction')
         for mark in self.record['scorecard']:
-            mark['mark'] = 5
+            mark['mark'] = 9
         result, code = self.run_review()
         self.assertEqual((0, 'PASS'), (code, result['gate']), result)
         del finding['severity_reason']
@@ -308,6 +391,7 @@ class SpecificationReviewTests(unittest.TestCase):
         finding['severity_reason'] = ' '
         self.assert_invalid()
         finding.update(severity='BLOCKER', severity_reason='missing safety-critical reference')
+        next(m for m in self.record['scorecard'] if m['criterion'] == seed['criterion'])['mark'] = 5
         self.record['gate'] = 'FAIL'
         self.assertEqual(1, self.run_review()[1])
         del finding['severity_reason']
@@ -319,7 +403,8 @@ class SpecificationReviewTests(unittest.TestCase):
             reason='synthetic local rework accepted', evidence=['synthetic owner decision'], document_sha256=digest(self.spec)))
         self.record['gate'] = 'PASS'
         self.owner_decision(finding)
-        self.assertEqual(0, self.run_review()[1])
+        self.record['gate'] = 'FAIL'
+        self.assertEqual(1, self.run_review()[1])
         finding['resolution']['reason'] = ' '
         self.assert_invalid()
         finding['resolution']['reason'] = 'accepted'
@@ -437,6 +522,7 @@ class SpecificationReviewTests(unittest.TestCase):
             reason='synthetic change verified', evidence=['synthetic change evidence'], document_sha256=digest(self.spec),
             previous_specification_text=previous_text))
         self.record['gate'] = 'PASS'
+        self.record['scorecard'][3]['mark'] = 9
         self.assertEqual(0, self.run_review()[1])
         finding['resolution']['document_sha256'] = '0' * 64
         self.assert_invalid()
@@ -465,6 +551,8 @@ class SpecificationReviewTests(unittest.TestCase):
         finding.update(status='FIXED', resolution=dict(kind='SPECIFICATION_CHANGE', actor='synthetic verifier',
             reason='broken link removed', evidence=['synthetic link change verified'], document_sha256=digest(self.spec),
             previous_specification_text=previous_text))
+        for mark in self.record['scorecard']:
+            mark['mark'] = 9
         self.assertEqual(0, self.run_review(previous)[1])
 
     def test_previous_digest_and_independent_round_cannot_be_rewritten(self):
