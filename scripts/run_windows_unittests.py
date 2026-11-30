@@ -6,9 +6,9 @@ Add --list to guard all allocations and print this shard without importing tests
 Paths are repository-relative POSIX strings. Measured heavy modules have fixed
 owners in HEAVY_MODULE_SHARDS; every other module uses the unsigned big-endian
 SHA-256 of its UTF-8 path modulo twelve. Adding a path cannot move existing paths.
-Each shard's paths are sorted by Unicode code point. The single module in
-SPLIT_MODULES is the only exception to whole-module
-sharding: it is selected in both of its shards, and each of them runs a fixed,
+Each shard's paths are sorted by Unicode code point. Modules in SPLIT_MODULES
+are the only exceptions to whole-module
+sharding: each is selected in both of its shards, and each shard runs a fixed,
 disjoint half of its test methods (the named first half, or everything else).
 Each suite uses a fresh interpreter, the repository cwd and its Linux CI
 discovery top-level contract. Selection is logged before any child is launched;
@@ -34,8 +34,7 @@ SUITES = ('.agentic/tests', 'scripts/tests', 'global/awf/tests',
 EXPLICIT_TOP = frozenset(SUITES[:2])
 SHARDS = (0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11)
 # test_upgrade_matrix exceeded the Windows job budget on Python 3.13.
-# It is the only module split by test
-# method: shard 1 runs UPGRADE_MATRIX_FIRST_HALF and shard 8 runs the rest
+# Split it by test method: shard 1 runs UPGRADE_MATRIX_FIRST_HALF and shard 8 runs the rest
 # (about 943 s and 922 s of the 1865 s measured on 3.13 locally;
 # Windows 3.12 CI measured 1042 s and 1185 s). Keep the existing halves.
 UPGRADE_MATRIX = '.agentic/tests/test_upgrade_matrix.py'
@@ -54,7 +53,21 @@ UPGRADE_MATRIX_FIRST_HALF = frozenset({
     'test_shipped_table_matches_every_real_fixture',
     'test_state_compatibility_is_listed_for_every_adjacent_step',
 })
-SPLIT_MODULES = {UPGRADE_MATRIX: ((1, 8), UPGRADE_MATRIX_FIRST_HALF)}
+# On e02126b0, hosted Windows shard 9 took 55/60+/60+ minutes on
+# Python 3.11/3.12/3.13; 3.12 and 3.13 hit the unchanged 60-minute limit.
+# Shards 0-11 took, in the same Python-version order (minutes):
+# 0 33/38/31, 1 19/19/19, 2 39/39/40, 3 34/42/29, 4 57/36/56,
+# 5 35/43/34, 6 43/35/35, 7 34/35/26, 8 18/18/14, 9 55/60+/60+,
+# 10 53/42/52, 11 28/35/30. Owner decision, 30 November: split 9 and 8.
+# Keep the original adopter-configuration case on 9; run the new O3 shared-owner
+# isolation case on 8. This changes no other measured module or upgrade half.
+INSTALLED_ADOPTER_CONFIGURATION = 'scripts/tests/test_installed_adopter_configuration.py'
+SPLIT_MODULES = {
+    UPGRADE_MATRIX: ((1, 8), UPGRADE_MATRIX_FIRST_HALF),
+    INSTALLED_ADOPTER_CONFIGURATION: ((9, 8), frozenset({
+        'test_installed_tests_pass_with_non_default_adopter_configuration',
+    })),
+}
 # Twelve unit shards budget the slowest observed Windows 3.11 module time;
 # where unavailable, use 1.45 times the slowest measured other-version time.
 # Retain the upgrade-matrix halves above and conservatively budget their newer
