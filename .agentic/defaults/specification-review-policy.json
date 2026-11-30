@@ -36,6 +36,27 @@
       "owner_quote": "Yes, three then me",
       "date": "2026-11-28",
       "source": "owner decision"
+    },
+    "review_gate": {
+      "value": {
+        "findings_required": true,
+        "minimum_mark": 9,
+        "exception_mark": 8,
+        "maximum_exceptions": 1,
+        "exception_requires_no_open_major": true
+      },
+      "status": "CONFIRMED",
+      "owner_quote": "Yes, same 9+ rule",
+      "date": "2026-11-30",
+      "source": "owner decision",
+      "replaces": "findings-only gate; marks never gate"
+    },
+    "accepted_major_exemption": {
+      "value": "ONLY_OPEN_FINDINGS_OWNER_ACCEPTED_MAJORS_WITH_BOUND_REASONS",
+      "status": "CONFIRMED",
+      "owner_quote": "Yes, accepted Major can pass",
+      "date": "2026-11-30",
+      "source": "owner decision"
     }
   }
 }

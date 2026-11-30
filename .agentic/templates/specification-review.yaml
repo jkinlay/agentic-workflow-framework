@@ -1,7 +1,7 @@
 {
   "template_for": "specification-review",
   "status": "UNFILLED",
-  "instructions": "Replace all draft values, extract record, then validate shape AND semantics. This wrapper cannot satisfy a runtime record schema.",
+  "instructions": "Replace all draft values, extract record, then validate shape AND semantics. This wrapper cannot satisfy a runtime record schema. Gate: no open Blocker; every Major fixed or owner-accepted with a recorded reason; Minors do not block. Exempt criteria whose only open findings are owner-accepted Majors with bound reasons; otherwise require 9+, except at most one 8 with no open Major. Retained owner-accepted Majors stay below 8. A failed gate at round three reports OWNER_DECISION_REQUIRED; never start an automatic fourth round.",
   "record": {
     "format": "awf-spec-review-1",
     "synthetic": false,

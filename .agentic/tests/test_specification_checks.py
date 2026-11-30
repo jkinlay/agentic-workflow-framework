@@ -68,6 +68,55 @@ def render(doc, suffix=''):
 
 
 class SpecificationChecksTests(unittest.TestCase):
+    def test_prefixed_block_digest_in_delivery_is_recomputed(self):
+        actual = hashlib.sha256(b'"2026-01-01"\n').hexdigest()
+        self.doc['digests'].append(dict(subject='#payload-example', convention='block-lf', sha256=actual))
+        for prefix in ('', '0x', '0X'):
+            with self.subTest(prefix=prefix):
+                claim = '\nthe block-lf SHA-256 of `#payload-example` is ' + prefix
+                report, code = self.run_check(text=render(self.doc, claim + '0' * 64 + '\n'))
+                self.assertEqual(1, code, report)
+                check = next(c for c in report['checks'] if c['id'] == 'SC-DIGESTS')
+                self.assertIn('prose/stated-digest', check['locations'])
+                self.assertTrue(any(s['check_id'] == 'SC-DIGESTS' for s in report['finding_seeds']))
+                self.assertEqual(0, self.run_check(text=render(self.doc, claim + actual + '\n'))[1])
+
+    def test_prefixed_raw_digest_in_test_expectation_is_recomputed(self):
+        self.doc['members'].append('notes.md')
+        (self.root / 'notes.md').write_bytes(b'synthetic notes\n')
+        actual = hashlib.sha256(b'synthetic notes\n').hexdigest()
+        self.doc['digests'].append(dict(subject='notes.md', convention='raw', sha256=actual))
+        self.doc['tests'][0]['expectation'] = 'the raw SHA-256 of notes.md is 0x' + '0' * 64
+        report, code = self.run_check()
+        self.assertEqual(1, code, report)
+        check = next(c for c in report['checks'] if c['id'] == 'SC-DIGESTS')
+        self.assertIn('/tests/0/expectation/stated-digest', check['locations'])
+        self.assertTrue(any(s['check_id'] == 'SC-DIGESTS' for s in report['finding_seeds']))
+        self.doc['tests'][0]['expectation'] = 'the raw SHA-256 of notes.md is 0x' + actual
+        self.assertEqual(0, self.run_check()[1])
+
+    def test_sha512_claim_and_unsupported_hex_runs_fail_closed(self):
+        claims = ['the SHA-512 of `#payload-example` is ' + '0' * 128]
+        # A recognised prefix must not consume just 64 digits of a longer run.
+        claims += ['the block-lf SHA-256 of #payload-example is ' + '0' * 128]
+        claims += [prefix + 'a' * length for prefix in ('', '0x')
+                   for length in (40, 63, 65, 128)]
+        for claim in claims:
+            with self.subTest(claim=claim):
+                report, code = self.run_check(text=render(self.doc, '\n' + claim + '\n'))
+                self.assertEqual(1, code, report)
+                check = next(c for c in report['checks'] if c['id'] == 'SC-DIGESTS')
+                self.assertIn('prose/unstructured-digest', check['locations'])
+                self.assertTrue(any(s['check_id'] == 'SC-DIGESTS' for s in report['finding_seeds']))
+
+    def test_bare_digest_in_decision_value_is_not_metadata(self):
+        self.doc['decisions'][0]['value'] = '0' * 64
+        report, code = self.run_check()
+        self.assertEqual(1, code, report)
+        check = next(c for c in report['checks'] if c['id'] == 'SC-DIGESTS')
+        self.assertIn('/decisions/0/value/unstructured-digest', check['locations'])
+        self.assertTrue(any(s['check_id'] == 'SC-DIGESTS' for s in report['finding_seeds']))
+
     def test_commented_specification_anchor_is_not_a_link_target(self):
         suffix = '\n<!--\n<a id="only-comment"></a>\n-->\n\n[fixture](#only-comment)\n'
         self.assert_bad('SC-LINKS', text=render(self.doc, suffix))

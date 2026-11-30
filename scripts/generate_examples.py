@@ -90,10 +90,22 @@ def specification_review_policy():
         'mechanical_mode': ('SHIPPED_OFFLINE_REQUIRED', 'Yes, ship the script'),
         'round_cap': (3, 'Yes, three then me'),
     }
-    return {'format': 'awf-spec-review-defaults-1', 'execution_authority': False,
-        'parameters': {key: {'value': value, 'status': 'CONFIRMED',
+    parameters = {key: {'value': value, 'status': 'CONFIRMED',
             'owner_quote': quote, 'date': '2026-11-28', 'source': 'owner decision'}
-            for key, (value, quote) in decisions.items()}}
+            for key, (value, quote) in decisions.items()}
+    parameters['review_gate'] = {
+        'value': {'findings_required': True, 'minimum_mark': 9,
+                  'exception_mark': 8, 'maximum_exceptions': 1,
+                  'exception_requires_no_open_major': True},
+        'status': 'CONFIRMED', 'owner_quote': 'Yes, same 9+ rule',
+        'date': '2026-11-30', 'source': 'owner decision',
+        'replaces': 'findings-only gate; marks never gate'}
+    parameters['accepted_major_exemption'] = {
+        'value': 'ONLY_OPEN_FINDINGS_OWNER_ACCEPTED_MAJORS_WITH_BOUND_REASONS',
+        'status': 'CONFIRMED', 'owner_quote': 'Yes, accepted Major can pass',
+        'date': '2026-11-30', 'source': 'owner decision'}
+    return {'format': 'awf-spec-review-defaults-1', 'execution_authority': False,
+            'parameters': parameters}
 
 
 def specification_review_example(specification, mechanical, policy, rubric):
@@ -655,6 +667,12 @@ def generate(output_root, source_root=ROOT):
         draft = {"template_for": name, "status": "UNFILLED", "instructions": "Replace all draft values, extract record, then validate shape AND semantics. This wrapper cannot satisfy a runtime record schema.", "record": sample(schema, schemas)}
         if name in {"ticket-estimate", "token-forecast", "ticket-attribution-observation", "run-attribution", "usage-report"}:
             draft["instructions"] += " Usage metadata grants no authority; authenticate sources independently."
+        if name == "specification-review":
+            draft["instructions"] += (" Gate: no open Blocker; every Major fixed or owner-accepted with a recorded reason;"
+                " Minors do not block. Exempt criteria whose only open findings are owner-accepted Majors"
+                " with bound reasons; otherwise require 9+, except at most one 8"
+                " with no open Major. Retained owner-accepted Majors stay below 8."
+                " A failed gate at round three reports OWNER_DECISION_REQUIRED; never start an automatic fourth round.")
         if name == "doctor-output":
             draft["record"].update(warnings=[], next_action=None)
             for command, purpose in zip(draft["record"]["commands"],

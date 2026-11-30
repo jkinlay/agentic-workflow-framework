@@ -25,12 +25,13 @@ Record each finding's stable ID, criterion, severity, location, evidence
 (quotation or check reference), consequence and closure condition. Discard
 unsupported findings. Retain history and verify closures through specification
 changes or owner decisions; author explanations alone cannot close findings.
-The findings-only gate requires no open Blocker and every Major fixed or
-owner-accepted with reason. Mandatory boundaries cannot be waived.
+Gate: no open Blocker; Majors fixed or owner-accepted with bound reasons; Minors
+nonblocking. Exempt criteria whose only open findings are accepted Majors; others
+need 9+, allowing one 8 without an open Major. Mandatory boundaries cannot be waived.
 
 Use the [specification-review record](../templates/specification-review.yaml),
 binding document, mechanical output, profiles, evidence, history and reviewer
-identity. Report marks and previous marks under chapter 53; scores never gate.
+identity. Report marks and previous marks under chapter 53.
 Record unknown provenance as UNKNOWN. For A/B, at least one round needs a
 different model family or human; claim independence only with observed evidence.
 

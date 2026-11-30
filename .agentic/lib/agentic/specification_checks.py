@@ -253,16 +253,17 @@ def specification_strings(doc, prose):
 def stated_digest_errors(strings, inventory):
     """Bind textual digest claims to inventoried, recomputed subject bytes.
 
-    Bare canonical hash values are metadata, not free-text claims. Other hex
-    occurrences must state a subject and convention; unsupported claims refuse.
+    Only recomputed metadata hashes are exempt from free-text claims. Other
+    hex runs must state a supported subject and convention; unsupported claims refuse.
     """
     errors = []
-    hexadecimal = re.compile(r'\b[0-9a-fA-F]{64}\b')
+    hexadecimal = re.compile(r'(?<![0-9a-f])(?:0x)?[0-9a-f]{40,}(?![0-9a-f])', re.I)
+    metadata = re.compile(r'/(?:digests/[0-9]+|external_versions/[0-9]+/evidence)/sha256')
     claim = re.compile(
         r'`?(block-lf|raw)`?\s+`?sha-?256`?\s+of\s+`?([^\s`]+)`?'
-        r'\s+(?:is\s+|[:=]\s*)`?([0-9a-f]{64})`?\b', re.I)
+        r'\s+(?:is\s+|[:=]\s*)`?(?<![0-9a-f])(?:0x)?([0-9a-f]{64})(?![0-9a-f])`?', re.I)
     for location, value in strings:
-        if location != 'prose' and hexadecimal.fullmatch(value):
+        if metadata.fullmatch(location) and re.fullmatch(r'[0-9a-fA-F]{64}', value):
             continue
         matches = list(claim.finditer(value))
         for match in matches:

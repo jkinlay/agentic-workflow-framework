@@ -1,11 +1,11 @@
 # Specification review rubric
 
-AWF 1.9.7. This is the normative specification rubric. A specification may not
+AWF 1.9.7. Normative specification rubric. A specification may not
 redefine the gate. Existing AWF authority boundaries remain mandatory.
 
 ## Rules of use
 
-- U-1 Findings gate; scores summarise. Scores never determine passing.
+- U-1 Passing requires findings and marks gates below.
 - U-2 The author declares the profile; the critic checks it and may override an
   answer with recorded evidence.
 - U-3 N/A requires a reason and is allowed only for a profile-off module.
@@ -19,7 +19,7 @@ redefine the gate. Existing AWF authority boundaries remain mandatory.
 
 ## Profile
 
-Answer each question with a boolean and reason before review:
+Answer with booleans and reasons before review:
 
 | Question | Yes enables |
 | --- | --- |
@@ -31,7 +31,7 @@ Answer each question with a boolean and reason before review:
 
 ## Criteria
 
-Every review covers all twelve core criteria and every enabled module.
+Review all twelve core criteria and enabled modules.
 
 | ID | Criterion and required challenge |
 | --- | --- |
@@ -62,8 +62,8 @@ means a local, cheap fix. Failed or unverified mechanical checks seed C-04/C-11
 findings and must remain represented.
 Seeds default to Major; critics may choose Minor or Blocker only with a stated severity reason; Minors remain nonblocking.
 
-The gate passes with no open Blocker and every Major fixed or owner-accepted with
-a recorded reason. Minors do not block. Closure needs a specification change or
+The findings gate requires no open Blocker and every Major fixed or owner-accepted
+with a recorded reason. Minors do not block. Closure needs a specification change or
 owner decision, never the author's explanation alone. Mandatory boundaries cannot
 be waived. Retain findings and review history.
 
@@ -72,18 +72,21 @@ its findings. Anchors: 2 absent/contradicted; 5 present but requires guessing;
 8 actionable, remaining findings Minor; 10 no findings and clean mechanical
 checks. An open Major/Blocker forbids 8+. Retained owner-accepted Majors also stay
 below 8. Ten requires no findings for that criterion and all checks clean.
-Show previous marks; first review uses null with FIRST_REVIEW. Marks never gate.
+Show previous marks; first review uses null with FIRST_REVIEW. Exempt criteria
+whose only open findings are owner-accepted Majors with bound reasons; other
+applicable criteria need 9+, allowing one 8 with no open Major.
 
 ## Confirmed owner values
 
-Confirmed 28 November 2026: different model family or human in at least one round
-before acceptance when A/B is enabled; report marks; findings-only gate above;
-shipped offline checker with attached output; at most three rounds, then the
-owner on failure. Unknown model family fails independence. Exact owner quotes
-are retained in [confirmed defaults](../defaults/specification-review-policy.json).
+Confirmed 28 November 2026: A/B requires a different model family or human before
+acceptance; report marks; original findings-only gate; shipped offline checker
+with attached output; three rounds, then owner on failure. Unknown family fails
+independence. Quotes: [confirmed defaults](../defaults/specification-review-policy.json).
+30 November 2026: "Yes, same 9+ rule" replaced the findings-only gate;
+"Yes, accepted Major can pass" added the exemption above. Three rounds remain.
 
-Use the [format](54-SPECIFICATION-FORMAT.md) and generated review template.
-`check_specification.py validate-review` recomputes the gate and validates records;
-it grants nothing (`execution_authority: false`). In 1.9.7 acceptance is still the
-reviewer's and owner's step; automatic acceptance wiring comes later. A failed
-gate at round three reports OWNER_DECISION_REQUIRED, never an automatic fourth round.
+Use [format](54-SPECIFICATION-FORMAT.md) and review template.
+`check_specification.py validate-review` recomputes the gate and validates records,
+with `execution_authority: false`. In 1.9.7 the reviewer and owner accept manually;
+automatic acceptance wiring comes later. Round-three failure reports
+OWNER_DECISION_REQUIRED, never an automatic fourth round.
