@@ -129,6 +129,8 @@ class PlanWriteTests(unittest.TestCase):
 
     def request(self, port):
         common = dict(operation_id=port, plan_id='approved-plan-digest', project_id='project-1')
+        if port in ('create_epic', 'create_plan_ticket', 'create_release', 'link_issues'):
+            common['plan_item_id'] = port + '-item'
         if port in ('create_epic', 'create_plan_ticket'):
             common.update(summary='Synthetic', description='Demo checks', team='Generic team',
                 start_date='2026-11-30', due_date='2026-12-13', story_points=5, labels=['admitted'])
@@ -221,7 +223,9 @@ class PlanWriteTests(unittest.TestCase):
                 records = [json.loads(p.read_text()) for p in Path(config['codex']['run_record_directory']).glob('plan-write-*.json')]
                 self.assertTrue(any(r.get('status') == 'STOPPED' and 'actor' in r and 'observed_at' in r for r in records))
                 if port in ('create_epic', 'create_plan_ticket', 'link_issues', 'assign_to_sprint'):
-                    self.assertTrue(any(r.get('status') == 'STOPPED' and r['observed_at'] == '2026-11-30T00:00:00Z' for r in records))
+                    self.assertTrue(any(r.get('status') == 'STOPPED' and r['jira_updated_at'] == '2026-11-30T00:00:00Z' for r in records))
+                self.assertTrue(all(r['observed_at'] == FakeClock().now()
+                                    for r in records if r.get('status') == 'STOPPED'))
 
     def test_other_project_disabled_and_missing_mapping_make_no_request(self):
         for port in PORTS:

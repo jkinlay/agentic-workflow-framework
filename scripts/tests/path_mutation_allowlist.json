@@ -4248,7 +4248,7 @@
   {
     "path": ".agentic/lib/agentic/jira_plan_writes.py",
     "context": "execute",
-    "line": 132,
+    "line": 160,
     "call": "pattern.replace('{start_date}', '')",
     "fingerprint": "dd57aca0b8f9ea3c92ae2bfddefdc2eaa97ff9031c9d977c822af3e8982c9e3d",
     "object": "string template replacement",
@@ -4259,7 +4259,7 @@
   {
     "path": ".agentic/lib/agentic/jira_plan_writes.py",
     "context": "execute",
-    "line": 132,
+    "line": 160,
     "call": "pattern.replace('{start_date}', '')",
     "fingerprint": "dd57aca0b8f9ea3c92ae2bfddefdc2eaa97ff9031c9d977c822af3e8982c9e3d",
     "object": "string template replacement",
@@ -4270,18 +4270,18 @@
   {
     "path": ".agentic/lib/agentic/jira_plan_writes.py",
     "context": "retain",
-    "line": 223,
-    "call": "os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 384)",
-    "fingerprint": "a315b9582033dbe8f7b36b6ea5d1aa4c0dedc05746ec02702ac51267667dfc32",
-    "object": "controller-owned durable plan intent",
+    "line": 274,
+    "call": "os.open(destination, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 384)",
+    "fingerprint": "1713daabb335ba35a4ed4831aa11f3c193fdfe1b41d71082c6c58fe30bc6dcf6",
+    "object": "controller-owned durable plan-item and operation intents",
     "created_by_us": true,
     "disposition": "SAFE-UNDER-BOUNDARY",
-    "justification": "Exclusively creates one hashed operation intent in the configured external controller record directory before POST; existing intent refuses replay."
+    "justification": "Exclusively creates plan-item and operation intents in the configured external controller record directory before POST; existing fences refuse replay, and only successfully created records are updated."
   },
   {
     "path": ".agentic/lib/agentic/jira_plan_writes.py",
     "context": "execute",
-    "line": 346,
+    "line": 420,
     "call": "settings['sprint_name_pattern'].replace('{start_date}', start.isoformat())",
     "fingerprint": "4657156d4a7cb269239b2750d32e3b0a316efd768d942e72111ff19715d6838b",
     "object": "string template replacement",

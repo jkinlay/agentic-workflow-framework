@@ -6,6 +6,7 @@ across restarts; uncertain outcomes require independent reconciliation.
 """
 from copy import deepcopy
 from datetime import date, timedelta
+from html import unescape
 import os
 import re
 from urllib.parse import quote
@@ -47,6 +48,31 @@ def sprint_matches(observed, expected, names):
     return True
 
 
+def description_text(value):
+    """Compare textual content across Markdown and Jira document rendering."""
+    def content_text(node):
+        if isinstance(node, str):
+            return node
+        require(isinstance(node, dict), 'Description text is unavailable')
+        if node.get('type') == 'text':
+            return node.get('text')
+        if node.get('type') == 'hardBreak':
+            return ' '
+        children = node.get('content')
+        require(isinstance(children, list), 'Description text is unavailable')
+        separator = '' if node.get('type') in ('paragraph', 'heading') else ' '
+        return separator.join(content_text(child) for child in children)
+    value = content_text(value)
+    require(isinstance(value, str), 'Description text is unavailable')
+    value = unescape(value)
+    value = re.sub(r'(?m)^\s*(?:#{1,6}\s+|[-+*]\s+|\d+[.)]\s+|>\s*)', '', value)
+    value = re.sub(r'(?m)^\s*```[^\n]*$', '', value)
+    value = re.sub(r'!?\[([^\]]+)\]\([^\n)]*\)', r'\1', value)
+    value = re.sub(r'(\*\*|__|~~|`)', '', value)
+    value = re.sub(r'(?<!\w)[*_](\S(?:.*?\S)?)[*_](?!\w)', r'\1', value)
+    return ' '.join(value.split())
+
+
 def build_plan_write_ports(jira, record_dir, scope_config, provider_identity,
                            api, observe_issue_policy, read_record, write_record, clock):
     """Bind only trusted adapter dependencies; no caller-provided transports."""
@@ -54,11 +80,11 @@ def build_plan_write_ports(jira, record_dir, scope_config, provider_identity,
              'ensure_next_sprint', 'assign_to_sprint')
     envelope = {'operation_id', 'plan_id', 'project_id'}
     shapes = {
-        'create_epic': {'summary', 'description', 'team', 'start_date', 'due_date', 'story_points', 'labels'},
+        'create_epic': {'plan_item_id', 'summary', 'description', 'team', 'start_date', 'due_date', 'story_points', 'labels'},
         'create_plan_ticket': {'summary', 'description', 'team', 'start_date', 'due_date', 'story_points',
-                               'labels', 'issue_type', 'priority', 'parent_epic', 'fix_version'},
-        'create_release': {'name', 'start_date', 'release_date'},
-        'link_issues': {'source', 'target', 'relationship'},
+                               'plan_item_id', 'labels', 'issue_type', 'priority', 'parent_epic', 'fix_version'},
+        'create_release': {'plan_item_id', 'name', 'start_date', 'release_date'},
+        'link_issues': {'plan_item_id', 'source', 'target', 'relationship'},
         'ensure_next_sprint': set(),
         'assign_to_sprint': {'issue', 'creation_operation_id', 'sprint_id'},
     }
@@ -115,6 +141,8 @@ def build_plan_write_ports(jira, record_dir, scope_config, provider_identity,
         require(isinstance(request, dict) and set(request) == envelope | shapes[kind], 'Invalid plan write request')
         for name in envelope:
             text(request[name], name)
+        if 'plan_item_id' in request:
+            text(request['plan_item_id'], 'Plan item ID')
         policy = scope_config()
         require(jira['enabled'] is True and policy['jira']['enabled'] is True, 'JIRA_DISABLED')
         require(request['project_id'] == jira['provider_project_id'] == policy['jira']['provider_project_id']
@@ -181,6 +209,15 @@ def build_plan_write_ports(jira, record_dir, scope_config, provider_identity,
             require(not (record_dir / ('ticket-create-' + record_digest(request['operation_id']) + '.json')).exists(),
                     'Plan write retry differs from retained intent for legacy ticket creation')
         digest = fingerprint('jira-plan-write', dict(kind=kind, request=request, settings=settings, policy=policy))
+        item_path, item_digest = None, None
+        if 'plan_item_id' in request:
+            item_path = record_dir / ('plan-write-item-' + fingerprint('jira-plan-item',
+                dict(plan_id=request['plan_id'], item_id=request['plan_item_id'])) + '.json')
+            intent = {k: v for k, v in request.items() if k != 'operation_id'}
+            if kind == 'link_issues' and intent['relationship'] == 'is blocked by':
+                intent.update(source=request['target'], target=request['source'], relationship='blocks')
+            item_digest = fingerprint('jira-plan-item-intent', dict(kind=kind, request=intent,
+                                                                   settings=settings, policy=policy))
         if path.exists():
             old = read_record(path)
             require(old['request_digest'] == digest, 'Plan write retry differs from retained intent')
@@ -190,20 +227,33 @@ def build_plan_write_ports(jira, record_dir, scope_config, provider_identity,
             prior = read_record(other)
             require(prior['status'] == 'OBSERVED',
                     'Plan writes stopped after unknown outcome; reconcile without another POST')
+        reuse = None
+        if item_path is not None and item_path.exists():
+            prior = read_record(item_path)
+            require(prior['item_digest'] == item_digest, 'Plan item differs from retained intent')
+            reuse = prior['response']
         # Project resources have no issue selectors: only whole-project scope
         # admits them. Candidate-supplied labels cannot admit a board/version.
         if kind in ('create_release', 'ensure_next_sprint'):
             scope(policy)
         elif kind == 'create_epic':
             scope(policy, labels=request['labels'])
-        require_jira_write_identity(policy, provider_identity())
         retained = dict(kind=kind, plan_id=request['plan_id'], request_digest=digest,
                         request=deepcopy(request), status='INTENT')
+        if item_path is not None:
+            retained.update(plan_item_id=request['plan_item_id'], item_digest=item_digest)
+        record_paths = (path,) if item_path is None or reuse is not None else (item_path, path)
+        created_paths = []
         fenced = False
         observations = []
 
         def read_issue(issue):
             value = issue_read(issue)
+            # Jira number fields may return 5.0 for an integer estimate. The
+            # controller's canonical records support integer JSON numbers only.
+            points = value['fields'].get(mappings['story_points'])
+            if type(points) is float:
+                value['fields'][mappings['story_points']] = int(points) if points.is_integer() else str(points)
             observations.append(value)
             return value
 
@@ -220,12 +270,14 @@ def build_plan_write_ports(jira, record_dir, scope_config, provider_identity,
         def retain():
             nonlocal fenced
             try:
-                fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-                with os.fdopen(fd, 'wb') as stream:
-                    stream.write(canonical(retained) + b'\n')
-                    stream.flush()
-                    os.fsync(stream.fileno())
-                fenced = True
+                for destination in record_paths:
+                    fd = os.open(destination, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+                    fenced = True
+                    created_paths.append(destination)
+                    with os.fdopen(fd, 'wb') as stream:
+                        stream.write(canonical(retained) + b'\n')
+                        stream.flush()
+                        os.fsync(stream.fileno())
             except FileExistsError:
                 raise ValidationError('Plan write intent already exists; reconcile without another POST') from None
 
@@ -233,15 +285,20 @@ def build_plan_write_ports(jira, record_dir, scope_config, provider_identity,
             retain()
             response = api('POST', url, body)
             retained.update(status='CREATED', response=response)
-            write_record(path, retained)
+            for destination in created_paths:
+                write_record(destination, retained)
             return response
 
         def observed_reuse(value):
             retain()
             return value
 
+        if reuse is None:
+            require_jira_write_identity(policy, provider_identity())
         try:
-            if fields is not None:
+            if reuse is not None:
+                result = observed_reuse(reuse)
+            elif fields is not None:
                 if kind == 'create_plan_ticket':
                     parent = read_issue(request['parent_epic'])
                     require(parent['fields'].get('issuetype', {}).get('name', '').casefold() == 'epic'
@@ -258,7 +315,18 @@ def build_plan_write_ports(jira, record_dir, scope_config, provider_identity,
                 # identity fields, not provider-owned display metadata.
                 for name, expected in fields.items():
                     found = actual.get(name)
-                    if isinstance(expected, dict):
+                    if name == 'description':
+                        require(description_text(found) == description_text(request['description']),
+                                'Created issue description differs')
+                    elif name == 'labels':
+                        require(isinstance(found, list) and all(isinstance(v, str) for v in found)
+                                and set(found) == set(expected), 'Created issue labels differ')
+                    elif name == mappings['team']:
+                        require((found.get('id') if isinstance(found, dict) else found) == expected,
+                                'Created issue team differs')
+                    elif name == mappings['story_points']:
+                        require(type(found) is int and found == expected, 'Created issue story points differ')
+                    elif isinstance(expected, dict):
                         require(isinstance(found, dict) and all(found.get(k) == v for k, v in expected.items()),
                                 'Created issue fields differ')
                     elif name == 'fixVersions':
@@ -275,13 +343,19 @@ def build_plan_write_ports(jira, record_dir, scope_config, provider_identity,
                 require(len(matches) <= 1, 'Release name is ambiguous')
                 expected = dict(name=request['name'], startDate=request['start_date'], releaseDate=request['release_date'])
                 if matches:
+                    require(not matches[0].get('released') and not matches[0].get('archived'),
+                            'Release is released or archived; cannot reuse as a new milestone')
                     require(all(matches[0].get(k) == v for k, v in expected.items()), 'Release name exists with different dates')
                     retain()
                     result = read_version(text(matches[0].get('id'), 'Version ID'))
+                    require(not result.get('released') and not result.get('archived'),
+                            'Release is released or archived; cannot reuse as a new milestone')
                     require(all(result.get(k) == v for k, v in expected.items()), 'Release reuse readback differs')
                 else:
                     response = post('/rest/api/3/version', dict(expected, project=jira['provider_project_id']))
                     result = read_version(text(response.get('id'), 'Version ID'))
+                    require(not result.get('released') and not result.get('archived'),
+                            'Release is released or archived; cannot use as a new milestone')
                     require(all(result.get(k) == v for k, v in expected.items()), 'Release readback differs')
             elif kind == 'link_issues':
                 source, target = request['source'], request['target']
@@ -395,7 +469,8 @@ def build_plan_write_ports(jira, record_dir, scope_config, provider_identity,
                             and any(v['id'] == sprint['id'] for v in memberships(result)), 'Sprint assignment readback differs')
                     admitted_issue(request['issue'], policy, 'LEAF')
             retained.update(status='OBSERVED', response=result, observed_at=clock())
-            write_record(path, retained)
+            for destination in created_paths:
+                write_record(destination, retained)
             return deepcopy(result)
         except Exception:
             if fenced:
@@ -404,9 +479,10 @@ def build_plan_write_ports(jira, record_dir, scope_config, provider_identity,
                 last = observations[-1] if observations else {}
                 data = last.get('fields', {})
                 retained.update(status='STOPPED', actor=data.get('updatedBy', {}).get('accountId'),
-                                observed_at=data.get('updated'), read_back=last or None,
+                                observed_at=clock(), jira_updated_at=data.get('updated'), read_back=last or None,
                                 reason='suspected external automation conflict; outcome unknown or readback mismatch')
-                write_record(path, retained)
+                for destination in created_paths:
+                    write_record(destination, retained)
                 raise ValidationError('Plan write stopped: suspected external automation conflict; outcome unknown or readback mismatch; never reissue') from None
             raise
 
