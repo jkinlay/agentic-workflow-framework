@@ -143,7 +143,7 @@ class ShardTests(unittest.TestCase):
             self.assertEqual(expected_shards, [index for index, paths in allocation[suite].items()
                                        if path in paths], path)
         path = 'scripts/tests/test_installed_adopter_configuration.py'
-        self.assertEqual((9, 8), runner.SPLIT_MODULES[path][0])
+        self.assertEqual((9, 8), runner.WINDOWS_CASE_SPLITS[path][0])
         real = Path(__file__).resolve().parents[2] / path
         tree = ast.parse(real.read_text(encoding='utf-8'))
         names = [item.name for node in tree.body if isinstance(node, ast.ClassDef)
@@ -213,7 +213,7 @@ class ShardTests(unittest.TestCase):
 
     def test_upgrade_matrix_is_split_into_shards_one_and_eight_only(self):
         split = self.write(ROOTS[0], 'test_upgrade_matrix.py', PASSING)
-        self.assertEqual({split, 'scripts/tests/test_installed_adopter_configuration.py'}, set(runner.SPLIT_MODULES))
+        self.assertEqual({split}, set(runner.SPLIT_MODULES))
         self.assertEqual((1, 8), runner.SPLIT_MODULES[split][0])
         for suite in ROOTS:
             for index in range(40):
