@@ -133,6 +133,8 @@ def main(argv=None, default_root=None):
     parser = argparse.ArgumentParser(description=f"Agentic Workflow {VERSION} offline evidence tools; native streams use the host's delegation tools and PR automation uses review_loop.py")
     parser.add_argument("--root", type=Path, default=default_root or Path.cwd())
     sub = parser.add_subparsers(dest="command", required=True)
+    from .jira_plan_commands import register_commands
+    register_commands(sub)
     sub.add_parser("verify-installation")
     reporting_parser = sub.add_parser('reporting-status', help='Read effective reporting settings, channel delivery and coverage; no providers or writes')
     reporting_parser.add_argument('--state', type=Path, required=True)
@@ -277,6 +279,9 @@ def main(argv=None, default_root=None):
     visibility = []
     try:
         root = args.root.absolute()
+        if args.command == 'jira-plan':
+            from .jira_plan_commands import run_command
+            return run_command(args)
         if args.command in {'verify-installation', 'verify-authorization', 'validate-config', 'doctor'}:
             from .shared_owner_policy import shared_owner_warnings
             try:
