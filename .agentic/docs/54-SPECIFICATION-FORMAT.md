@@ -46,6 +46,7 @@ The machine object contains:
   `block-lf` subjects are `#NAME`, hashing exact UTF-8 LF payload bytes including
   the terminal newline. Specification/self-covering blocks are prohibited;
   digest declarations cannot form dependency cycles.
+  Only SHA-256 hex claims (plain or 0x-prefixed) are supported; other digest notations are refused.
 - `external_versions`: locator/version and nullable supplied evidence
   path/version/SHA-256. Offline upstream existence is always UNVERIFIED, even
   when supplied bytes match. Empty inventory makes no external claim.

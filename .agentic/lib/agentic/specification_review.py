@@ -261,7 +261,8 @@ def validate_review(root, spec, mechanical, review, previous=None):
 
             rounds = record['rounds']
             require([r['round'] for r in rounds] == list(range(1, record['round'] + 1)), 'SR-ROUND-HISTORY')
-            if applicable & {'A', 'B'}:
+            if any(profile[q]['enabled'] for profile in (doc['profile'], record['effective_profile'])
+                   for q in ('P-1', 'P-2')):
                 author_family = record['author']['family'].strip().casefold()
                 def identified(reviewer):
                     fields = ('model', 'session', 'run')

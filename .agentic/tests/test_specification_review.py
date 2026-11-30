@@ -32,6 +32,26 @@ def identity(family='synthetic-family', kind='MODEL'):
 
 
 class SpecificationReviewTests(unittest.TestCase):
+    def test_profile_override_cannot_remove_declared_independence(self):
+        original = self.spec
+        for module in 'AB':
+            with self.subTest(module=module):
+                self.spec = original
+                self.enable(module)
+                self.assertIn('SR-INDEPENDENCE', self.assert_invalid()['errors'])
+                question = f'P-{ord(module) - ord("A") + 1}'
+                self.record['effective_profile'][question]['enabled'] = False
+                self.record['overrides'] = [dict(question=question, reason='critic judgement', evidence=['#scope'])]
+                for row in self.record['coverage']:
+                    if row['criterion'] == module:
+                        row['status'] = 'N/A'
+                self.record['scorecard'] = [m for m in self.record['scorecard'] if m['criterion'] != module]
+                self.assertIn('SR-INDEPENDENCE', self.assert_invalid()['errors'])
+                self.record['rounds'][0]['reviewer']['family'] = 'other-synthetic-family'
+                self.assertEqual(0, self.run_review()[1])
+                self.record['rounds'][0]['reviewer']['family'] = 'UNKNOWN'
+                self.assertIn('SR-UNKNOWN-FAMILY', self.assert_invalid()['errors'])
+
     def test_canonical_broken_links_and_digest_claims_cannot_pass_clean_review(self):
         original = self.spec
         fields = [('tests', 'expectation'), ('requirements', 'statement'),

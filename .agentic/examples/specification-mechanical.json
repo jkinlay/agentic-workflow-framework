@@ -5,7 +5,7 @@
   "policy_identity": "CORE_CHECK_ONLY",
   "checker": {
     "id": "awf-spec-check-1",
-    "sha256": "263014a372ff81a64700efeeade8959b7422bfafd60df45c97d4369e5c48d134",
+    "sha256": "5c702db95a9015e527d42b25c54b46640b48bb5c11440f8e5b37a810d8d1df67",
     "document_schema_sha256": "a9c4b46d9713c13781b0d3ed571570b1fd19966a5a5fab446c09b28fcdc9dcbb",
     "report_schema_sha256": "130bf55732b57d076a3aebac8b1d9d2fe85f0d53d552dc9316f19fe6e140c30e"
   },

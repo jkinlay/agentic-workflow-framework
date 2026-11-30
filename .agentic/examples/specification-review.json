@@ -60,7 +60,7 @@
     "policy_identity": "CORE_CHECK_ONLY",
     "checker": {
       "id": "awf-spec-check-1",
-      "sha256": "263014a372ff81a64700efeeade8959b7422bfafd60df45c97d4369e5c48d134",
+      "sha256": "5c702db95a9015e527d42b25c54b46640b48bb5c11440f8e5b37a810d8d1df67",
       "document_schema_sha256": "a9c4b46d9713c13781b0d3ed571570b1fd19966a5a5fab446c09b28fcdc9dcbb",
       "report_schema_sha256": "130bf55732b57d076a3aebac8b1d9d2fe85f0d53d552dc9316f19fe6e140c30e"
     },
@@ -159,7 +159,7 @@
     },
     "external_versions": []
   },
-  "mechanical_sha256": "7c6c566609ca80e4a9661a870df76f980866e8314ff8cb07ff4272974778fe23",
+  "mechanical_sha256": "de6f20d16c068980a1b1b0d123f9ba58cc6009a0f88824a353718033b0a72aa0",
   "author": {
     "kind": "HUMAN",
     "family": "UNKNOWN",

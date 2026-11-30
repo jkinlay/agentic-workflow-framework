@@ -71,7 +71,7 @@ The machine manifest excludes itself and this human-readable file to avoid recur
 | `.agentic/docs/49-AWF54-R2-W1-W2-INTERFACE.md` | `68442e9468d629752ffee05da17eb2393a36b28504db646b0a94c04153b6e3dd` |
 | `.agentic/docs/52-ADOPTION-REPAIRS.md` | `15bf4d36f6b2b64b32dc2bdd7f4c969e3a501e52e07dab46bcc85122bab60d91` |
 | `.agentic/docs/53-SPECIFICATION-REVIEW.md` | `3570b9ed76897d36cc8b7a4528509c2215261bc3b2428a57f1fea02e24722ac6` |
-| `.agentic/docs/54-SPECIFICATION-FORMAT.md` | `3e48648770df70f431998a8687baf62d02a8565fe87fd6e26a3108a02cce0557` |
+| `.agentic/docs/54-SPECIFICATION-FORMAT.md` | `aa8d8635540024ec30a843101a3a90be52b39201677c8e2cd8d2636cca5796fc` |
 | `.agentic/docs/JIRA-WRITE-SCOPE.md` | `0e613dab6288b420210b87d088d38dbebc9a5d43faaa4640d703952a045193f9` |
 | `.agentic/docs/REFERENCE-JIRA-ADAPTER.md` | `6f26fd81e5525178084e22995863f61579a0ed4d960ca5ef28d488e2bca70e9a` |
 | `.agentic/docs/REPORTING-196.md` | `5f6f2f2ee0751e2efa5c49c5c781e28eb60e4f4283e8fb33786cb115832f2696` |
@@ -95,8 +95,8 @@ The machine manifest excludes itself and this human-readable file to avoid recur
 | `.agentic/examples/routine-action.json` | `00c033591b9928c565d6a419cf882219fad0d3ada1c0091a78759e3924dd6336` |
 | `.agentic/examples/routing-capabilities.json` | `bc0aa58bfbadfaf709eb98914232cbe36467308f85635abf0ac8e76e999efade` |
 | `.agentic/examples/routing-request.json` | `961cd9c8a0850d69bd75e38343d3962f511b6f135f35e83aa0e3d44dd6323a0e` |
-| `.agentic/examples/specification-mechanical.json` | `7c6c566609ca80e4a9661a870df76f980866e8314ff8cb07ff4272974778fe23` |
-| `.agentic/examples/specification-review.json` | `da73aa5cf14398f5211dcc70bd409f172015a1cf65dd453a07fc44aea17e03a1` |
+| `.agentic/examples/specification-mechanical.json` | `de6f20d16c068980a1b1b0d123f9ba58cc6009a0f88824a353718033b0a72aa0` |
+| `.agentic/examples/specification-review.json` | `5acab3fc7f03afdeb243b5adebe39114b33e77bc8c3d32f2d4dd29eed666c0e9` |
 | `.agentic/examples/specification.md` | `985d9e64067f67edd4cca49d7c7bfefeedbaa64b3283c6777497f9ed45342fad` |
 | `.agentic/examples/status-report.json` | `f29307d27985e040a9d4dc017cba0789a35199d4dfcf424844c9e78c83149b8c` |
 | `.agentic/examples/stream-input.json` | `37097f3c73d5de9941dbd049fa29c7e9f659b7fb02b882b2978916f7d3c9cc33` |
@@ -216,8 +216,8 @@ The machine manifest excludes itself and this human-readable file to avoid recur
 | `.agentic/lib/agentic/safeio.py` | `686f09d2bbd8e1f9d54a9fedd8246ee88913befbb46b15a8051d22389427b313` |
 | `.agentic/lib/agentic/self_test_shards.py` | `87c3976c4ff0619a169960dc600ae3de2c7ad2c3d48cef527afba88e6b51bd3b` |
 | `.agentic/lib/agentic/shared_owner_policy.py` | `836edfd5c4f0f2adf2fa013fcc4b54a041a1b5be547a74f077450b495776a417` |
-| `.agentic/lib/agentic/specification_checks.py` | `263014a372ff81a64700efeeade8959b7422bfafd60df45c97d4369e5c48d134` |
-| `.agentic/lib/agentic/specification_review.py` | `b1e2eefa3ad4c6fd837df89bb4cf0afe6149f8faa55a01d7ba1fa209b8d7ee0c` |
+| `.agentic/lib/agentic/specification_checks.py` | `5c702db95a9015e527d42b25c54b46640b48bb5c11440f8e5b37a810d8d1df67` |
+| `.agentic/lib/agentic/specification_review.py` | `afd78eafa15901b057ad498acdfd01d516f57aee4dbd0685a454b806717c5449` |
 | `.agentic/lib/agentic/status_report.py` | `e1125f60932ecfbcec14417c10b89049c480f97b8d5d70b3b1902db4f2a08b22` |
 | `.agentic/lib/agentic/status_report_store.py` | `5d34fa6d9dc356650dd6c16753edccf05018e87b2c78efd99984563f4861c7f4` |
 | `.agentic/lib/agentic/store.py` | `9b2af868fa3bad2b8b45118dff58b200b406d59fa07f6b6e91aee0a2db71f6d7` |
@@ -696,8 +696,8 @@ The machine manifest excludes itself and this human-readable file to avoid recur
 | `.agentic/tests/test_safeio_windows_errors.py` | `e497029ec9a4a339995425a988c5a9b81ebeea2d5b24209f9c5845af02a0690c` |
 | `.agentic/tests/test_shipped_defaults.py` | `1a34ced93d130c40a252bb920da46022d5903561f577638355cd03425d3d9f3d` |
 | `.agentic/tests/test_source_only.py` | `4dd1a4cb5d590c738c81590a765e76c1fb16c415fb65034dd6bd078dbf559e98` |
-| `.agentic/tests/test_specification_checks.py` | `3cac3eb810573101935462a113b8ee3c540a2d7423d8afd6810fc436275377b6` |
-| `.agentic/tests/test_specification_review.py` | `e6c4f38eabb7d3f2c5ca813f987234748fb43d803a9967338aea1422227f8fab` |
+| `.agentic/tests/test_specification_checks.py` | `b57c6de06bcbf99fd474dba299e097495e8ffecf17efd7cc6c32d083b6a81f99` |
+| `.agentic/tests/test_specification_review.py` | `d2073c8c7375ad9cf5adb6b071cf250f7b8c01ef968e3b85659b17a777af7878` |
 | `.agentic/tests/test_status_report.py` | `f5e6b0621fe015fa51e633c972fcf84fa11ac194b963897f112c317970528276` |
 | `.agentic/tests/test_status_report_contract_boundaries.py` | `8d8016c487815689dadf269278bd0c243519bd6296e31ef846601ee94a74e227` |
 | `.agentic/tests/test_store_planning_history.py` | `b56c97f44efc4928bfca884eef39e588363bd36eeb2712bd78632370e8dae5f1` |
