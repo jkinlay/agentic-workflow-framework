@@ -146,7 +146,9 @@ def attributed_report(rows, tickets, attributions=(), forecasts=(), *, project_i
     # ticket membership any consumption. A ticket can contribute different runs
     # to different Epics; ticket forecasts still use their original membership.
     epic_ids = {group['id'] for group in result['epics']} | set(original_epics) | set(epic_runs)
-    attributed_epics = set(original_epics) | set(epic_runs)
+    # Forecast-only memberships remain visible for comparisons, but do not
+    # create actual-usage entities or unknown actual-membership buckets.
+    attributed_epics = set(epic_runs)
     ticket_scope = {ticket['ticket_id']: ticket for ticket in tickets}
     result['epics'] = []
     for epic in sorted(epic_ids, key=lambda value: (value is not None, value or '')):
@@ -206,7 +208,8 @@ def attributed_report(rows, tickets, attributions=(), forecasts=(), *, project_i
             group['baseline_comparison'] = deepcopy(group['baseline_forecast']['completed_comparison'])
             groups.append(group)
         result[level] = groups
-        result['entity_averages'][level] = _attribution_average(groups)
+        result['entity_averages'][level] = _attribution_average(
+            [group for group in groups if group['ticket_ids']])
     result.update(format='awf-attributed-usage-report-1', visibility='TEAM; Jira display names only',
                   forecast_attribution_basis='ORIGINAL_FORECAST_MEMBERSHIP; operational usage is RUN_START_OBSERVATION',
                   unattributed_run_count=missing)
