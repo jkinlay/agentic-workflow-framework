@@ -4,19 +4,24 @@ The caller supplies the real slice-2 verifier's opaque result and trusted time.
 This module never authenticates an owner, persists state, or accesses Jira. The
 ports own durable intent, read-back and no-reissue fencing, including after a
 process crash. Replaying completed operations retrieves their retained results.
+Sprint resolution now precedes Releases, Epics, tickets and every other write;
+Release conflict preflight reads precede Sprint resolution. Approved dates are
+checked before Sprint creation/reuse, in the configured site calendar.
 Unresolved write fields refuse before the first port call; estimates in working
 days are not story points and later Sprints cannot be inferred by these ports.
 """
 from copy import deepcopy
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from hashlib import sha256
 import json
 import re
+import time
 from typing import Protocol
 
 from agentic import ValidationError
-from agentic.canonical import jira_timestamp
+from agentic.jira_plan_writes import (PlanWriteStopped, require_sprint_dates,
+                                     validate_write_request)
 
 
 class VerifiedApproval(Protocol):
@@ -82,8 +87,11 @@ def _compile(plan, config):
 
     def add(item, step, kind, **fields):
         identity = operation(item, step)
-        request = dict(operation_id=identity, plan_id=plan_id, project_id=project, **fields)
-        steps.append(dict(operation_id=identity, item_id=item, step=step, port=kind, request=request))
+        spec_item = json.dumps([item, step if step in ('release', 'demo', 'ensure') else 'issue'],
+                               separators=(',', ':'))
+        request = dict(operation_id=identity, plan_id=plan_id, project_id=project,
+            specification_sha256=plan['source_specification_sha256'], specification_item_id=spec_item, **fields)
+        steps.append(dict(operation_id=identity, item_id=item, step=step, port=kind, request=request, existing=None))
         return identity
 
     releases = {}
@@ -100,7 +108,9 @@ def _compile(plan, config):
             owners[key].append(row['id'])
         releases[row['id']] = add(row['id'], 'release', 'create_release',
             plan_item_id=operation(row['id'], 'release-item'), name=row['id'],
-            start_date=plan['next_sprint']['start_date'], release_date=row['release_date'])
+            start_date=plan['next_sprint']['start_date'], release_date=row['release_date'],
+            **({'existing_release_id': row['existing_release_id']} if row.get('existing_release_id') is not None else {}))
+        steps[-1]['existing'] = row.get('existing_release_id')
     _require(all(len(values) == 1 for values in owners.values()),
              'Every ticket needs an unambiguous milestone Release')
 
@@ -114,10 +124,10 @@ def _compile(plan, config):
 
     created_epics = {}
     for row in epics:
-        _require(not row.get('existing_epic_key'), 'Existing Epic reuse is not a creation operation')
         created_epics[row['id']] = add(row['id'], 'epic', 'create_epic',
             plan_item_id=operation(row['id'], 'epic-item'),
             **issue_fields(row, row['relative_size'], row.get('description', row['summary'])))
+        steps[-1]['existing'] = row.get('existing_epic_key')
 
     created_tickets = {}
     for row in tickets:
@@ -135,17 +145,26 @@ def _compile(plan, config):
             issue_type=row.get('issue_type', 'Task'), priority=row['priority'],
             parent_epic=_Ref(created_epics[row['epic']], 'key'),
             fix_version=_Ref(releases[owners[row['id']][0]], 'id'))
+        steps[-1]['existing'] = row.get('existing_issue_key')
     for row in tickets:
         for dependency in sorted(row['dependencies']):
             step = 'dependency:' + dependency
             add(row['id'], step, 'link_issues', plan_item_id=operation(row['id'], step + '-item'),
                 source=_Ref(created_tickets[dependency], 'key'),
                 target=_Ref(created_tickets[row['id']], 'key'), relationship='blocks')
-    sprint = add('next-sprint', 'ensure', 'ensure_next_sprint')
+    sprint = add('next-sprint', 'ensure', 'ensure_next_sprint',
+        start_date=plan['next_sprint']['start_date'], end_date=plan['next_sprint']['end_date'],
+        **({'existing_sprint_id': plan['next_sprint']['existing_sprint_id']}
+           if plan['next_sprint'].get('existing_sprint_id') is not None else {}))
+    steps[-1]['existing'] = plan['next_sprint'].get('existing_sprint_id')
+    steps.insert(0, steps.pop())
 
     def assign(item, creation):
+        origin = next(step for step in steps if step['operation_id'] == creation)
         add(item, 'sprint', 'assign_to_sprint', issue=_Ref(creation, 'key'),
-            creation_operation_id=creation, sprint_id=_Ref(sprint, 'id'))
+            creation_operation_id=creation, sprint_id=_Ref(sprint, 'id'),
+            **({'existing_issue_key': origin['existing']} if origin['existing'] is not None else {}))
+        steps[-1]['request']['specification_item_id'] = origin['request']['specification_item_id']
 
     for key in selected:
         assign(key, created_tickets[key])
@@ -160,13 +179,32 @@ def _compile(plan, config):
         creation = add(row['id'], 'demo', 'create_plan_ticket',
             plan_item_id=operation(row['id'], 'demo-item'),
             **issue_fields(fields, demo['story_points'], description),
-            issue_type='Story', priority=demo['priority'],
+            issue_type=demo.get('issue_type', 'Story'), priority=demo['priority'],
             parent_epic=_Ref(created_epics[demo['epic']], 'key'), fix_version=_Ref(releases[row['id']], 'id'))
+        _require(demo.get('issue_type', 'Story') == 'Story', 'Milestone demo must be a Story')
+        steps[-1]['existing'] = demo.get('existing_issue_key')
         assign(row['id'], creation)
         for dependency in sorted(row['required_ticket_ids']):
             step = 'demo-dependency:' + dependency
             add(row['id'], step, 'link_issues', plan_item_id=operation(row['id'], step + '-item'),
                 source=_Ref(created_tickets[dependency], 'key'), target=_Ref(creation, 'key'), relationship='blocks')
+    # Reference values are not yet observed. Validate with canonical typed
+    # placeholders, preserving distinct reference identities (including links).
+    refs = {}
+    origins = {step['operation_id']: step for step in steps}
+    for step in steps:
+        request = {}
+        for name, value in step['request'].items():
+            if isinstance(value, _Ref):
+                token = (value.operation, value.field)
+                refs.setdefault(token, len(refs) + 1)
+                existing = origins[value.operation]['existing']
+                value = existing if existing is not None else (
+                    project_key + '-' + str(refs[token]) if value.field == 'key'
+                    else refs[token] if name == 'sprint_id' else str(refs[token]))
+            request[name] = value
+        validate_write_request(step['port'], request, config['jira'])
+        step['validation_request'] = request
     return steps
 
 
@@ -174,10 +212,18 @@ def apply_plan(plan, verified_approval: VerifiedApproval, ports, config, now):
     """Return observed operations, the stopped operation and unattempted tail.
 
     Admission errors raise ValidationError without calling any port. Exceptions
-    from a port stop the plan; they are never retried here. A stopped operation
-    may have written: its external outcome stays unknown, never claimed unwritten.
+    from a port stop the plan; they are never retried here. Reports distinguish
+    pre-request refusal, observed mismatch and unknown external outcome.
     Process termination propagates; restart with the same durable port store.
     """
+    started = time.monotonic()
+    admitted_now = _time(now() if callable(now) else now)
+
+    def check_approval():
+        current = _time(now()) if callable(now) else admitted_now + timedelta(seconds=time.monotonic() - started)
+        if current >= _time(verified_approval.expires_at):
+            raise PlanWriteStopped('VALIDATION_REFUSED', 'Approval expired')
+
     try:
         plan, config = deepcopy(plan), deepcopy(config)
         _require(isinstance(plan, dict) and plan.get('format') == 'awf-jira-plan-1'
@@ -191,20 +237,23 @@ def apply_plan(plan, verified_approval: VerifiedApproval, ports, config, now):
                  and _hash(verified_approval.specification_sha256)
                  and verified_approval.specification_sha256 == plan['source_specification_sha256']
                  and _hash(verified_approval.review_sha256), 'Approval digest binding differs')
-        _require(_time(now) < _time(verified_approval.expires_at), 'Approval expired')
+        check_approval()
         _require(plan['configuration_sha256'] == _digest(config), 'Plan configuration binding differs')
         enabled = config['jira']['enabled']
         _require(type(enabled) is bool, 'Explicit Jira enabled setting required')
         if not enabled:
             return dict(status='LOCAL_PROVISIONAL', plan_sha256=bound, written=[], stopped=[],
-                        not_attempted=[], provisional_records=plan)
+                        not_attempted=[], replayed=[], adopted=[], observed=[], provisional_records=plan)
         steps = _compile(plan, config)
         _require(all(callable(ports.get(step['port'])) for step in steps), 'Required plan port unavailable')
+        _require(callable(ports.get('prepare_plan_apply')) and callable(ports.get('check_plan_releases')),
+                 'Governed plan admission ports required')
+        adopted = ports['prepare_plan_apply'](steps)
     except (KeyError, TypeError, ValueError, AttributeError, OverflowError) as exc:
         raise ValidationError('Plan apply admission refused: ' + str(exc)) from None
 
     results = {}
-    report = dict(status='APPLIED', plan_sha256=bound, written=[], stopped=[], not_attempted=[])
+    report = dict(status='APPLIED', plan_sha256=bound, written=[], replayed=[], adopted=[], observed=[], stopped=[], not_attempted=[])
 
     def resolve(value):
         if isinstance(value, _Ref):
@@ -214,25 +263,56 @@ def apply_plan(plan, verified_approval: VerifiedApproval, ports, config, now):
     def identity(step):
         return {key: step[key] for key in ('operation_id', 'item_id', 'step', 'port')}
 
+    def stop(step, exc, pending):
+        if isinstance(exc, PlanWriteStopped):
+            outcome = exc.stop_kind
+        elif isinstance(exc, ValidationError):
+            outcome = 'VALIDATION_REFUSED'
+        else:
+            outcome = 'UNKNOWN_OUTCOME'
+        reason = str(exc)
+        if outcome != 'VALIDATION_REFUSED' and 'suspected external automation' not in reason:
+            reason = 'suspected external automation conflict; stopped without reissue: ' + reason
+        report['status'] = 'STOPPED'
+        report['stopped'] = [dict(identity(step), outcome=outcome, reason=reason)]
+        report['not_attempted'] = [identity(row) for row in pending]
+
+    try:
+        check_approval()
+        ports['check_plan_releases'](steps, adopted)
+    except Exception as exc:
+        release = next(step for step in steps if step['port'] == 'create_release')
+        stop(release, exc, [step for step in steps if step is not release])
+        return report
+
     for index, step in enumerate(steps):
         try:
-            request = {key: resolve(value) for key, value in step['request'].items()}
-            observed = ports[step['port']](deepcopy(request))
-            _require(isinstance(observed, dict) and observed.get('status') not in
-                     ('STOPPED', 'UNKNOWN', 'INTENT', 'CREATED'), 'Port outcome unknown or STOPPED; never reissue')
+            check_approval()
+            if step['operation_id'] in adopted:
+                observed = adopted[step['operation_id']]['result']
+                category = 'adopted'
+            else:
+                request = {key: resolve(value) for key, value in step['request'].items()}
+                if step['port'] == 'assign_to_sprint' and request['creation_operation_id'] in adopted:
+                    request['creation_operation_id'] = adopted[request['creation_operation_id']]['creation_operation_id']
+                observed = ports[step['port']](deepcopy(request), before_write=check_approval)
+                category = 'replayed' if getattr(observed, 'replayed', False) else 'written'
+                if hasattr(observed, 'wrote') and not observed.wrote and not observed.replayed:
+                    category = 'adopted' if step['existing'] is not None else 'observed'
+            if not isinstance(observed, dict) or observed.get('status') in ('STOPPED', 'UNKNOWN', 'INTENT', 'CREATED'):
+                raise PlanWriteStopped('UNKNOWN_OUTCOME', 'Port outcome unknown or STOPPED; never reissue')
             field = 'key' if step['port'] in ('create_epic', 'create_plan_ticket', 'assign_to_sprint') else 'id'
-            _require(observed.get(field) is not None, 'Port observation identity unavailable; never reissue')
+            if observed.get(field) is None:
+                raise PlanWriteStopped('UNKNOWN_OUTCOME', 'Port observation identity unavailable; never reissue')
             if step['port'] == 'ensure_next_sprint':
-                _require(observed.get('state') == 'future'
-                         and jira_timestamp(observed['startDate']).date().isoformat() == plan['next_sprint']['start_date']
-                         and jira_timestamp(observed['endDate']).date().isoformat() == plan['next_sprint']['end_date'],
-                         'Observed Sprint dates differ from approved plan; no assignments permitted')
+                try:
+                    _require(observed.get('state') == 'future', 'Observed Sprint is not future')
+                    require_sprint_dates(observed, step['request'], config['jira']['plan_writes'])
+                except (ValidationError, KeyError, ValueError) as exc:
+                    raise PlanWriteStopped('OBSERVED_MISMATCH', str(exc)) from None
             results[step['operation_id']] = deepcopy(observed)
-            report['written'].append(dict(identity(step), result=deepcopy(observed)))
+            report[category].append(dict(identity(step), result=deepcopy(dict(observed))))
         except Exception as exc:
-            report['status'] = 'STOPPED'
-            report['stopped'] = [dict(identity(step), outcome='UNKNOWN',
-                reason='suspected external automation conflict; stopped without reissue: ' + str(exc))]
-            report['not_attempted'] = [identity(pending) for pending in steps[index + 1:]]
+            stop(step, exc, steps[index + 1:])
             break
     return report

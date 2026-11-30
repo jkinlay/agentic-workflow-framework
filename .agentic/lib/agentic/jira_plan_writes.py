@@ -5,8 +5,10 @@ must admit the approved plan before calling it. Intent files fence POSTs even
 across restarts; uncertain outcomes require independent reconciliation.
 """
 from copy import deepcopy
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
+from zoneinfo import ZoneInfo
 from html import unescape
+import json
 import os
 import re
 from urllib.parse import quote
@@ -37,11 +39,11 @@ def day(value):
         raise ValidationError('Invalid plan date') from None
 
 
-def sprint_matches(observed, expected, names):
+def sprint_matches(observed, expected, names, settings):
     for name in names:
         actual, wanted = observed.get(name), expected.get(name)
         if name in ('startDate', 'endDate') and actual is not None and wanted is not None:
-            if jira_timestamp(actual) != jira_timestamp(wanted):
+            if sprint_day(actual, settings) != sprint_day(wanted, settings):
                 return False
         elif actual != wanted:
             return False
@@ -73,29 +75,171 @@ def description_text(value):
     return ' '.join(value.split())
 
 
+kinds = ('create_epic', 'create_plan_ticket', 'create_release', 'link_issues',
+         'ensure_next_sprint', 'assign_to_sprint')
+envelope = {'operation_id', 'plan_id', 'project_id'}
+shapes = {
+    'create_epic': {'plan_item_id', 'summary', 'description', 'team', 'start_date', 'due_date', 'story_points', 'labels'},
+    'create_plan_ticket': {'summary', 'description', 'team', 'start_date', 'due_date', 'story_points',
+                           'plan_item_id', 'labels', 'issue_type', 'priority', 'parent_epic', 'fix_version'},
+    'create_release': {'plan_item_id', 'name', 'start_date', 'release_date'},
+    'link_issues': {'plan_item_id', 'source', 'target', 'relationship'},
+    'ensure_next_sprint': set(),
+    'assign_to_sprint': {'issue', 'creation_operation_id', 'sprint_id'},
+}
+optional = {kind: {'specification_sha256', 'specification_item_id'} for kind in kinds}
+optional['create_release'] |= {'existing_release_id'}
+optional['ensure_next_sprint'] |= {'start_date', 'end_date', 'existing_sprint_id'}
+optional['assign_to_sprint'] |= {'existing_issue_key'}
+
+STOP_KINDS = ('VALIDATION_REFUSED', 'OBSERVED_MISMATCH', 'UNKNOWN_OUTCOME')
+
+
+class PlanWriteStopped(ValidationError):
+    def __init__(self, stop_kind, reason):
+        self.stop_kind = stop_kind if stop_kind in STOP_KINDS else 'UNKNOWN_OUTCOME'
+        super().__init__(reason)
+
+
+def stop_reason(kind):
+    if kind == 'VALIDATION_REFUSED':
+        return 'validation refused before POST; reconcile without another POST'
+    if kind == 'OBSERVED_MISMATCH':
+        return 'suspected external automation conflict; observed read-back mismatch; never reissue'
+    return 'suspected external automation conflict; outcome unknown; never reissue'
+
+
+class WriteResult(dict):
+    """Keep the provider value unchanged while exposing write/replay provenance."""
+    def __init__(self, value, *, wrote=False, replayed=False):
+        super().__init__(deepcopy(value))
+        self.wrote, self.replayed = wrote, replayed
+
+
+def issue_key(jira, value):
+    require(isinstance(value, str) and re.fullmatch(re.escape(jira['project_key']) + r'-[1-9][0-9]*', value),
+            'Issue must belong to the accepted project')
+    return value
+
+
+def site_zone(settings):
+    try:
+        return ZoneInfo(settings.get('site_timezone') or 'UTC')
+    except (ValueError, KeyError, TypeError):
+        raise ValidationError('Invalid configured site timezone') from None
+
+
+def sprint_day(value, settings):
+    return jira_timestamp(value).astimezone(site_zone(settings)).date()
+
+
+def require_sprint_dates(value, request, settings):
+    if 'start_date' in request:
+        require(sprint_day(value['startDate'], settings) == day(request['start_date'])
+                and sprint_day(value['endDate'], settings) == day(request['end_date']),
+                'Sprint dates differ from approved plan')
+    if 'existing_sprint_id' in request:
+        require(value['id'] == request['existing_sprint_id'], 'Existing Sprint identity differs')
+
+
+def validate_write_request(kind, request, jira, policy=None):
+    """Pure port admission, shared with whole-plan preflight; makes no requests."""
+    require(isinstance(request, dict) and envelope | shapes[kind] <= set(request) <= envelope | shapes[kind] | optional[kind], 'Invalid plan write request')
+    for name in envelope:
+        text(request[name], name)
+    if 'plan_item_id' in request:
+        text(request['plan_item_id'], 'Plan item ID')
+    policy = policy or {'jira': jira}
+    require(jira['enabled'] is True and policy['jira']['enabled'] is True, 'JIRA_DISABLED')
+    require(request['project_id'] == jira['provider_project_id'] == policy['jira']['provider_project_id']
+            and jira['project_key'] == policy['jira']['project_key'], 'Plan write requires accepted project')
+    if 'specification_sha256' in request or 'specification_item_id' in request:
+        require(isinstance(request.get('specification_sha256'), str) and re.fullmatch('[0-9a-f]{64}', request['specification_sha256']), 'Invalid specification digest')
+        text(request.get('specification_item_id'), 'Specification item ID')
+    settings = jira.get('plan_writes', {})
+    mappings = settings.get('field_ids', {})
+    require(isinstance(mappings, dict) and set(mappings) == {'team', 'start_date', 'story_points', 'sprint'}
+            and all(isinstance(v, str) and re.fullmatch(r'customfield_[1-9][0-9]*', v) for v in mappings.values())
+            and len(set(mappings.values())) == 4, 'Missing or invalid configured Jira field mapping')
+    if kind in ('ensure_next_sprint', 'assign_to_sprint'):
+        require(type(settings.get('board_id')) is int and settings['board_id'] > 0, 'Missing configured board ID')
+    if kind == 'ensure_next_sprint':
+        site_zone(settings)
+        require(('start_date' in request) == ('end_date' in request), 'Both approved Sprint dates required')
+        if 'start_date' in request:
+            require(day(request['start_date']) < day(request['end_date']), 'Sprint dates are reversed')
+        if 'existing_sprint_id' in request:
+            require(type(request['existing_sprint_id']) is int and request['existing_sprint_id'] > 0, 'Invalid existing Sprint ID')
+        pattern = settings.get('sprint_name_pattern')
+        require(isinstance(pattern, str) and '{start_date}' in pattern
+                and '{' not in pattern.replace('{start_date}', '') and '}' not in pattern.replace('{start_date}', ''),
+                'Missing configured sprint name pattern')
+        text(pattern, 'Sprint name pattern')
+        require(type(settings.get('sprint_length_days')) is int and 1 <= settings['sprint_length_days'] <= 365,
+                'Missing configured sprint length')
+    fields = None
+    if kind in ('create_epic', 'create_plan_ticket'):
+        for name in ('summary', 'team'):
+            text(request[name], name)
+        description = request['description']
+        require(isinstance(description, str) and 0 < len(description) <= 32768
+                and not any(ord(c) < 32 and c not in '\n\r\t' for c in description), 'Invalid plan description')
+        require(day(request['start_date']) <= day(request['due_date']), 'Plan dates are reversed')
+        require(type(request['story_points']) is int and request['story_points'] in (1, 2, 3, 5, 8, 13, 21),
+                'Plan relative size is outside the accepted scale')
+        labels = request['labels']
+        require(isinstance(labels, list) and all(isinstance(v, str) and v for v in labels)
+                and len(set(labels)) == len(labels), 'Invalid plan labels')
+        for label in labels:
+            text(label, 'Plan label')
+        fields = dict(project={'id': jira['provider_project_id']},
+                      issuetype={'name': 'Epic' if kind == 'create_epic' else request['issue_type']},
+                      summary=request['summary'], description=dict(type='doc', version=1, content=[
+                          dict(type='paragraph', content=[dict(type='text', text=line)]) if line
+                          else dict(type='paragraph', content=[])
+                          for line in description.splitlines()]), labels=labels,
+                      duedate=request['due_date'])
+        fields.update({mappings['team']: request['team'], mappings['start_date']: request['start_date'],
+                       mappings['story_points']: request['story_points']})
+        if kind == 'create_plan_ticket':
+            require(request['issue_type'] in ('Task', 'Story'), 'Planned leaf must be Task or Story')
+            text(request['priority'], 'Plan priority')
+            text(request['fix_version'], 'Plan fix version')
+            issue_key(jira, request['parent_epic'])
+            fields.update(parent={'key': request['parent_epic']}, priority={'name': request['priority']},
+                          fixVersions=[{'id': request['fix_version']}])
+    elif kind == 'create_release':
+        text(request['name'], 'Release name')
+        if 'existing_release_id' in request:
+            text(request['existing_release_id'], 'Existing Release ID')
+        require(day(request['start_date']) <= day(request['release_date']), 'Release dates are reversed')
+    elif kind == 'link_issues':
+        issue_key(jira, request['source']); issue_key(jira, request['target'])
+        require(request['source'] != request['target'] and request['relationship'] in ('blocks', 'is blocked by'),
+                'Invalid issue relationship')
+    elif kind == 'assign_to_sprint':
+        issue_key(jira, request['issue'])
+        if 'existing_issue_key' in request:
+            issue_key(jira, request['existing_issue_key'])
+            require(request['existing_issue_key'] == request['issue']
+                    and 'specification_sha256' in request and 'specification_item_id' in request,
+                    'Assignment adoption requires the matching issue and specification identity')
+        text(request['creation_operation_id'], 'Creation operation')
+        require(type(request['sprint_id']) is int and request['sprint_id'] > 0, 'Invalid sprint ID')
+    return fields
+
+
 def build_plan_write_ports(jira, record_dir, scope_config, provider_identity,
                            api, observe_issue_policy, read_record, write_record, clock):
     """Bind only trusted adapter dependencies; no caller-provided transports."""
-    kinds = ('create_epic', 'create_plan_ticket', 'create_release', 'link_issues',
-             'ensure_next_sprint', 'assign_to_sprint')
-    envelope = {'operation_id', 'plan_id', 'project_id'}
-    shapes = {
-        'create_epic': {'plan_item_id', 'summary', 'description', 'team', 'start_date', 'due_date', 'story_points', 'labels'},
-        'create_plan_ticket': {'summary', 'description', 'team', 'start_date', 'due_date', 'story_points',
-                               'plan_item_id', 'labels', 'issue_type', 'priority', 'parent_epic', 'fix_version'},
-        'create_release': {'plan_item_id', 'name', 'start_date', 'release_date'},
-        'link_issues': {'plan_item_id', 'source', 'target', 'relationship'},
-        'ensure_next_sprint': set(),
-        'assign_to_sprint': {'issue', 'creation_operation_id', 'sprint_id'},
-    }
+    provider_binding = fingerprint('jira-plan-provider', {
+        name: jira.get(name) for name in ('cloud_id', 'site', 'provider_project_id', 'project_key')})
 
     def path_for(operation):
         return record_dir / ('plan-write-' + fingerprint('jira-plan-operation', operation) + '.json')
 
     def key(value):
-        require(isinstance(value, str) and re.fullmatch(re.escape(jira['project_key']) + r'-[1-9][0-9]*', value),
-                'Issue must belong to the accepted project')
-        return value
+        return issue_key(jira, value)
 
     def scope(policy, *, labels=(), epics=()):
         require(not policy['jira']['scope']['additional_jql'], 'Unqualified additional-JQL scope')
@@ -109,22 +253,28 @@ def build_plan_write_ports(jira, record_dir, scope_config, provider_identity,
             require(observed['issue_type'] == expected_type, 'Plan issue type differs')
         return observed
 
-    def issue_read(issue):
+    def issue_read(issue, observe=None):
         value = api('GET', '/rest/api/3/issue/' + quote(key(issue), safe='') + '?fields=*all')
+        if observe is not None:
+            observe(value)
         fields = value.get('fields', {})
         require(value.get('key') == issue and isinstance(value.get('id'), str)
                 and fields.get('project', {}).get('id') == jira['provider_project_id']
                 and fields['project'].get('key') == jira['project_key'], 'Plan issue readback identity differs')
         return value
 
-    def version_read(identity):
+    def version_read(identity, observe=None):
         value = api('GET', '/rest/api/3/version/' + quote(identity, safe=''))
+        if observe is not None:
+            observe(value)
         require(value.get('id') == identity and str(value.get('projectId')) == jira['provider_project_id'],
                 'Release readback project differs')
         return value
 
-    def sprint_read(identity, board):
+    def sprint_read(identity, board, observe=None):
         value = api('GET', '/rest/agile/1.0/sprint/' + str(identity))
+        if observe is not None:
+            observe(value)
         require(value.get('id') == identity and value.get('originBoardId') == board,
                 'Sprint readback board differs')
         return value
@@ -137,78 +287,108 @@ def build_plan_write_ports(jira, record_dir, scope_config, provider_identity,
                 and location.get('projectKey') == jira['project_key'], 'Board belongs to another project')
         return board
 
-    def execute(kind, request):
-        require(isinstance(request, dict) and set(request) == envelope | shapes[kind], 'Invalid plan write request')
-        for name in envelope:
-            text(request[name], name)
-        if 'plan_item_id' in request:
-            text(request['plan_item_id'], 'Plan item ID')
+    def require_observed(record):
+        if record['status'] != 'OBSERVED':
+            kind = record.get('stop_kind', 'UNKNOWN_OUTCOME')
+            if kind not in STOP_KINDS:
+                kind = 'UNKNOWN_OUTCOME'
+            raise PlanWriteStopped(kind, 'Plan writes stopped: ' + stop_reason(kind))
+
+    def require_release_proof(kind, request, record):
+        if kind == 'create_release':
+            require(record.get('did_write') is True or (
+                    'existing_release_id' in request
+                    and request['existing_release_id'] == record['response'].get('id')),
+                    'Release reuse requires retained creation proof or explicit existing_release_id')
+
+    def write_digest(kind, request, policy):
+        return fingerprint('jira-plan-write', dict(kind=kind, request=request,
+                           settings=jira['plan_writes'], policy=policy))
+
+    def cached_result(kind, request, record, digest):
+        require(record['request_digest'] == digest, 'Plan write retry differs from retained intent')
+        require_observed(record)
+        require_release_proof(kind, request, record)
+        return record['response']
+
+    def prepare_plan_apply(steps):
         policy = scope_config()
-        require(jira['enabled'] is True and policy['jira']['enabled'] is True, 'JIRA_DISABLED')
-        require(request['project_id'] == jira['provider_project_id'] == policy['jira']['provider_project_id']
-                and jira['project_key'] == policy['jira']['project_key'], 'Plan write requires accepted project')
-        settings = jira.get('plan_writes', {})
-        mappings = settings.get('field_ids', {})
-        require(isinstance(mappings, dict) and set(mappings) == {'team', 'start_date', 'story_points', 'sprint'}
-                and all(isinstance(v, str) and re.fullmatch(r'customfield_[1-9][0-9]*', v) for v in mappings.values())
-                and len(set(mappings.values())) == 4, 'Missing or invalid configured Jira field mapping')
-        if kind in ('ensure_next_sprint', 'assign_to_sprint'):
-            require(type(settings.get('board_id')) is int and settings['board_id'] > 0, 'Missing configured board ID')
-        if kind == 'ensure_next_sprint':
-            pattern = settings.get('sprint_name_pattern')
-            require(isinstance(pattern, str) and '{start_date}' in pattern
-                    and '{' not in pattern.replace('{start_date}', '') and '}' not in pattern.replace('{start_date}', ''),
-                    'Missing configured sprint name pattern')
-            text(pattern, 'Sprint name pattern')
-            require(type(settings.get('sprint_length_days')) is int and 1 <= settings['sprint_length_days'] <= 365,
-                    'Missing configured sprint length')
-        fields = None
-        if kind in ('create_epic', 'create_plan_ticket'):
-            for name in ('summary', 'team'):
-                text(request[name], name)
-            description = request['description']
-            require(isinstance(description, str) and 0 < len(description) <= 32768
-                    and not any(ord(c) < 32 and c not in '\n\r\t' for c in description), 'Invalid plan description')
-            require(day(request['start_date']) <= day(request['due_date']), 'Plan dates are reversed')
-            require(type(request['story_points']) is int and request['story_points'] in (1, 2, 3, 5, 8, 13, 21),
-                    'Plan relative size is outside the accepted scale')
-            labels = request['labels']
-            require(isinstance(labels, list) and all(isinstance(v, str) and v for v in labels)
-                    and len(set(labels)) == len(labels), 'Invalid plan labels')
-            for label in labels:
-                text(label, 'Plan label')
-            fields = dict(project={'id': jira['provider_project_id']},
-                          issuetype={'name': 'Epic' if kind == 'create_epic' else request['issue_type']},
-                          summary=request['summary'], description=dict(type='doc', version=1, content=[
-                              dict(type='paragraph', content=[dict(type='text', text=line)]) if line
-                              else dict(type='paragraph', content=[])
-                              for line in description.splitlines()]), labels=labels,
-                          duedate=request['due_date'])
-            fields.update({mappings['team']: request['team'], mappings['start_date']: request['start_date'],
-                           mappings['story_points']: request['story_points']})
-            if kind == 'create_plan_ticket':
-                require(request['issue_type'] in ('Task', 'Story'), 'Planned leaf must be Task or Story')
-                text(request['priority'], 'Plan priority')
-                text(request['fix_version'], 'Plan fix version')
-                key(request['parent_epic'])
-                fields.update(parent={'key': request['parent_epic']}, priority={'name': request['priority']},
-                              fixVersions=[{'id': request['fix_version']}])
-        elif kind == 'create_release':
-            text(request['name'], 'Release name')
-            require(day(request['start_date']) <= day(request['release_date']), 'Release dates are reversed')
-        elif kind == 'link_issues':
-            key(request['source']); key(request['target'])
-            require(request['source'] != request['target'] and request['relationship'] in ('blocks', 'is blocked by'),
-                    'Invalid issue relationship')
-        elif kind == 'assign_to_sprint':
-            key(request['issue'])
-            text(request['creation_operation_id'], 'Creation operation')
-            require(type(request['sprint_id']) is int and request['sprint_id'] > 0, 'Invalid sprint ID')
+        for step in steps:
+            validate_write_request(step['port'], step['validation_request'], jira, policy)
+        current = {step['request']['specification_item_id']: step for step in steps
+                   if step['port'] in ('create_epic', 'create_plan_ticket', 'create_release', 'ensure_next_sprint')}
+        sample = steps[0]['request']
+        ledger = {}
+        for path in record_dir.glob('plan-write-*.json'):
+            record = read_record(path)
+            request = record.get('request', {})
+            if request.get('specification_sha256') != sample['specification_sha256']:
+                continue
+            if record['status'] != 'OBSERVED':
+                continue  # Execution retains the durable no-reissue fence.
+            if record.get('did_write') and record['kind'] in ('create_epic', 'create_plan_ticket', 'create_release', 'ensure_next_sprint'):
+                ledger.setdefault(request['specification_item_id'], []).append(record)
+        missing, adopted = [], {}
+        for item, records in sorted(ledger.items()):
+            foreign = [r for r in records if r['plan_id'] != sample['plan_id']]
+            if not foreign:
+                continue
+            step = current.get(item)
+            values = {r['response']['key' if r['kind'] in ('create_epic', 'create_plan_ticket') else 'id'] for r in records}
+            if (step is None or step.get('existing') is None or len(values) != 1
+                    or step['existing'] not in values or any(
+                        r['kind'] != step['port'] or r.get('provider_binding') != provider_binding
+                        or r['request']['project_id'] != step['request']['project_id'] for r in records)):
+                label, role = json.loads(item)
+                missing.append(label + ':' + role if role in ('release', 'demo') else label)
+            elif step['port'] != 'ensure_next_sprint':
+                adopted[step['operation_id']] = dict(result=deepcopy(foreign[0]['response']),
+                    creation_operation_id=foreign[0]['request']['operation_id'])
+        require(not missing, 'Specification has written items requiring matching existing identities and provider ownership: ' + ', '.join(sorted(missing)))
+        for step in current.values():
+            if step.get('existing') is not None and step['port'] in ('create_epic', 'create_plan_ticket'):
+                require(step['operation_id'] in adopted, 'Existing issue needs this specification ledger: ' + step['item_id'])
+        return adopted
+
+    def check_plan_releases(steps, adopted):
+        # Read all Release conflicts before Sprint resolution can create anything.
+        policy = scope_config()
+        scope(policy)
+        for step in steps:
+            path = path_for(step['operation_id'])
+            if step['port'] == 'create_release' and path.exists():
+                cached_result(step['port'], step['request'], read_record(path),
+                              write_digest(step['port'], step['request'], policy))
+        for step in steps:
+            if step['port'] != 'create_release' or step['operation_id'] in adopted or path_for(step['operation_id']).exists():
+                continue
+            request = step['request']
+            versions = api('GET', '/rest/api/3/project/' + quote(jira['provider_project_id'], safe='') + '/versions')
+            require(isinstance(versions, list) and len(versions) <= 10000, 'Release inventory unavailable')
+            matches = [v for v in versions if v.get('name') == request['name']]
+            require(len(matches) <= 1, 'Release name is ambiguous')
+            if matches:
+                require(request.get('existing_release_id') == matches[0].get('id'),
+                        'Release name exists; explicit existing_release_id required')
+                require(not matches[0].get('released') and not matches[0].get('archived'), 'Release is released or archived')
+                require(matches[0].get('startDate') == request['start_date']
+                        and matches[0].get('releaseDate') == request['release_date'], 'Release name exists with different dates')
+                value = version_read(request['existing_release_id'])
+                if not all(value.get(k) == matches[0].get(k) for k in ('id', 'name', 'startDate', 'releaseDate', 'released', 'archived')):
+                    raise PlanWriteStopped('OBSERVED_MISMATCH', 'Release changed during preflight')
+            else:
+                require('existing_release_id' not in request, 'Existing Release ID not found')
+
+    def execute(kind, request, before_write=None):
+        policy = scope_config()
+        fields = validate_write_request(kind, request, jira, policy)
+        settings = jira['plan_writes']
+        mappings = settings['field_ids']
         path = path_for(request['operation_id'])
         if kind == 'create_plan_ticket':
             require(not (record_dir / ('ticket-create-' + record_digest(request['operation_id']) + '.json')).exists(),
                     'Plan write retry differs from retained intent for legacy ticket creation')
-        digest = fingerprint('jira-plan-write', dict(kind=kind, request=request, settings=settings, policy=policy))
+        digest = write_digest(kind, request, policy)
         item_path, item_digest = None, None
         if 'plan_item_id' in request:
             item_path = record_dir / ('plan-write-item-' + fingerprint('jira-plan-item',
@@ -220,17 +400,15 @@ def build_plan_write_ports(jira, record_dir, scope_config, provider_identity,
                                                                    settings=settings, policy=policy))
         if path.exists():
             old = read_record(path)
-            require(old['request_digest'] == digest, 'Plan write retry differs from retained intent')
-            require(old['status'] == 'OBSERVED', 'Plan write outcome unknown; reconcile without another POST')
-            return deepcopy(old['response'])
+            return WriteResult(cached_result(kind, request, old, digest), replayed=True)
         for other in record_dir.glob('plan-write-*.json'):
             prior = read_record(other)
-            require(prior['status'] == 'OBSERVED',
-                    'Plan writes stopped after unknown outcome; reconcile without another POST')
+            require_observed(prior)
         reuse = None
         if item_path is not None and item_path.exists():
             prior = read_record(item_path)
             require(prior['item_digest'] == item_digest, 'Plan item differs from retained intent')
+            require_release_proof(kind, request, prior)
             reuse = prior['response']
         # Project resources have no issue selectors: only whole-project scope
         # admits them. Candidate-supplied labels cannot admit a board/version.
@@ -238,34 +416,31 @@ def build_plan_write_ports(jira, record_dir, scope_config, provider_identity,
             scope(policy)
         elif kind == 'create_epic':
             scope(policy, labels=request['labels'])
-        retained = dict(kind=kind, plan_id=request['plan_id'], request_digest=digest,
+        retained = dict(kind=kind, plan_id=request['plan_id'], request_digest=digest, did_write=False,
+                        provider_binding=provider_binding,
                         request=deepcopy(request), status='INTENT')
         if item_path is not None:
             retained.update(plan_item_id=request['plan_item_id'], item_digest=item_digest)
         record_paths = (path,) if item_path is None or reuse is not None else (item_path, path)
         created_paths = []
         fenced = False
+        sent = False
         observations = []
 
         def read_issue(issue):
-            value = issue_read(issue)
+            value = issue_read(issue, observations.append)
             # Jira number fields may return 5.0 for an integer estimate. The
             # controller's canonical records support integer JSON numbers only.
             points = value['fields'].get(mappings['story_points'])
             if type(points) is float:
                 value['fields'][mappings['story_points']] = int(points) if points.is_integer() else str(points)
-            observations.append(value)
             return value
 
         def read_version(identity):
-            value = version_read(identity)
-            observations.append(value)
-            return value
+            return version_read(identity, observations.append)
 
         def read_sprint(identity, board):
-            value = sprint_read(identity, board)
-            observations.append(value)
-            return value
+            return sprint_read(identity, board, observations.append)
 
         def retain():
             nonlocal fenced
@@ -282,7 +457,15 @@ def build_plan_write_ports(jira, record_dir, scope_config, provider_identity,
                 raise ValidationError('Plan write intent already exists; reconcile without another POST') from None
 
         def post(url, body):
+            nonlocal sent
+            if before_write is not None:
+                before_write()
             retain()
+            observations.clear()
+            if before_write is not None:
+                before_write()
+            sent = True
+            retained['did_write'] = True
             response = api('POST', url, body)
             retained.update(status='CREATED', response=response)
             for destination in created_paths:
@@ -346,12 +529,15 @@ def build_plan_write_ports(jira, record_dir, scope_config, provider_identity,
                     require(not matches[0].get('released') and not matches[0].get('archived'),
                             'Release is released or archived; cannot reuse as a new milestone')
                     require(all(matches[0].get(k) == v for k, v in expected.items()), 'Release name exists with different dates')
+                    require(request.get('existing_release_id') == matches[0].get('id'),
+                            'Release name exists; explicit existing_release_id required')
                     retain()
                     result = read_version(text(matches[0].get('id'), 'Version ID'))
                     require(not result.get('released') and not result.get('archived'),
                             'Release is released or archived; cannot reuse as a new milestone')
                     require(all(result.get(k) == v for k, v in expected.items()), 'Release reuse readback differs')
                 else:
+                    require('existing_release_id' not in request, 'Existing Release ID not found')
                     response = post('/rest/api/3/version', dict(expected, project=jira['provider_project_id']))
                     result = read_version(text(response.get('id'), 'Version ID'))
                     require(not result.get('released') and not result.get('archived'),
@@ -408,30 +594,42 @@ def build_plan_write_ports(jira, record_dir, scope_config, provider_identity,
                 future = [v for v in sprints if v['state'] == 'future']
                 if future:
                     selected = min(future, key=lambda v: (v.get('startDate', '9999'), v['id']))
+                    require_sprint_dates(selected, request, settings)
                     retain()
                     result = read_sprint(selected['id'], board)
-                    require(sprint_matches(result, selected, ('name', 'state', 'startDate', 'endDate')),
+                    require(sprint_matches(result, selected, ('name', 'state', 'startDate', 'endDate'), settings),
                             'Future sprint readback differs')
                 else:
                     active = [v for v in sprints if v['state'] == 'active']
                     require(len(active) == 1, 'Exactly one active sprint is required to derive next dates')
-                    start = jira_timestamp(active[0]['endDate']).date() + timedelta(days=1)
+                    start = sprint_day(active[0]['endDate'], settings) + timedelta(days=1)
                     end = start + timedelta(days=settings['sprint_length_days'])
                     expected = dict(name=settings['sprint_name_pattern'].replace('{start_date}', start.isoformat()),
-                                    startDate=start.isoformat() + 'T00:00:00Z',
-                                    endDate=end.isoformat() + 'T00:00:00Z', originBoardId=board)
+                                    startDate=datetime.combine(start, datetime.min.time(), site_zone(settings)).isoformat(),
+                                    endDate=datetime.combine(end, datetime.min.time(), site_zone(settings)).isoformat(), originBoardId=board)
+                    if site_zone(settings) == ZoneInfo('UTC'):
+                        expected.update(startDate=start.isoformat() + 'T00:00:00Z', endDate=end.isoformat() + 'T00:00:00Z')
+                    require_sprint_dates(dict(expected, id=None), request, settings)
                     response = post('/rest/agile/1.0/sprint', expected)
                     require(type(response.get('id')) is int and response['id'] > 0, 'Sprint creation identity unavailable')
                     result = read_sprint(response['id'], board)
-                    require(result.get('state') == 'future' and sprint_matches(result, expected, expected),
+                    require(result.get('state') == 'future' and sprint_matches(result, expected, expected, settings),
                             'Sprint readback differs')
             else:
                 creation_path = path_for(request['creation_operation_id'])
                 require(creation_path.exists(), 'Assignment requires an observed creation by this plan')
                 creation = read_record(creation_path)
+                origin = creation['request']
+                adopted = (request.get('existing_issue_key') == request['issue']
+                           and creation.get('did_write') is True
+                           and request.get('specification_sha256') is not None
+                           and origin.get('specification_sha256') == request['specification_sha256']
+                           and origin.get('specification_item_id') == request.get('specification_item_id'))
                 require(creation['status'] == 'OBSERVED' and creation['kind'] == 'create_plan_ticket'
-                        and creation['plan_id'] == request['plan_id'] and creation['response']['key'] == request['issue']
-                        and creation['request']['project_id'] == request['project_id'],
+                        and (creation['plan_id'] == request['plan_id'] or adopted)
+                        and creation.get('provider_binding') == provider_binding
+                        and creation['response']['key'] == request['issue']
+                        and origin['project_id'] == request['project_id'],
                         'Assignment requires an observed leaf creation by this plan')
                 board = board_read(settings)
                 sprint = read_sprint(request['sprint_id'], board)
@@ -468,22 +666,31 @@ def build_plan_write_ports(jira, record_dir, scope_config, provider_identity,
                     require(result['id'] == creation['response']['id']
                             and any(v['id'] == sprint['id'] for v in memberships(result)), 'Sprint assignment readback differs')
                     admitted_issue(request['issue'], policy, 'LEAF')
+            if kind == 'ensure_next_sprint':
+                require_sprint_dates(result, request, settings)
             retained.update(status='OBSERVED', response=result, observed_at=clock())
             for destination in created_paths:
                 write_record(destination, retained)
-            return deepcopy(result)
-        except Exception:
+            return WriteResult(result, wrote=sent, replayed=reuse is not None)
+        except Exception as exc:
             if fenced:
                 # Actor/time remain explicitly unknown unless independently
                 # observed. Never infer them from the controller's own POST.
                 last = observations[-1] if observations else {}
                 data = last.get('fields', {})
-                retained.update(status='STOPPED', actor=data.get('updatedBy', {}).get('accountId'),
+                stop_kind = 'OBSERVED_MISMATCH' if observations else 'UNKNOWN_OUTCOME'
+                if isinstance(exc, PlanWriteStopped) and (not sent or exc.stop_kind != 'VALIDATION_REFUSED'):
+                    stop_kind = exc.stop_kind
+                reason = stop_reason(stop_kind)
+                if stop_kind == 'VALIDATION_REFUSED':
+                    reason += ': ' + str(exc)
+                retained.update(status='STOPPED', stop_kind=stop_kind, actor=data.get('updatedBy', {}).get('accountId'),
                                 observed_at=clock(), jira_updated_at=data.get('updated'), read_back=last or None,
-                                reason='suspected external automation conflict; outcome unknown or readback mismatch')
+                                reason=reason)
                 for destination in created_paths:
                     write_record(destination, retained)
-                raise ValidationError('Plan write stopped: suspected external automation conflict; outcome unknown or readback mismatch; never reissue') from None
+                raise PlanWriteStopped(stop_kind, 'Plan write stopped: ' + reason) from None
             raise
 
-    return {kind: (lambda request, kind=kind: execute(kind, request)) for kind in kinds}
+    return dict({kind: (lambda request, before_write=None, kind=kind: execute(kind, request, before_write)) for kind in kinds},
+                prepare_plan_apply=prepare_plan_apply, check_plan_releases=check_plan_releases)

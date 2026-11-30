@@ -181,7 +181,7 @@ class SecondLookTests(unittest.TestCase):
             return status, raw
         http.respond = respond
         with self.assertRaisesRegex(ValidationError, 'suspected external automation'):
-            adapters['create_release'](self.request('create_release'))
+            adapters['create_release'](dict(self.request('create_release'), existing_release_id='9'))
         with self.assertRaisesRegex(ValidationError, 'stopped'):
             adapters['create_epic'](self.request('create_epic'))
         self.assertEqual([], http.posts)

@@ -289,7 +289,8 @@ class PlanWriteTests(unittest.TestCase):
         adapters, http, _, _ = self.host()
         http.versions = [dict(id='9', projectId='project-1', name='Demo release',
             startDate='2026-11-30', releaseDate='2026-12-13')]
-        self.assertEqual('9', adapters['create_release'](self.request('create_release'))['id'])
+        release = dict(self.request('create_release'), existing_release_id='9')
+        self.assertEqual('9', adapters['create_release'](release)['id'])
         request = self.request('link_issues')
         adapters['link_issues'](request)
         self.assertEqual(dict(type={'name': 'Blocks'}, inwardIssue={'key': 'EX-1'}, outwardIssue={'key': 'EX-2'}), http.posts[-1][1])
@@ -364,6 +365,96 @@ class PlanWriteTests(unittest.TestCase):
                 if not existing:
                     self.assertEqual('2026-11-30T00:00:00Z', http.posts[-1][1]['startDate'])
                     self.assertEqual('2026-12-14T00:00:00Z', http.posts[-1][1]['endDate'])
+
+    def test_approved_sprint_dates_refuse_creation_and_reuse_before_write(self):
+        for existing in (False, True):
+            adapters, http, _, _ = self.host()
+            if existing:
+                http.sprints[8] = dict(id=8, name='Next', state='future', originBoardId=5,
+                    startDate='2026-11-30T00:00:00Z', endDate='2026-12-14T00:00:00Z')
+            request = dict(self.request('ensure_next_sprint'), start_date='2026-12-01', end_date='2026-12-15')
+            with self.assertRaisesRegex(ValidationError, 'approved plan'):
+                adapters['ensure_next_sprint'](request)
+            self.assertEqual([], http.posts)
+
+    def test_release_name_alone_refuses_but_explicit_id_can_be_adopted(self):
+        adapters, http, _, _ = self.host()
+        http.versions = [dict(id='9', projectId='project-1', name='Demo release',
+            startDate='2026-11-30', releaseDate='2026-12-13')]
+        request = self.request('create_release')
+        with self.assertRaisesRegex(ValidationError, 'existing_release_id'):
+            adapters['create_release'](request)
+        self.assertEqual([], http.posts)
+        result = adapters['create_release'](dict(request, existing_release_id='9'))
+        self.assertEqual('9', result['id'])
+        self.assertFalse(result.wrote)
+        self.assertEqual([], http.posts)
+
+    def test_sprint_calendar_dates_across_site_dst_changes(self):
+        for end, start, finish in (
+                ('2026-03-28T23:30:00Z', '2026-03-29', '2026-04-12'),
+                ('2026-10-24T22:30:00Z', '2026-10-25', '2026-11-08')):
+            adapters, http, config, build = self.host()
+            config['jira']['plan_writes']['site_timezone'] = 'Europe/London'
+            http.sprints[7]['endDate'] = end
+            adapters = build(dict(config, _http_transport=http, _runner=FakeRunner(), _clock=FakeClock()))
+            request = dict(self.request('ensure_next_sprint'), start_date=start, end_date=finish)
+            result = adapters['ensure_next_sprint'](request)
+            self.assertEqual(8, result['id'])
+            self.assertTrue(result.wrote)
+            self.assertEqual(start, result['startDate'][:10])
+            self.assertEqual(finish, result['endDate'][:10])
+
+    def test_cached_release_requires_creation_proof_or_explicit_id(self):
+        ports, http, config, _ = self.host()
+        request = self.request('create_release')
+        ports['create_release'](request)
+        for path in Path(config['codex']['run_record_directory']).glob('plan-write-*.json'):
+            record = json.loads(path.read_text())
+            record.pop('did_write', None)
+            path.write_text(json.dumps(record))
+        http.calls.clear()
+        for retry in (request, dict(request, operation_id='legacy-item-alias')):
+            with self.assertRaisesRegex(ValidationError, 'creation proof'):
+                ports['create_release'](retry)
+        self.assertEqual([], http.calls)
+
+    def test_adopted_assignment_requires_matching_specification_and_provider_creation(self):
+        ports, http, config, _ = self.host()
+        metadata = dict(specification_sha256='a' * 64, specification_item_id='["T-1","issue"]')
+        creation = dict(self.request('create_plan_ticket'), **metadata)
+        value = ports['create_plan_ticket'](creation)
+        http.sprints[8] = dict(id=8, name='Next', state='future', originBoardId=5,
+            startDate='2026-11-30T00:00:00Z', endDate='2026-12-14T00:00:00Z')
+        request = dict(self.request('assign_to_sprint'), plan_id='revised-plan',
+                       issue=value['key'], existing_issue_key=value['key'], **metadata)
+        missing_marker = dict(request)
+        missing_marker.pop('existing_issue_key')
+        for bad in (missing_marker, dict(request, specification_sha256='b' * 64),
+                    dict(request, specification_item_id='["T-2","issue"]'),
+                    dict(request, creation_operation_id='unobserved'),
+                    dict(request, existing_issue_key='EX-999')):
+            before = len(http.posts)
+            with self.assertRaises(ValidationError):
+                ports['assign_to_sprint'](bad)
+            self.assertEqual(before, len(http.posts))
+        saved = {}
+        for path in Path(config['codex']['run_record_directory']).glob('plan-write-*.json'):
+            record = json.loads(path.read_text())
+            saved[path] = deepcopy(record)
+            binding = record['provider_binding']
+            record['provider_binding'] = ('0' if binding[0] != '0' else '1') + binding[1:]
+            path.write_text(json.dumps(record))
+        before = len(http.posts)
+        with self.assertRaises(ValidationError):
+            ports['assign_to_sprint'](request)
+        self.assertEqual(before, len(http.posts))
+        for path, record in saved.items():
+            path.write_text(json.dumps(record))
+        result = ports['assign_to_sprint'](request)
+        self.assertEqual(value['key'], result['key'])
+        self.assertEqual([8], [v['id'] for v in result['fields'][FIELDS['sprint']]])
+        self.assertEqual(before + 1, len(http.posts))
 
 
 if __name__ == '__main__':

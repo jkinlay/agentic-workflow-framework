@@ -66,15 +66,163 @@ class ApplyTests(unittest.TestCase):
     host = base.PlanWriteTests.host
     setUp = base.PlanWriteTests.setUp
 
+    def test_late_fields_refuse_before_any_request(self):
+        cases = [('summary', 'bad\ttext'), ('summary', 'x' * 4097),
+                 ('team', ''), ('priority', 'bad\x00text'),
+                 ('labels', ['x', 'x']), ('labels', ['bad\tlabel']),
+                 ('labels', ['x' * 4097]), ('labels', [1]),
+                 ('start_date', '2026-12-30'), ('due_date', 'invalid'),
+                 ('story_points', True), ('issue_type', 'Bug'),
+                 ('description', 'x' * 32769)]
+        for target in ('ticket', 'demo'):
+            for field, value in cases:
+                with self.subTest(target=target, field=field, value=str(value)[:20]):
+                    ports, http, config, _ = self.host()
+                    plan = proposal(config)
+                    row = plan['tickets'][-1] if target == 'ticket' else plan['milestones'][0]['demo_story']
+                    if target == 'demo' and field == 'team':
+                        plan['planning_defaults']['team'] = value
+                    elif target == 'demo' and field in ('start_date', 'due_date'):
+                        plan['next_sprint']['start_date'] = 'invalid'
+                    elif field == 'description':
+                        if target == 'ticket':
+                            row['acceptance_criteria'][0]['text'] = value
+                        else:
+                            row['what_to_show'] = plan['milestones'][0]['what_to_show'] = value
+                    else:
+                        row[field] = value
+                    seal(plan)
+                    with self.assertRaises(ValidationError):
+                        apply_plan(plan, approval(plan), ports, config, NOW)
+                    self.assertEqual([], http.calls)
+
+    def test_revised_plan_requires_explicit_adoption_of_partial_writes(self):
+        ports, http, config, build = self.host()
+        plan, calls = proposal(config), []
+        def before(kind, request):
+            if kind == 'create_plan_ticket' and request['summary'] == 'Integrate component':
+                raise Crash()
+        with self.assertRaises(Crash):
+            apply_plan(plan, approval(plan), self.capture(ports, calls, before), config, NOW)
+        corrected = deepcopy(plan)
+        corrected['tickets'][-1]['priority'] = 'High'
+        seal(corrected)
+        restarted = build(dict(config, _http_transport=http, _runner=base.FakeRunner(), _clock=base.FakeClock()))
+        http.calls.clear()
+        with self.assertRaisesRegex(ValidationError, 'E-1.*M-1:release.*T-1.*next-sprint'):
+            apply_plan(corrected, approval(corrected), restarted, config, NOW)
+        self.assertEqual([], http.calls)
+        corrected['epics'][0]['existing_epic_key'] = next(k for k, v in http.issues.items()
+            if v['fields']['issuetype']['name'] == 'Epic')
+        corrected['tickets'][0]['existing_issue_key'] = next(k for k, v in http.issues.items()
+            if v['fields']['summary'] == 'Build component')
+        corrected['milestones'][0]['existing_release_id'] = '9'
+        corrected['next_sprint']['existing_sprint_id'] = 8
+        seal(corrected)
+        before_posts = len(http.posts)
+        result = apply_plan(corrected, approval(corrected), restarted, config, NOW)
+        self.assertEqual('APPLIED', result['status'])
+        self.assertEqual(4, len(http.issues))
+        self.assertEqual(2, sum(path == '/rest/api/3/issue' for path, _ in http.posts[before_posts:]))
+        self.assertEqual(4, len(result['adopted']))
+        kept = corrected['tickets'][0]['existing_issue_key']
+        self.assertEqual([8], [v['id'] for v in http.issues[kept]['fields'][base.FIELDS['sprint']]])
+        self.assertEqual(11, len(http.posts))
+
+    def test_expiry_during_port_reads_refuses_before_post(self):
+        ports, http, config, _ = self.host()
+        plan = proposal(config)
+        current = [NOW]
+        original = http.respond
+        def respond(method, url, *, body):
+            answer = original(method, url, body=body)
+            if method == 'GET' and '/board/5/sprint?' in url:
+                current[0] = datetime(2026, 12, 1, tzinfo=timezone.utc)
+            return answer
+        http.respond = respond
+        result = apply_plan(plan, approval(plan), ports, config, lambda: current[0])
+        self.assertEqual('VALIDATION_REFUSED', result['stopped'][0]['outcome'])
+        self.assertNotIn('external automation', result['stopped'][0]['reason'])
+        self.assertEqual([], http.posts)
+
+    def test_expiry_during_intent_persistence_sends_no_post(self):
+        ports, http, config, _ = self.host()
+        plan, current = proposal(config), [NOW]
+        original_open = base.os.open
+        def open_intent(path, flags, *args, **kwargs):
+            descriptor = original_open(path, flags, *args, **kwargs)
+            if flags & base.os.O_WRONLY and base.Path(path).name.startswith('plan-write-'):
+                current[0] = datetime(2026, 12, 1, tzinfo=timezone.utc)
+            return descriptor
+        with base.patch('agentic.jira_plan_writes.os.open', side_effect=open_intent):
+            result = apply_plan(plan, approval(plan), ports, config, lambda: current[0])
+        self.assertEqual([], http.posts)
+        self.assertEqual('VALIDATION_REFUSED', result['stopped'][0]['outcome'])
+        self.assertNotIn('external automation', result['stopped'][0]['reason'])
+        records = [json.loads(p.read_text()) for p in base.Path(config['codex']['run_record_directory']).glob('plan-write-*.json')]
+        self.assertTrue(records)
+        self.assertTrue(all(r['stop_kind'] == 'VALIDATION_REFUSED' and not r['did_write'] for r in records))
+        http.calls.clear()
+        with self.assertRaises(ValidationError) as caught:
+            ports['ensure_next_sprint'](records[0]['request'])
+        self.assertNotIn('external automation', str(caught.exception))
+        self.assertEqual([], http.calls)
+
+    def test_unapproved_sprint_creation_dates_and_release_name_make_zero_writes(self):
+        for mode in ('sprint', 'release'):
+            with self.subTest(mode=mode):
+                ports, http, config, _ = self.host()
+                plan = proposal(config)
+                if mode == 'sprint':
+                    plan['next_sprint']['start_date'] = '2026-12-01'
+                else:
+                    http.versions = [dict(id='9', projectId='project-1', name='M-1',
+                        startDate='2026-11-30', releaseDate='2026-12-14')]
+                seal(plan)
+                result = apply_plan(plan, approval(plan), ports, config, NOW)
+                self.assertEqual('VALIDATION_REFUSED', result['stopped'][0]['outcome'])
+                self.assertEqual([], http.posts)
+
+    def test_expiry_after_first_write_stops_further_writes(self):
+        ports, http, config, _ = self.host()
+        plan, current = proposal(config), [NOW]
+        original = http.respond
+        def respond(method, url, *, body):
+            answer = original(method, url, body=body)
+            if method == 'POST':
+                current[0] = datetime(2026, 12, 1, tzinfo=timezone.utc)
+            return answer
+        http.respond = respond
+        result = apply_plan(plan, approval(plan), ports, config, lambda: current[0])
+        self.assertEqual('VALIDATION_REFUSED', result['stopped'][0]['outcome'])
+        self.assertEqual(1, len(result['written']))
+        self.assertEqual(1, len(http.posts))
+        self.assertNotIn('external automation', result['stopped'][0]['reason'])
+
+    def test_sprint_dates_use_site_calendar_including_dst_offsets(self):
+        for zone, start, end in (
+                ('Pacific/Auckland', '2026-11-29T11:00:00Z', '2026-12-13T11:00:00Z'),
+                ('America/New_York', '2026-11-30T05:00:00Z', '2026-12-14T05:00:00Z'),
+                (None, '2026-11-30T00:00:00Z', '2026-12-14T00:00:00Z')):
+            with self.subTest(zone=zone):
+                ports, http, config, build = self.host()
+                if zone:
+                    config['jira']['plan_writes']['site_timezone'] = zone
+                    ports = build(dict(config, _http_transport=http, _runner=base.FakeRunner(), _clock=base.FakeClock()))
+                http.sprints[8] = dict(id=8, name='Existing', state='future', originBoardId=5,
+                    startDate=start, endDate=end)
+                plan = proposal(config)
+                self.assertEqual('APPLIED', apply_plan(plan, approval(plan), ports, config, NOW)['status'])
+
     def capture(self, ports, calls, before=None):
         def bind(kind):
-            def call(request):
+            def call(request, before_write=None):
                 if before:
                     before(kind, request)
                 calls.append((kind, deepcopy(request)))
-                return ports[kind](request)
+                return ports[kind](request, before_write=before_write)
             return call
-        return {kind: bind(kind) for kind in base.PORTS}
+        return dict(ports, **{kind: bind(kind) for kind in base.PORTS})
 
     def test_full_order_readback_fields_demo_links_and_retained_replay(self):
         ports, http, config, build = self.host()
@@ -85,16 +233,16 @@ class ApplyTests(unittest.TestCase):
         self.assertEqual('APPLIED', result['status'])
         self.assertEqual([], result['stopped'])
         self.assertEqual([], result['not_attempted'])
-        self.assertEqual(['create_release', 'create_epic', 'create_plan_ticket',
-            'create_plan_ticket', 'link_issues', 'ensure_next_sprint', 'assign_to_sprint',
+        self.assertEqual(['ensure_next_sprint', 'create_release', 'create_epic', 'create_plan_ticket',
+            'create_plan_ticket', 'link_issues', 'assign_to_sprint',
             'create_plan_ticket', 'assign_to_sprint', 'link_issues', 'link_issues'],
             [kind for kind, _ in calls])
         self.assertEqual(11, len(result['written']))
         self.assertTrue(all(row['result'] for row in result['written']))
-        leaf = calls[2][1]
+        leaf = calls[3][1]
         self.assertEqual(3, leaf['story_points'])
         self.assertEqual('9', leaf['fix_version'])
-        self.assertEqual(calls[1][1]['team'], leaf['team'])
+        self.assertEqual(calls[2][1]['team'], leaf['team'])
         demo = calls[7][1]
         self.assertEqual('Story', demo['issue_type'])
         self.assertIn('Working component', demo['description'])
@@ -111,7 +259,10 @@ class ApplyTests(unittest.TestCase):
         self.assertEqual(original, plan)
         posts = deepcopy(http.posts)
         restarted = build(dict(config, _http_transport=http, _runner=base.FakeRunner(), _clock=base.FakeClock()))
-        self.assertEqual(result, apply_plan(plan, approval(plan), restarted, config, NOW))
+        replay = apply_plan(plan, approval(plan), restarted, config, NOW)
+        self.assertEqual('APPLIED', replay['status'])
+        self.assertEqual([], replay['written'])
+        self.assertEqual(result['written'], replay['replayed'])
         self.assertEqual(posts, http.posts)
 
     def test_crash_after_each_completed_operation_resumes_without_duplicate_posts(self):
@@ -141,22 +292,24 @@ class ApplyTests(unittest.TestCase):
                 ports, http, config, build = self.host()
                 plan, calls = proposal(config), []
                 def before(kind, request):
-                    if len(calls) == 2:
+                    if len(calls) == 3:
                         http.readback_mismatch = mode == 'mismatch'
                         http.timeout = mode == 'timeout'
                 result = apply_plan(plan, approval(plan), self.capture(ports, calls, before), config, NOW)
                 self.assertEqual('STOPPED', result['status'])
-                self.assertEqual(2, len(result['written']))
+                self.assertEqual(3, len(result['written']))
                 self.assertEqual(1, len(result['stopped']))
                 self.assertEqual('T-1', result['stopped'][0]['item_id'])
-                self.assertEqual(8, len(result['not_attempted']))
+                self.assertEqual(7, len(result['not_attempted']))
+                self.assertEqual('OBSERVED_MISMATCH' if mode == 'mismatch' else 'UNKNOWN_OUTCOME',
+                                 result['stopped'][0]['outcome'])
                 self.assertIn('suspected external automation', result['stopped'][0]['reason'])
-                self.assertEqual(3, len(http.posts))
+                self.assertEqual(4, len(http.posts))
                 http.timeout = http.readback_mismatch = False
                 restarted = build(dict(config, _http_transport=http, _runner=base.FakeRunner(), _clock=base.FakeClock()))
                 again = apply_plan(plan, approval(plan), restarted, config, NOW)
                 self.assertEqual('STOPPED', again['status'])
-                self.assertEqual(3, len(http.posts))
+                self.assertEqual(4, len(http.posts))
 
     def test_mismatched_expired_unverified_and_malformed_approvals_refuse_before_request(self):
         ports, http, config, _ = self.host()
@@ -206,9 +359,10 @@ class ApplyTests(unittest.TestCase):
         result = apply_plan(plan, approval(plan), ports, config, NOW)
         self.assertEqual('STOPPED', result['status'])
         self.assertEqual('ensure_next_sprint', result['stopped'][0]['port'])
-        self.assertEqual(5, len(result['written']))
-        self.assertEqual(5, len(result['not_attempted']))
-        self.assertEqual(5, len(http.posts))
+        self.assertEqual(0, len(result['written']))
+        self.assertEqual(10, len(result['not_attempted']))
+        self.assertEqual(0, len(http.posts))
+        self.assertEqual('VALIDATION_REFUSED', result['stopped'][0]['outcome'])
 
     def test_crash_after_post_before_readback_retains_intent_and_never_reissues(self):
         ports, http, config, build = self.host()
@@ -216,7 +370,7 @@ class ApplyTests(unittest.TestCase):
         original = http.respond
         def respond(method, url, *, body):
             response = original(method, url, body=body)
-            if method == 'POST' and len(http.posts) == 3:
+            if method == 'POST' and len(http.posts) == 4:
                 raise Crash()
             return response
         http.respond = respond
@@ -226,9 +380,10 @@ class ApplyTests(unittest.TestCase):
         restarted = build(dict(config, _http_transport=http, _runner=base.FakeRunner(), _clock=base.FakeClock()))
         result = apply_plan(plan, approval(plan), restarted, config, NOW)
         self.assertEqual('STOPPED', result['status'])
-        self.assertEqual(2, len(result['written']))
+        self.assertEqual(0, len(result['written']))
+        self.assertEqual(3, len(result['replayed']))
         self.assertEqual('T-1', result['stopped'][0]['item_id'])
-        self.assertEqual(3, len(http.posts))
+        self.assertEqual(4, len(http.posts))
 
     def test_unresolved_release_points_or_later_sprint_refuse_before_requests(self):
         for mode in ('points', 'release', 'sprint', 'existing'):
@@ -250,10 +405,11 @@ class ApplyTests(unittest.TestCase):
     def test_returned_unknown_status_stops_without_calling_later_ports(self):
         _, _, config, _ = self.host()
         plan, calls = proposal(config), []
-        def unknown(request):
+        def unknown(request, before_write=None):
             calls.append(request)
             return dict(status='UNKNOWN')
-        ports = {kind: unknown for kind in base.PORTS}
+        ports = dict({kind: unknown for kind in base.PORTS},
+                     prepare_plan_apply=lambda steps: {}, check_plan_releases=lambda steps, adopted: None)
         result = apply_plan(plan, approval(plan), ports, config, NOW)
         self.assertEqual('STOPPED', result['status'])
         self.assertEqual([], result['written'])

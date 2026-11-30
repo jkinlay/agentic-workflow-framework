@@ -4247,8 +4247,8 @@
   },
   {
     "path": ".agentic/lib/agentic/jira_plan_writes.py",
-    "context": "execute",
-    "line": 160,
+    "context": "validate_write_request",
+    "line": 175,
     "call": "pattern.replace('{start_date}', '')",
     "fingerprint": "dd57aca0b8f9ea3c92ae2bfddefdc2eaa97ff9031c9d977c822af3e8982c9e3d",
     "object": "string template replacement",
@@ -4258,8 +4258,8 @@
   },
   {
     "path": ".agentic/lib/agentic/jira_plan_writes.py",
-    "context": "execute",
-    "line": 160,
+    "context": "validate_write_request",
+    "line": 175,
     "call": "pattern.replace('{start_date}', '')",
     "fingerprint": "dd57aca0b8f9ea3c92ae2bfddefdc2eaa97ff9031c9d977c822af3e8982c9e3d",
     "object": "string template replacement",
@@ -4270,7 +4270,7 @@
   {
     "path": ".agentic/lib/agentic/jira_plan_writes.py",
     "context": "retain",
-    "line": 274,
+    "line": 449,
     "call": "os.open(destination, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 384)",
     "fingerprint": "1713daabb335ba35a4ed4831aa11f3c193fdfe1b41d71082c6c58fe30bc6dcf6",
     "object": "controller-owned durable plan-item and operation intents",
@@ -4281,7 +4281,7 @@
   {
     "path": ".agentic/lib/agentic/jira_plan_writes.py",
     "context": "execute",
-    "line": 420,
+    "line": 607,
     "call": "settings['sprint_name_pattern'].replace('{start_date}', start.isoformat())",
     "fingerprint": "4657156d4a7cb269239b2750d32e3b0a316efd768d942e72111ff19715d6838b",
     "object": "string template replacement",
@@ -4292,7 +4292,7 @@
   {
     "path": ".agentic/lib/agentic/jira_plan_apply.py",
     "context": "_time",
-    "line": 49,
+    "line": 54,
     "call": "value.replace('Z', '+00:00')",
     "fingerprint": "9ac266fae45b094981675059a2ec99c4b3e5b2d686999c01a13ca5e544e48189",
     "object": "approval timestamp string",
