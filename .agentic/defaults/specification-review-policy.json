@@ -50,6 +50,13 @@
       "date": "2026-11-30",
       "source": "owner decision",
       "replaces": "findings-only gate; marks never gate"
+    },
+    "accepted_major_exemption": {
+      "value": "ONLY_OPEN_FINDINGS_OWNER_ACCEPTED_MAJORS_WITH_BOUND_REASONS",
+      "status": "CONFIRMED",
+      "owner_quote": "Yes, accepted Major can pass",
+      "date": "2026-11-30",
+      "source": "owner decision"
     }
   }
 }

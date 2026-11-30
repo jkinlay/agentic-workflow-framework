@@ -25,9 +25,9 @@ Record each finding's stable ID, criterion, severity, location, evidence
 (quotation or check reference), consequence and closure condition. Discard
 unsupported findings. Retain history and verify closures through specification
 changes or owner decisions; author explanations alone cannot close findings.
-The gate requires no open Blocker, every Major fixed or owner-accepted with reason,
-and all applicable marks 9+, except at most one 8 without an open Major.
-Minors do not block. Mandatory boundaries cannot be waived.
+Gate: no open Blocker; Majors fixed or owner-accepted with bound reasons; Minors
+nonblocking. Exempt criteria whose only open findings are accepted Majors; others
+need 9+, allowing one 8 without an open Major. Mandatory boundaries cannot be waived.
 
 Use the [specification-review record](../templates/specification-review.yaml),
 binding document, mechanical output, profiles, evidence, history and reviewer

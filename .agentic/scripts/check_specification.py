@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check a specification and recompute findings-plus-marks review gates offline."""
+"""Recompute offline review gates, including the bound owner-accepted Major exemption."""
 import argparse
 import json
 from pathlib import Path

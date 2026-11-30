@@ -34,8 +34,9 @@ UNVERIFIED evidence and explain remaining limitations. Never claim checks ran
 without results or fetch external evidence without authorization.
 
 Request separate-context review under [chapter 53](../docs/53-SPECIFICATION-REVIEW.md);
-require its findings gate AND marks 9+ on every applicable criterion, except
-at most one 8 without an open Major. A specification may not redefine the gate.
+require its findings gate. Exempt criteria whose only open findings are
+owner-accepted Majors with bound reasons; others need 9+, allowing one 8 without
+an open Major. A specification may not redefine the gate.
 Report the document version,
 profile, checks, unresolved choices and next action. Creation and checker output
 grant no acceptance, execution or merge authority.

@@ -32,6 +32,73 @@ def identity(family='synthetic-family', kind='MODEL'):
 
 
 class SpecificationReviewTests(unittest.TestCase):
+    def accepted_major(self):
+        for mark in self.record['scorecard']:
+            mark['mark'] = 9
+        finding = self.add_finding()
+        finding.update(status='OWNER_ACCEPTED', resolution=dict(kind='OWNER_DECISION',
+            actor='synthetic owner', reason='accept local rework', evidence=['synthetic decision'],
+            document_sha256=digest(self.spec)))
+        self.owner_decision(finding)
+        self.record['gate'] = 'PASS'
+        return finding
+
+    def test_accepted_major_with_other_nines_passes_and_history_recomputes(self):
+        self.accepted_major()
+        result, code = self.run_review()
+        self.assertEqual((0, 'PASS', 'PASS'), (code, result['gate'], result['status']), result)
+        previous = self.advance()
+        result, code = self.run_review(previous)
+        self.assertEqual((0, 'PASS'), (code, result['gate']), result)
+
+    def test_accepted_major_with_one_other_eight_passes(self):
+        self.accepted_major()
+        self.record['scorecard'][0]['mark'] = 8
+        result, code = self.run_review()
+        self.assertEqual((0, 'PASS'), (code, result['gate']), result)
+
+    def test_accepted_major_with_two_other_eights_fails(self):
+        self.accepted_major()
+        for mark in self.record['scorecard'][:2]:
+            mark['mark'] = 8
+        self.record['gate'] = 'FAIL'
+        result, code = self.run_review()
+        self.assertEqual((1, 'FAIL'), (code, result['gate']), result)
+
+    def test_accepted_major_without_bound_reason_fails(self):
+        finding = self.accepted_major()
+        finding['resolution']['reason'] = 'different unbound reason'
+        self.assertIn('SR-OWNER-DECISION', self.assert_invalid()['errors'])
+
+    def test_unaccepted_major_cannot_use_exemption(self):
+        self.accepted_major()
+        self.record['findings'][0].update(status='OPEN', resolution=None)
+        self.record['gate'] = 'FAIL'
+        result, code = self.run_review()
+        self.assertEqual((1, 'FAIL'), (code, result['gate']), result)
+
+    def test_accepted_major_with_open_minor_on_same_criterion_is_not_exempt(self):
+        self.accepted_major()
+        minor = self.finding('MINOR')
+        minor['id'] = 'SF-002'
+        self.record['findings'].append(minor)
+        self.record['scorecard'][3]['findings'].append(minor['id'])
+        self.record['gate'] = 'FAIL'
+        result, code = self.run_review()
+        self.assertEqual((1, 'FAIL'), (code, result['gate']), result)
+
+    def test_cli_accepted_major_and_one_other_eight_passes(self):
+        self.accepted_major()
+        self.record['scorecard'][0]['mark'] = 8
+        self.run_review()
+        command = [sys.executable, '-B', str(ROOT / '.agentic/scripts/check_specification.py'),
+                   'validate-review', '--root', str(self.root), '--spec', 'specification.md',
+                   '--mechanical', 'mechanical.json', '--review', 'review.json']
+        proc = subprocess.run(command, capture_output=True, timeout=30, env=os.environ.copy())
+        result = json.loads(proc.stdout)
+        self.assertEqual((0, 'PASS', 'PASS'), (proc.returncode, result['gate'], result['status']), result)
+        self.assertFalse(result['execution_authority'])
+
     def test_nine_plus_gate_with_clear_findings(self):
         for mark in self.record['scorecard']:
             mark['mark'] = 9
@@ -246,8 +313,7 @@ class SpecificationReviewTests(unittest.TestCase):
         self.record['gate'] = 'PASS'
         self.assertIn('SR-OWNER-DECISION', self.assert_invalid()['errors'])
         self.owner_decision(finding)
-        self.record['gate'] = 'FAIL'
-        self.assertEqual(1, self.run_review()[1])
+        self.assertEqual(0, self.run_review()[1])
         for field in ('id', 'version', 'sha256'):
             self.owner_decision(finding)
             decision = json.loads((self.root / 'owner-decision.json').read_bytes())
@@ -403,8 +469,7 @@ class SpecificationReviewTests(unittest.TestCase):
             reason='synthetic local rework accepted', evidence=['synthetic owner decision'], document_sha256=digest(self.spec)))
         self.record['gate'] = 'PASS'
         self.owner_decision(finding)
-        self.record['gate'] = 'FAIL'
-        self.assertEqual(1, self.run_review()[1])
+        self.assertEqual(0, self.run_review()[1])
         finding['resolution']['reason'] = ' '
         self.assert_invalid()
         finding['resolution']['reason'] = 'accepted'

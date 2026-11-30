@@ -6,8 +6,8 @@
     "version": "1",
     "sha256": "985d9e64067f67edd4cca49d7c7bfefeedbaa64b3283c6777497f9ed45342fad"
   },
-  "rubric_sha256": "75ab646904febe736ee27ace1c8befd6519d052e52415029e3bda8902859dc7c",
-  "policy_sha256": "2ff49e7c951ad8bdcfdbbf73dfba29c2ef65f26d1d49905d2d42467731c75eca",
+  "rubric_sha256": "1396c39e50dc4bce17f1a188a1afdcc9c719f22ffc9282da99bb0bc805b15132",
+  "policy_sha256": "a497418449f37f0e16fbfdcf2e9683fa6e0b6651c8d8c4005137ef9c9d44923b",
   "declared_profile": {
     "P-1": {
       "enabled": false,

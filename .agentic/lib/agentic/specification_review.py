@@ -78,13 +78,20 @@ def findings_gate(findings):
 
 
 def review_gate(record):
-    """Require clear findings and 9+, allowing one 8 without an open Major."""
+    """Exempt only accepted open Majors; validate their bound decisions separately."""
     findings, scores = record['findings'], record['scorecard']
     applicable = set(CORE) | {m for m, q in MODULES.items() if record['effective_profile'][q]['enabled']}
     if (findings_gate(findings) != 'PASS' or len(scores) != len(applicable) or
             {m['criterion'] for m in scores} != applicable or
-            any(type(m['mark']) is not int or m['mark'] < 8 for m in scores) or
-            sum(m['mark'] == 8 for m in scores) > 1):
+            any(type(m['mark']) is not int for m in scores)):
+        return 'FAIL'
+    exempt = set()
+    for criterion in applicable:
+        opened = [f for f in findings if f['criterion'] == criterion and f['status'] != 'FIXED']
+        if opened and all(f['severity'] == 'MAJOR' and f['status'] == 'OWNER_ACCEPTED' for f in opened):
+            exempt.add(criterion)
+    gated = [m for m in scores if m['criterion'] not in exempt]
+    if any(m['mark'] < 8 for m in gated) or sum(m['mark'] == 8 for m in gated) > 1:
         return 'FAIL'
     if any(m['mark'] == 8 and any(
             f['criterion'] == m['criterion'] and f['severity'] == 'MAJOR' and

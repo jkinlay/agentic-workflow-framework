@@ -1,6 +1,6 @@
 # Specification review rubric
 
-AWF 1.9.7. This is the normative specification rubric. A specification may not
+AWF 1.9.7. Normative specification rubric. A specification may not
 redefine the gate. Existing AWF authority boundaries remain mandatory.
 
 ## Rules of use
@@ -19,7 +19,7 @@ redefine the gate. Existing AWF authority boundaries remain mandatory.
 
 ## Profile
 
-Answer each question with a boolean and reason before review:
+Answer with booleans and reasons before review:
 
 | Question | Yes enables |
 | --- | --- |
@@ -31,7 +31,7 @@ Answer each question with a boolean and reason before review:
 
 ## Criteria
 
-Every review covers all twelve core criteria and every enabled module.
+Review all twelve core criteria and enabled modules.
 
 | ID | Criterion and required challenge |
 | --- | --- |
@@ -72,8 +72,9 @@ its findings. Anchors: 2 absent/contradicted; 5 present but requires guessing;
 8 actionable, remaining findings Minor; 10 no findings and clean mechanical
 checks. An open Major/Blocker forbids 8+. Retained owner-accepted Majors also stay
 below 8. Ten requires no findings for that criterion and all checks clean.
-Show previous marks; first review uses null with FIRST_REVIEW. Passing also
-requires every applicable criterion at 9+, except at most one 8 with no open Major.
+Show previous marks; first review uses null with FIRST_REVIEW. Exempt criteria
+whose only open findings are owner-accepted Majors with bound reasons; other
+applicable criteria need 9+, allowing one 8 with no open Major.
 
 ## Confirmed owner values
 
@@ -81,8 +82,8 @@ Confirmed 28 November 2026: A/B requires a different model family or human befor
 acceptance; report marks; original findings-only gate; shipped offline checker
 with attached output; three rounds, then owner on failure. Unknown family fails
 independence. Quotes: [confirmed defaults](../defaults/specification-review-policy.json).
-On 30 November 2026, "Yes, same 9+ rule" replaced the findings-only gate with
-the combined findings-and-marks gate above; three rounds remain unchanged.
+30 November 2026: "Yes, same 9+ rule" replaced the findings-only gate;
+"Yes, accepted Major can pass" added the exemption above. Three rounds remain.
 
 Use [format](54-SPECIFICATION-FORMAT.md) and review template.
 `check_specification.py validate-review` recomputes the gate and validates records,
