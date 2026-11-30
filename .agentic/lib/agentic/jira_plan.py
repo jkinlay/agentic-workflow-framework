@@ -375,6 +375,10 @@ def build_plan(proposal, specification, config):
         if 'existing_demo_issue_key' in row:
             row['demo_story']['existing_issue_key'] = row['existing_demo_issue_key']
         result['milestones'].append(row)
+    # Later work is dated backlog, without a Sprint milestone Release.
+    for ticket in result['tickets']:
+        if ticket['id'] not in selected:
+            ticket['milestone'] = None
     result['overlap_warnings'] = []
     def reachable(before, after):
         pending, seen = list(tickets[after]['dependencies']), set()

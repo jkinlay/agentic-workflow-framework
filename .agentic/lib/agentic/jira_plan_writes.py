@@ -81,7 +81,7 @@ envelope = {'operation_id', 'plan_id', 'project_id'}
 shapes = {
     'create_epic': {'plan_item_id', 'summary', 'description', 'team', 'start_date', 'due_date', 'story_points', 'labels'},
     'create_plan_ticket': {'summary', 'description', 'team', 'start_date', 'due_date', 'story_points',
-                           'plan_item_id', 'labels', 'issue_type', 'priority', 'parent_epic', 'fix_version'},
+                           'plan_item_id', 'labels', 'issue_type', 'priority', 'parent_epic'},
     'create_release': {'plan_item_id', 'name', 'start_date', 'release_date'},
     'link_issues': {'plan_item_id', 'source', 'target', 'relationship'},
     'ensure_next_sprint': set(),
@@ -89,7 +89,7 @@ shapes = {
 }
 optional = {kind: {'specification_sha256', 'specification_item_id'} for kind in kinds}
 optional['create_epic'] |= {'existing_issue_key'}
-optional['create_plan_ticket'] |= {'existing_issue_key'}
+optional['create_plan_ticket'] |= {'existing_issue_key', 'fix_version'}
 optional['create_release'] |= {'existing_release_id'}
 optional['ensure_next_sprint'] |= {'start_date', 'end_date', 'existing_sprint_id'}
 optional['assign_to_sprint'] |= {'existing_issue_key'}
@@ -208,10 +208,11 @@ def validate_write_request(kind, request, jira, policy=None):
         if kind == 'create_plan_ticket':
             require(request['issue_type'] in ('Task', 'Story'), 'Planned leaf must be Task or Story')
             text(request['priority'], 'Plan priority')
-            text(request['fix_version'], 'Plan fix version')
+            if 'fix_version' in request:
+                text(request['fix_version'], 'Plan fix version')
             issue_key(jira, request['parent_epic'])
             fields.update(parent={'key': request['parent_epic']}, priority={'name': request['priority']},
-                          fixVersions=[{'id': request['fix_version']}])
+                          fixVersions=[{'id': request['fix_version']}] if 'fix_version' in request else [])
     elif kind == 'create_release':
         text(request['name'], 'Release name')
         if 'existing_release_id' in request:
@@ -339,7 +340,9 @@ def build_plan_write_ports(jira, record_dir, scope_config, provider_identity,
         require_release_proof(kind, request, record)
         return record['response']
 
-    def prepare_plan_apply(steps):
+    def prepare_plan_apply(steps, *, capability=None):
+        from .jira_plan_apply import require_apply_capability
+        require_apply_capability(capability, [step['request']['plan_id'] for step in steps])
         policy = scope_config()
         for step in steps:
             validate_write_request(step['port'], step['validation_request'], jira, policy)
@@ -378,6 +381,9 @@ def build_plan_write_ports(jira, record_dir, scope_config, provider_identity,
                     creation_operation_id=foreign[0]['request']['operation_id'])
         require(not missing, 'Specification has retained items requiring matching existing identities and provider ownership: ' + ', '.join(sorted(missing)))
         for step in current.values():
+            if step['port'] in ('create_epic', 'create_plan_ticket'):
+                require(step.get('existing') == step['validation_request'].get('existing_issue_key'),
+                        'Adoption requires an explicitly listed existing issue key')
             if step.get('existing') is not None and step['port'] in ('create_epic', 'create_plan_ticket'):
                 request = step['validation_request']
                 fields = validate_write_request(step['port'], request, jira, policy)
@@ -388,7 +394,9 @@ def build_plan_write_ports(jira, record_dir, scope_config, provider_identity,
                     require(value['id'] == adopted[step['operation_id']]['result']['id'], 'Adopted issue identity changed')
         return adopted
 
-    def check_plan_releases(steps, adopted):
+    def check_plan_releases(steps, adopted, *, capability=None):
+        from .jira_plan_apply import require_apply_capability
+        require_apply_capability(capability, [step['request']['plan_id'] for step in steps])
         # Read all Release conflicts before Sprint resolution can create anything.
         policy = scope_config()
         scope(policy)
@@ -417,7 +425,9 @@ def build_plan_write_ports(jira, record_dir, scope_config, provider_identity,
             else:
                 require('existing_release_id' not in request, 'Existing Release ID not found')
 
-    def execute(kind, request, before_write=None):
+    def execute(kind, request, before_write=None, capability=None):
+        from .jira_plan_apply import require_apply_capability
+        before_write = require_apply_capability(capability, [request.get('plan_id')])
         policy = scope_config()
         fields = validate_write_request(kind, request, jira, policy)
         settings = jira['plan_writes']
@@ -496,12 +506,10 @@ def build_plan_write_ports(jira, record_dir, scope_config, provider_identity,
 
         def post(url, body):
             nonlocal sent
-            if before_write is not None:
-                before_write()
+            before_write()
             retain()
             observations.clear()
-            if before_write is not None:
-                before_write()
+            before_write()
             sent = True
             retained['did_write'] = True
             response = api('POST', url, body)
@@ -526,7 +534,8 @@ def build_plan_write_ports(jira, record_dir, scope_config, provider_identity,
                             or parent['fields'].get('issuetype', {}).get('hierarchyLevel') == 1,
                             'Planned parent must be an Epic')
                     scope(policy, labels=request['labels'], epics=[parent['key']])
-                    read_version(request['fix_version'])
+                    if 'fix_version' in request:
+                        read_version(request['fix_version'])
                 if 'existing_issue_key' in request:
                     admitted_issue(request['existing_issue_key'], policy, 'EPIC' if kind == 'create_epic' else 'LEAF')
                     value = read_issue(request['existing_issue_key'])
@@ -712,5 +721,5 @@ def build_plan_write_ports(jira, record_dir, scope_config, provider_identity,
                 raise PlanWriteStopped(stop_kind, 'Plan write stopped: ' + reason) from None
             raise
 
-    return dict({kind: (lambda request, before_write=None, kind=kind: execute(kind, request, before_write)) for kind in kinds},
+    return dict({kind: (lambda request, before_write=None, capability=None, kind=kind: execute(kind, request, before_write, capability)) for kind in kinds},
                 prepare_plan_apply=prepare_plan_apply, check_plan_releases=check_plan_releases)

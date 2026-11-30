@@ -17,10 +17,24 @@ from hashlib import sha256
 import json
 import re
 import time
+from weakref import WeakKeyDictionary
 
 from agentic import ValidationError
 from agentic.jira_plan_writes import (PlanWriteStopped, require_sprint_dates,
                                      validate_write_request)
+
+
+_APPLY_CAPABILITIES = WeakKeyDictionary()
+
+
+def require_apply_capability(capability, plan_ids):
+    try:
+        binding = _APPLY_CAPABILITIES.get(capability)
+    except TypeError:
+        binding = None
+    _require(binding is not None and set(plan_ids) <= {binding[0]},
+             'Verified apply capability required')
+    return binding[1]
 
 
 def _require(condition, reason):
@@ -89,8 +103,8 @@ def _compile(plan, config):
 
     releases = {}
     milestone_ids = {row['id'] for row in milestones}
-    owners = {row['id']: row['milestone'] for row in tickets}
-    _require(set(owners.values()) <= milestone_ids, 'Every ticket needs a milestone Release')
+    owners = {row['id']: row.get('milestone') for row in tickets}
+    _require(set(owners.values()) - {None} <= milestone_ids, 'Unknown ticket milestone Release')
     for row in milestones:
         _require(type(row['sprint_index']) is int and row['sprint_index'] >= 1
                  and row['demo_story']['sprint_index'] == row['sprint_index'], 'Invalid milestone Sprint')
@@ -137,7 +151,8 @@ def _compile(plan, config):
             **issue_fields(row, row['story_points'], description),
             issue_type=row.get('issue_type', 'Task'), priority=row['priority'],
             parent_epic=_Ref(created_epics[row['epic']], 'key'),
-            fix_version=_Ref(releases[owners[row['id']]], 'id'))
+            **({'fix_version': _Ref(releases[owners[row['id']]], 'id')}
+               if row['id'] in selected and owners[row['id']] is not None else {}))
         steps[-1]['existing'] = row.get('existing_issue_key')
     for row in tickets:
         for dependency in sorted(row['dependencies']):
@@ -174,7 +189,8 @@ def _compile(plan, config):
             **({'existing_issue_key': demo['existing_issue_key']} if demo.get('existing_issue_key') else {}),
             **issue_fields(fields, demo['story_points'], description),
             issue_type=demo.get('issue_type', 'Story'), priority=demo['priority'],
-            parent_epic=_Ref(created_epics[demo['epic']], 'key'), fix_version=_Ref(releases[row['id']], 'id'))
+            parent_epic=_Ref(created_epics[demo['epic']], 'key'),
+            **({'fix_version': _Ref(releases[row['id']], 'id')} if row['sprint_index'] == 1 else {}))
         _require(demo.get('issue_type', 'Story') == 'Story', 'Milestone demo must be a Story')
         steps[-1]['existing'] = demo.get('existing_issue_key')
         if row['sprint_index'] == 1:
@@ -251,65 +267,78 @@ def apply_plan(plan, verified_approval, ports, config, now):
         _require(all(callable(ports.get(step['port'])) for step in steps), 'Required plan port unavailable')
         _require(callable(ports.get('prepare_plan_apply')) and callable(ports.get('check_plan_releases')),
                  'Governed plan admission ports required')
-        adopted = ports['prepare_plan_apply'](steps)
-    except (KeyError, TypeError, ValueError, AttributeError, OverflowError) as exc:
+        # No importable capability value or constructor: only verified apply
+        # can issue one, scoped to this plan and its live approval recheck.
+        class ApplyCapability:
+            pass
+        capability = ApplyCapability()
+        _APPLY_CAPABILITIES[capability] = (bound, check_approval)
+        adopted = ports['prepare_plan_apply'](steps, capability=capability)
+    except BaseException as exc:
+        if 'capability' in locals():
+            _APPLY_CAPABILITIES.pop(capability, None)
+        if not isinstance(exc, (KeyError, TypeError, ValueError, AttributeError, OverflowError)):
+            raise
         raise ValidationError('Plan apply admission refused: ' + str(exc)) from None
 
-    results = {}
-    report = dict(status='APPLIED', plan_sha256=bound, written=[], replayed=[], adopted=[], observed=[], stopped=[], not_attempted=[])
-
-    def resolve(value):
-        if isinstance(value, _Ref):
-            return results[value.operation][value.field]
-        return value
-
-    def identity(step):
-        return {key: step[key] for key in ('operation_id', 'item_id', 'step', 'port')}
-
-    def stop(step, exc, pending):
-        if isinstance(exc, PlanWriteStopped):
-            outcome = exc.stop_kind
-        elif isinstance(exc, ValidationError):
-            outcome = 'VALIDATION_REFUSED'
-        else:
-            outcome = 'UNKNOWN_OUTCOME'
-        reason = str(exc)
-        if outcome != 'VALIDATION_REFUSED' and 'suspected external automation' not in reason:
-            reason = 'suspected external automation conflict; stopped without reissue: ' + reason
-        report['status'] = 'STOPPED'
-        report['stopped'] = [dict(identity(step), outcome=outcome, reason=reason)]
-        report['not_attempted'] = [identity(row) for row in pending]
-
     try:
-        check_approval()
-        ports['check_plan_releases'](steps, adopted)
-    except Exception as exc:
-        release = next(step for step in steps if step['port'] == 'create_release')
-        stop(release, exc, [step for step in steps if step is not release])
-        return report
+        results = {}
+        report = dict(status='APPLIED', plan_sha256=bound, written=[], replayed=[], adopted=[], observed=[], stopped=[], not_attempted=[])
 
-    for index, step in enumerate(steps):
+        def resolve(value):
+            if isinstance(value, _Ref):
+                return results[value.operation][value.field]
+            return value
+
+        def identity(step):
+            return {key: step[key] for key in ('operation_id', 'item_id', 'step', 'port')}
+
+        def stop(step, exc, pending):
+            if isinstance(exc, PlanWriteStopped):
+                outcome = exc.stop_kind
+            elif isinstance(exc, ValidationError):
+                outcome = 'VALIDATION_REFUSED'
+            else:
+                outcome = 'UNKNOWN_OUTCOME'
+            reason = str(exc)
+            if outcome != 'VALIDATION_REFUSED' and 'suspected external automation' not in reason:
+                reason = 'suspected external automation conflict; stopped without reissue: ' + reason
+            report['status'] = 'STOPPED'
+            report['stopped'] = [dict(identity(step), outcome=outcome, reason=reason)]
+            report['not_attempted'] = [identity(row) for row in pending]
+
         try:
             check_approval()
-            request = {key: resolve(value) for key, value in step['request'].items()}
-            observed = ports[step['port']](deepcopy(request), before_write=check_approval)
-            category = 'replayed' if getattr(observed, 'replayed', False) else 'written'
-            if hasattr(observed, 'wrote') and not observed.wrote and not observed.replayed:
-                category = 'adopted' if step['existing'] is not None else 'observed'
-            if not isinstance(observed, dict) or observed.get('status') in ('STOPPED', 'UNKNOWN', 'INTENT', 'CREATED'):
-                raise PlanWriteStopped('UNKNOWN_OUTCOME', 'Port outcome unknown or STOPPED; never reissue')
-            field = 'key' if step['port'] in ('create_epic', 'create_plan_ticket', 'assign_to_sprint') else 'id'
-            if observed.get(field) is None:
-                raise PlanWriteStopped('UNKNOWN_OUTCOME', 'Port observation identity unavailable; never reissue')
-            if step['port'] == 'ensure_next_sprint':
-                try:
-                    _require(observed.get('state') == 'future', 'Observed Sprint is not future')
-                    require_sprint_dates(observed, step['request'], config['jira']['plan_writes'])
-                except (ValidationError, KeyError, ValueError) as exc:
-                    raise PlanWriteStopped('OBSERVED_MISMATCH', str(exc)) from None
-            results[step['operation_id']] = deepcopy(observed)
-            report[category].append(dict(identity(step), result=deepcopy(dict(observed))))
+            ports['check_plan_releases'](steps, adopted, capability=capability)
         except Exception as exc:
-            stop(step, exc, steps[index + 1:])
-            break
-    return report
+            release = next(step for step in steps if step['port'] == 'create_release')
+            stop(release, exc, [step for step in steps if step is not release])
+            return report
+
+        for index, step in enumerate(steps):
+            try:
+                check_approval()
+                request = {key: resolve(value) for key, value in step['request'].items()}
+                observed = ports[step['port']](deepcopy(request), before_write=check_approval, capability=capability)
+                category = 'replayed' if getattr(observed, 'replayed', False) else 'written'
+                if hasattr(observed, 'wrote') and not observed.wrote and not observed.replayed:
+                    category = 'adopted' if step['existing'] is not None else 'observed'
+                if not isinstance(observed, dict) or observed.get('status') in ('STOPPED', 'UNKNOWN', 'INTENT', 'CREATED'):
+                    raise PlanWriteStopped('UNKNOWN_OUTCOME', 'Port outcome unknown or STOPPED; never reissue')
+                field = 'key' if step['port'] in ('create_epic', 'create_plan_ticket', 'assign_to_sprint') else 'id'
+                if observed.get(field) is None:
+                    raise PlanWriteStopped('UNKNOWN_OUTCOME', 'Port observation identity unavailable; never reissue')
+                if step['port'] == 'ensure_next_sprint':
+                    try:
+                        _require(observed.get('state') == 'future', 'Observed Sprint is not future')
+                        require_sprint_dates(observed, step['request'], config['jira']['plan_writes'])
+                    except (ValidationError, KeyError, ValueError) as exc:
+                        raise PlanWriteStopped('OBSERVED_MISMATCH', str(exc)) from None
+                results[step['operation_id']] = deepcopy(observed)
+                report[category].append(dict(identity(step), result=deepcopy(dict(observed))))
+            except Exception as exc:
+                stop(step, exc, steps[index + 1:])
+                break
+        return report
+    finally:
+        _APPLY_CAPABILITIES.pop(capability, None)

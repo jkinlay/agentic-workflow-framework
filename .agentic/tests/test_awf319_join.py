@@ -33,7 +33,7 @@ class JoinTests(unittest.TestCase):
     def setUp(self):
         commands.CommandsTests.setUp(self)
         writes.PlanWriteTests.setUp(self)
-        self.ports, self.http, host, self.build = writes.PlanWriteTests.host(self)
+        self.ports, self.http, host, self.build = writes.PlanWriteTests.host(self, raw=True)
         original = self.c
         self.c = host
         for key in ('execution', 'operating_calendar', 'merge_gate'):
@@ -179,6 +179,38 @@ class JoinTests(unittest.TestCase):
                       'Only the next Sprint is assigned'):
             self.assertIn(value, preview)
         self.assertEqual([], self.http.calls)
+
+    def test_direct_plan_ports_and_legacy_creation_refuse_before_requests(self):
+        for name in writes.PORTS:
+            request = writes.PlanWriteTests.request(self, name)
+            for forged in (None, object()):
+                with self.subTest(port=name, forged=forged), self.assertRaises(ValidationError):
+                    self.ports[name](request, capability=forged)
+        legacy = self.build(dict(self.c, usage={}, _http_transport=self.http,
+                                _runner=writes.FakeRunner(), _clock=writes.FakeClock()))
+        with self.assertRaisesRegex(ValidationError, 'apply capability'):
+            legacy['create_ticket'](writes.PlanWriteTests.request(self, 'create_plan_ticket'))
+        for name, args in [('prepare_plan_apply', ([],)), ('check_plan_releases', ([], {}))]:
+            with self.subTest(port=name), self.assertRaises(ValidationError):
+                self.ports[name](*args)
+        self.assertEqual([], self.http.calls)
+
+    def test_backlog_omits_milestone_release_and_unlisted_issue_is_not_adopted(self):
+        backlog = [row for row in self.plan['tickets'] if row['id'] not in self.plan['next_sprint']['ticket_ids']]
+        self.assertTrue(backlog)
+        self.assertTrue(all(row.get('milestone') is None for row in backlog))
+        epic = self.plan['epics'][0]
+        proposal = deepcopy(self.p)
+        mechanical = check_plan(proposal, self.s, self.c, self.plan,
+                                [dict(key='EX-44', summary=epic['summary'])])
+        self.assertEqual('FAIL', mechanical['checks']['BOUNDARY']['status'])
+        self.assertEqual([], self.http.calls)
+        self.authorize()
+        self.assertEqual('APPLIED', self.deliver()['status'])
+        for row in backlog:
+            issue = next(v for v in self.http.issues.values() if v['fields']['summary'] == row['summary'])
+            self.assertFalse(issue['fields'].get('fixVersions'))
+            self.assertFalse(issue['fields'][writes.FIELDS['sprint']])
 
     def test_adoption_requires_observed_keys_and_unchanged_fields(self):
         proposal = deepcopy(self.p)
@@ -374,25 +406,44 @@ class JoinTests(unittest.TestCase):
 
     @unittest.skipIf(os.name == 'nt', 'POSIX permissions do not apply on Windows')
     def test_retained_intents_and_ledger_are_created_0600(self):
-        old = os.umask(0)
-        created = []
-        original = os.open
-        def observe(path, flags, *args, **kwargs):
-            fd = original(path, flags, *args, **kwargs)
-            if flags & os.O_CREAT and (Path(path).name.startswith('plan-write-') or Path(path).name == 'jira-plans.sqlite3'):
-                created.append((Path(path), stat.S_IMODE(os.fstat(fd).st_mode)))
-            return fd
-        try:
-            with patch('os.open', side_effect=observe):
-                self.authorize()
-                self.assertEqual('APPLIED', self.deliver()['status'])
-            self.assertTrue(any(p.name == 'jira-plans.sqlite3' for p, _ in created))
-            self.assertTrue(any(p.name.startswith('plan-write-') for p, _ in created))
-            for path, mode in created:
-                self.assertEqual(0o600, mode, path.name)
-                self.assertEqual(0o600, stat.S_IMODE(path.stat().st_mode), path.name)
-        finally:
-            os.umask(old)
+        for mask in (0, 0o022):
+            updates, created = set(), []
+            old = os.umask(mask)
+            original_open, original_replace = os.open, os.replace
+            def observe_open(path, flags, *args, **kwargs):
+                fd = original_open(path, flags, *args, **kwargs)
+                if flags & os.O_CREAT and (Path(path).name.startswith('plan-write-') or Path(path).name == 'jira-plans.sqlite3'):
+                    mode = stat.S_IMODE(os.fstat(fd).st_mode)
+                    self.assertEqual(0o600, mode, Path(path).name)
+                    created.append(Path(path))
+                return fd
+            def observe_replace(source, destination, *args, **kwargs):
+                result = original_replace(source, destination, *args, **kwargs)
+                path = Path(destination)
+                if path.name.startswith('plan-write-'):
+                    self.assertEqual(0o600, stat.S_IMODE(path.stat().st_mode), path.name)
+                    updates.add(json.loads(path.read_bytes())['status'])
+                return result
+            try:
+                for stopped in (False, True):
+                    fixture = JoinTests()
+                    try:
+                        fixture.setUp()
+                        with patch('os.open', side_effect=observe_open), patch('os.replace', side_effect=observe_replace):
+                            fixture.authorize()
+                            fixture.http.timeout = stopped
+                            self.assertEqual('STOPPED' if stopped else 'APPLIED', fixture.deliver()['status'])
+                    finally:
+                        fixture.doCleanups()
+                self.assertTrue(any(p.name == 'jira-plans.sqlite3' for p in created))
+                self.assertTrue(any(p.name.startswith('plan-write-') for p in created))
+                self.assertTrue({'CREATED', 'OBSERVED', 'STOPPED'} <= updates)
+                for path in created:
+                    if path.suffix != '.tmp':
+                        self.assertEqual(0o600, stat.S_IMODE(path.stat().st_mode), path.name)
+            finally:
+                os.umask(old)
+
 
 
 if __name__ == '__main__':

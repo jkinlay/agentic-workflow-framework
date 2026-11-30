@@ -90,7 +90,7 @@ def render_preview(plan):
     for row in sorted(plan['tickets'], key=lambda r: r['id']):
         values = [row['id'], row.get('existing_issue_key', '-')]
         values += [row[k] for k in ('epic', 'summary', 'start_date', 'due_date', 'priority', 'risk_tier')]
-        values += [row['estimate']['working_days'], row['story_points'], row['milestone'], ', '.join(row['dependencies'])]
+        values += [row['estimate']['working_days'], row['story_points'], row.get('milestone') or '-', ', '.join(row['dependencies'])]
         lines.append('| ' + ' | '.join(map(text, values)) + ' |')
     sprint = plan['next_sprint']
     lines += ['', '## Critical path', '', ' -> '.join(map(text, plan['critical_path'])), '',
@@ -189,8 +189,8 @@ def record_review(root, *, review, ticket, previous=()):
         with Tree(root, authenticate_root=False) as tree:
             inputs = Inputs(tree)
             paths = inputs.json(review)['inputs']
-            subject = subject_key(_sha(inputs.read(paths['spec'])), ticket)
             with controller_state(root, cfg) as db:
+                subject = subject_key(_sha(inputs.read(paths['spec'])), ticket, db=db)
                 binding, result, rows, artifacts = _review_binding(root, inputs,
                     plan=paths['plan'], spec=paths['spec'], config=paths['config'], review=review,
                     previous=previous, trusted=cfg['merge_gate']['trusted_owner_ids'],
@@ -223,8 +223,8 @@ def approve_request(root, *, plan, spec, review, config, actor, ticket, number,
         _require(expires is None or expires == end, 'expiry must equal configured authorization TTL')
         with Tree(root, authenticate_root=False) as tree:
             inputs = Inputs(tree)
-            subject = subject_key(_sha(inputs.read(spec)), ticket)
             with controller_state(root, cfg) as db:
+                subject = subject_key(_sha(inputs.read(spec)), ticket, db=db)
                 binding, result, rows, artifacts = _review_binding(root, inputs, plan=plan, spec=spec,
                     review=review, config=config, previous=previous, trusted=trusted,
                     prior=continuation_prior(db, subject))
@@ -241,6 +241,8 @@ def approve_request(root, *, plan, spec, review, config, actor, ticket, number,
                         action=action, request_id=uuid.uuid4().hex, actor=actor, ticket=ticket,
                         repository_id=cfg['github']['repository_id'], number=number, target_kind=target_kind,
                         issued_at=now, expires_at=end, previous=list(previous), generation=generation,
+                        round=3 + generation if generation else rows[-1][0],
+                        cap_reached=bool(generation or rows[-1][0] == 3),
                         configuration_sha256=fingerprint('jira-plan-configuration', cfg), policy_sha256=policy, **binding)
                     request['approval_text'] = approval_text(request)
                     db.execute('INSERT INTO requests VALUES (?,?,0)', (request['request_id'], canonical_bytes(request)))
@@ -275,7 +277,7 @@ def verify_approval(root, *, request, approval, plan, spec, review, config, now=
                 saved = db.execute('SELECT raw,consumed FROM requests WHERE id=?', (req['request_id'],)).fetchone()
                 _require(saved is not None and saved[0] == canonical_bytes(req), 'request not issued by protected controller')
                 _require(not saved[1], 'approval request replay refused')
-                subject = subject_key(req['specification_sha256'], req['ticket'])
+                subject = subject_key(req['specification_sha256'], req['ticket'], db=db)
                 binding, gate, rows, artifacts = _review_binding(root, inputs, plan=plan, spec=spec, review=review,
                     config=config, previous=req['previous'], trusted=cfg['merge_gate']['trusted_owner_ids'],
                     prior=continuation_prior(db, subject))
@@ -397,7 +399,7 @@ def load_verified_approval(root, *, plan, approval, now):
                 req = bounded_json(request_raw)
                 _require(req['action'] == 'APPROVE_PLAN', 'PASS plan approval required')
                 paths = req['inputs']
-                subject = subject_key(req['specification_sha256'], req['ticket'])
+                subject = subject_key(req['specification_sha256'], req['ticket'], db=db)
                 binding, gate, rows, artifacts = _review_binding(root, inputs, plan=plan,
                     spec=paths['spec'], config=paths['config'], review=paths['review'],
                     previous=req['previous'], trusted=cfg['merge_gate']['trusted_owner_ids'],

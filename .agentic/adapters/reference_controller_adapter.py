@@ -535,7 +535,11 @@ def _write_record(path, value):
 	data = require_record_bytes(canonical(value) + b'\n')
 	temporary = path.with_suffix('.tmp')
 	try:
-		temporary.write_bytes(data)
+		fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+		with os.fdopen(fd, 'wb') as stream:
+			stream.write(data)
+			stream.flush()
+			os.fsync(stream.fileno())
 		os.replace(temporary, path)
 	except OSError as exc:
 		raise ValidationError('Detached run record could not be made durable') from exc
@@ -762,9 +766,8 @@ def _build(config):
 		after failure/timeout; restore its response/readback before reconciliation.
 		Reporting OFF uses the same creation response and no usage store/source.
 		"""
-		if isinstance(request, dict) and 'plan_id' in request:
-			_require('create_plan_ticket' in plan_write_ports, 'Plan Jira field mappings are not configured')
-			return plan_write_ports['create_plan_ticket'](request)
+		_require(not isinstance(request, dict) or 'plan_id' not in request,
+			'Plan requests require verified apply capability')
 		from agentic.reporting.usage_contracts import closed, record_digest, validate_estimate, validate_membership
 		closed(request, {'operation_id', 'fields', 'preparation'})
 		_text(request['operation_id'], 'Ticket creation operation', maximum=256)

@@ -61,13 +61,13 @@ Fake-HTTP tests do not qualify tenants. Supervise read-only probes; separately a
 
 ## Approved-plan ports
 
-The controller alone calls `create_epic`, `create_plan_ticket`, `create_release`,
-`link_issues`, `ensure_next_sprint` and `assign_to_sprint` after plan approval.
-Requests bind `operation_id`, `plan_id` (approved digest), accepted `project_id`
-and, for Epics/leaves/Releases/links, `plan_item_id`. Retained `(plan_id,
-plan_item_id)` intent fences changed operations: identical retries return the
-observation; changed intent refuses. `create_ticket` accepts planned leaves;
-legacy Task requests/usage preparation keep their interface.
+Only the controller's verified `apply_plan` calls `create_epic`, `create_plan_ticket`, `create_release`,
+`link_issues`, `ensure_next_sprint`, `assign_to_sprint` using its process-local
+capability. Direct calls refuse before HTTP. Requests bind `operation_id`,
+`plan_id` (approved digest), accepted `project_id` and, for
+Epics/leaves/Releases/links, `plan_item_id`. Retained `(plan_id, plan_item_id)`
+intent fences changed operations; retries return observations.
+`create_ticket` refuses `plan_id`; legacy interfaces unchanged.
 
 Adapter configuration `jira.plan_writes.field_ids` must map `team`, `start_date`,
 `story_points` and `sprint` to distinct fields. Sprint operations require
@@ -76,7 +76,7 @@ Adapter configuration `jira.plan_writes.field_ids` must map `team`, `start_date`
 
 Epics carry summary, description, Team ID, start/due dates, labels and story
 points (1,2,3,5,8,13,21); Tasks/Stories add `issue_type`, priority, `parent_epic`,
-`fix_version`. Descriptions become Jira documents. Releases carry name/start/release
+`fix_version` (Sprint-assigned only; backlog omits it). Descriptions become Jira documents. Releases carry name/start/release
 dates; links source/target keys and direction; assignments issue/creation/Sprint IDs.
 
 Intent precedes POST; retries require `OBSERVED`, unchanged intent. Read-back compares labels, Team IDs, fields and Markdown/ADF text by value. Genuine differences or unknown outcomes retain `STOPPED`

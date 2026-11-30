@@ -137,6 +137,7 @@ def _verify_comment_source(source, config, repository_id, number, requested_at, 
 def render_plan_authorization(request):
     unsigned = {key: value for key, value in request.items() if key != 'approval_text'}
     return ('AWF1.2 AUTHORIZE_JIRA_PLAN action=' + request['action'] +
+            ' round=' + str(request['round']) + ' cap_reached=' + str(request['cap_reached']).lower() +
             ' digest=' + fingerprint('jira-plan-authorization-request', unsigned))
 
 

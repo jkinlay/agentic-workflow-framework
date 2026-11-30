@@ -66,6 +66,7 @@ def controller_state(root, config):
                    '(request_id TEXT PRIMARY KEY, record BLOB, observation BLOB)')
         db.execute('CREATE TABLE IF NOT EXISTS continuations '
                    '(subject TEXT, generation INTEGER, authorization BLOB, PRIMARY KEY(subject,generation))')
+        db.execute('CREATE TABLE IF NOT EXISTS subjects (subject TEXT PRIMARY KEY, ticket TEXT)')
         db.execute('BEGIN IMMEDIATE')
         yield db
         db.execute('COMMIT')
@@ -77,10 +78,22 @@ def controller_state(root, config):
         db.close()
 
 
-def subject_key(specification_sha256, ticket):
+def subject_key(specification_sha256, ticket, db=None):
     if not isinstance(ticket, str) or re.fullmatch(r'[A-Z][A-Z0-9_]*-[1-9][0-9]*', ticket) is None:
         raise ValidationError('Controller ticket key required')
-    return sha256((specification_sha256 + ':' + ticket).encode('ascii')).hexdigest()
+    subject = sha256(('specification:' + specification_sha256).encode('ascii')).hexdigest()
+    if db is not None:
+        saved = db.execute('SELECT ticket FROM subjects WHERE subject=?', (subject,)).fetchone()
+        if saved is not None and saved[0] != ticket:
+            raise ValidationError('Specification review lineage already belongs to another ticket')
+        if saved is None:
+            # Fail closed on pre-upgrade history: never silently reset its cap.
+            for prior, raw in db.execute('SELECT subject,plan_raw FROM artifacts'):
+                from .specification_checks import bounded_json
+                if bounded_json(raw).get('source_specification_sha256') == specification_sha256 and prior != subject:
+                    raise ValidationError('Legacy specification review lineage requires controller reconciliation')
+            db.execute('INSERT INTO subjects VALUES (?,?)', (subject, ticket))
+    return subject
 
 
 def continuation_prior(db, subject):

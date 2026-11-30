@@ -5,16 +5,16 @@ reviewed configuration and existing-ticket snapshots. Only apply writes Jira.
 
 ## Proposal and configuration
 
-The [schema](../schemas/jira-plan-proposal.schema.json) defines closed objects. IDs are local. Epic
-`existing_epic_key` identifies observed membership. Tickets and demos accept
-`existing_issue_key` and `existing_demo_issue_key`; adoption never updates fields.
-The source digest binds all specification bytes. Every
+The [schema](../schemas/jira-plan-proposal.schema.json) defines closed objects. IDs are local.
+Adoption requires explicitly listed observed keys (`existing_epic_key`,
+`existing_issue_key`, `existing_demo_issue_key`) and unchanged expected fields.
+Matching fields alone never adopt unlisted issues; adoption may add Sprint membership/links.
+Source digest binds specification bytes. Each
 acceptance criterion cites requirements; each ticket names a
 specification test, estimate assumptions, priority, risk tier, FULL closure,
-dependencies, files or components, explicit `story_points` and a `milestone`
-Release ID. Milestones declare `demo_story_points` and `demo_priority`.
-Epics declare one deliverable component
-and a relative size from 1, 2, 3, 5, 8, 13, 21.
+dependencies, files/components, explicit `story_points` and a proposed `milestone` Release ID. Milestones declare `demo_story_points` and `demo_priority`.
+Epics declare a deliverable component
+and relative size from 1, 2, 3, 5, 8, 13, 21.
 
 Pass planning JSON containing `jira.planning`:
 `team`, `sprint_length_working_days`, `capacity_working_days`, `lane_capacity`,
@@ -36,15 +36,14 @@ Critical-path priorities rise one level, capped at Highest.
 
 Only the next Sprint receives initially unblocked tickets fitting capacity and
 dates, ordered critical path, priority, ID. Later tickets and demo Stories stay
-dated in the backlog; later Sprints are neither created nor assigned.
+dated in the backlog; the builder omits their Release association. Later Sprints remain unassigned.
 Milestones produce dated Releases and linked demo Stories. Prerequisites must
 finish by Release; next-Sprint demos require selected prerequisites.
-Inventories are sorted before sealing; submission order cannot change output.
-Compact sorted-key UTF-8 JSON seals everything except `plan_sha256`.
+Sorted inventories make sealing order-independent.
+Sorted-key UTF-8 JSON seals everything except `plan_sha256`.
 
-The checker takes explicit relative proposal/spec/config/plan/existing paths.
-Snapshots include observed keys/summaries. Exit 0 means PASS, 1 mechanical
-failure, 2 invalid/unavailable. Snapshots remain caller obligations.
+The checker takes relative proposal/spec/config/plan/existing paths.
+Snapshots supply observed keys/summaries: 0 PASS, 1 mechanical failure, 2 invalid/unavailable. Callers own snapshots.
 
 `jira-plan apply --plan PATH --approval PATH` reloads the protected
 `verify-approval` result: an unedited trusted-owner GitHub comment binding the
@@ -64,7 +63,7 @@ reasons, findings with evidence and dispositions in the
 [review schema](../schemas/jira-plan-review.schema.json). Records bind SHA-256 of the actual plan and checker-report file bytes.
 Inventory six `inputs` and earlier reviews chronologically.
 Validation replays each checker, recomputes digests and verifies the complete
-previous-record digest chain. Protected controller history refuses gaps, resets and fourth rounds. Every
+previous-record digest chain. Specification-content history binds plan lineage and ticket, refusing gaps, resets and fourth rounds. Every
 non-PASS check seeds a retained Major finding (`seed_id` = criterion ID);
 missing seeds refuse. Prior findings retain identity through closure.
 
@@ -99,6 +98,5 @@ FIXED requires a previous finding and PLAN_CHANGE resolution bound to a new
 plan digest. OWNER_ACCEPTED requires OWNER_DECISION resolution naming the
 plan digest and a decision file's path/digest. That file binds kind, plan,
 finding, actor and reason; an actor string alone proves nothing. The offline
-validator checks consistency, not owner authenticity. The approval step
-re-verifies owner records before use. Failed round three returns
-OWNER_DECISION_REQUIRED. Passing still needs independent review and owner approval.
+validator checks consistency, not owner authenticity. Approval re-verifies owner records. Failed round three returns
+OWNER_DECISION_REQUIRED. Approval text shows round/cap; passing needs independent review and owner approval.

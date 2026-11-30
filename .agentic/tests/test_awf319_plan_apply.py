@@ -228,11 +228,11 @@ class ApplyTests(unittest.TestCase):
 
     def capture(self, ports, calls, before=None):
         def bind(kind):
-            def call(request, before_write=None):
+            def call(request, before_write=None, capability=None):
                 if before:
                     before(kind, request)
                 calls.append((kind, deepcopy(request)))
-                return ports[kind](request, before_write=before_write)
+                return ports[kind](request, before_write=before_write, capability=capability)
             return call
         return dict(ports, **{kind: bind(kind) for kind in base.PORTS})
 
@@ -417,11 +417,11 @@ class ApplyTests(unittest.TestCase):
     def test_returned_unknown_status_stops_without_calling_later_ports(self):
         _, _, config, _ = self.host()
         plan, calls = proposal(config), []
-        def unknown(request, before_write=None):
+        def unknown(request, before_write=None, capability=None):
             calls.append(request)
             return dict(status='UNKNOWN')
         ports = dict({kind: unknown for kind in base.PORTS},
-                     prepare_plan_apply=lambda steps: {}, check_plan_releases=lambda steps, adopted: None)
+                     prepare_plan_apply=lambda steps, **kw: {}, check_plan_releases=lambda steps, adopted, **kw: None)
         result = apply_plan(plan, approval(plan), ports, config, NOW)
         self.assertEqual('STOPPED', result['status'])
         self.assertEqual([], result['written'])

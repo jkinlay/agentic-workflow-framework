@@ -107,7 +107,7 @@ class PlanHttp(FakeHttp):
 
 
 class PlanWriteTests(unittest.TestCase):
-    def host(self, *, scope=True, disabled=False, missing=None):
+    def host(self, *, scope=True, disabled=False, missing=None, raw=False):
         root = Path(tempfile.gettempdir()) / ('awf319-' + uuid.uuid4().hex)
         root.mkdir()
         config = _base_config(root)
@@ -125,7 +125,20 @@ class PlanWriteTests(unittest.TestCase):
         http = PlanHttp()
         build = runpy.run_path(str(ROOT / '.agentic/adapters/reference_controller_adapter.py'))['build_adapters']
         adapters = build(dict(config, _http_transport=http, _runner=FakeRunner(), _clock=FakeClock()))
-        return adapters, http, config, build
+        if raw:
+            return adapters, http, config, build
+        original_build = build
+        def unit_ports(values):
+            for name in PORTS:
+                original = values[name]
+                def call(request, before_write=None, capability=None, original=original):
+                    with patch('agentic.jira_plan_apply.require_apply_capability', return_value=before_write or (lambda: None)):
+                        return original(request, before_write=before_write, capability=capability)
+                values[name] = call
+            return values
+        def build(settings):
+            return unit_ports(original_build(settings))
+        return unit_ports(adapters), http, config, build
 
     def request(self, port):
         common = dict(operation_id=port, plan_id='approved-plan-digest', project_id='project-1')
@@ -341,7 +354,11 @@ class PlanWriteTests(unittest.TestCase):
         config['usage'] = {}
         adapters = build(dict(config, _http_transport=http, _runner=FakeRunner(), _clock=FakeClock()))
         request = self.request('create_plan_ticket')
-        result = adapters['create_ticket'](request)
+        before = len(http.calls)
+        with self.assertRaisesRegex(ValidationError, 'apply capability'):
+            adapters['create_ticket'](request)
+        self.assertEqual(before, len(http.calls))
+        result = adapters['create_plan_ticket'](request)
         self.assertEqual(result, adapters['create_plan_ticket'](request))
         self.assertEqual('Story', result['fields']['issuetype']['name'])
         self.assertEqual('doc', result['fields']['description']['type'])

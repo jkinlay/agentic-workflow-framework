@@ -60,7 +60,11 @@ class SecondLookTests(unittest.TestCase):
         adapters = build(dict(config, _http_transport=http, _runner=base.FakeRunner(), _clock=base.FakeClock()))
         request = dict(self.request('create_plan_ticket'), summary='Sprint demo',
                        description='Show the working component and its pass checks')
-        result = adapters['create_ticket'](request)
+        before = len(http.calls)
+        with self.assertRaisesRegex(ValidationError, 'apply capability'):
+            adapters['create_ticket'](request)
+        self.assertEqual(before, len(http.calls))
+        result = adapters['create_plan_ticket'](request)
         self.assertEqual('Story', result['fields']['issuetype']['name'])
         self.assertEqual(result, adapters['create_plan_ticket'](dict(request, operation_id='demo-reapply')))
         self.assertEqual(1, len(http.posts))

@@ -251,6 +251,31 @@ class CommandsTests(unittest.TestCase):
             propose(self.root, spec='spec.md', proposal='proposal.json', config='config.json',
                     output='proposal.json')
 
+    def test_specification_history_cannot_restart_with_another_ticket_or_copy(self):
+        from agentic.jira_plan_commands import record_review
+        self.request()
+        (self.root / 'spec-copy.md').write_bytes(self.s)
+        copied = deepcopy(self.review)
+        copied['inputs']['spec'] = 'spec-copy.md'
+        self.write('copied-review.json', copied)
+        with self.assertRaisesRegex(CommandError, 'ticket'):
+            record_review(self.root, review='copied-review.json', ticket='AWF-320')
+        # Identical content at another path retains the same plan lineage.
+        with self.assertRaisesRegex(CommandError, 'protected ledger'):
+            record_review(self.root, review='copied-review.json', ticket='AWF-319')
+        self.assertIn('round=1 cap_reached=false', self.request()['approval_text'])
+
+    def test_third_round_cap_is_visible_and_cannot_change_ticket(self):
+        from agentic.jira_plan_commands import record_review
+        self.failing_rounds()
+        record_review(self.root, review='r3.json', previous=['r1.json', 'r2.json'], ticket='AWF-319')
+        with self.assertRaisesRegex(CommandError, 'ticket'):
+            record_review(self.root, review='r3.json', previous=['r1.json', 'r2.json'], ticket='AWF-320')
+        request = approve_request(self.root, plan='plan.json', spec='spec.md', review='r3.json',
+            previous=['r1.json', 'r2.json'], config='config.json', ticket='AWF-319', number=7,
+            actor=7, now=NOW, action='OPEN_REVIEW')
+        self.assertIn('round=3 cap_reached=true', request['approval_text'])
+
     def test_fourth_round_refused(self):
         with self.assertRaisesRegex(CommandError, 'three review rounds'):
             approve_request(self.root, plan='plan.json', spec='spec.md', review='review.json',
@@ -339,6 +364,7 @@ class CommandsTests(unittest.TestCase):
         request = approve_request(self.root, plan='plan.json', spec='spec.md', review='r3.json',
             previous=['r1.json', 'r2.json'], config='config.json', ticket='AWF-319', number=7,
             actor=7, now=NOW, action='OPEN_REVIEW')
+        self.assertIn('round=' + str(request['round']) + ' cap_reached=' + str(request['cap_reached']).lower(), request['approval_text'])
         self.sign(request)
         with self.assertRaisesRegex(CommandError, 'adapter'):
             verify_approval(self.root, request='request.json', approval='approval.json', plan='plan.json',
@@ -369,6 +395,7 @@ class CommandsTests(unittest.TestCase):
             request = approve_request(self.root, plan='plan.json', spec='spec.md', review='review.json',
                 config='config.json', ticket='AWF-319', number=7, actor=7)
         self.assertEqual('2026-11-30T10:02:00Z', request['expires_at'])
+        self.assertIn('round=' + str(request['round']) + ' cap_reached=' + str(request['cap_reached']).lower(), request['approval_text'])
         self.sign(request)
         with patch('agentic.canonical.now_text', return_value=request['expires_at']):
             with self.assertRaisesRegex(CommandError, 'expired'):
@@ -378,6 +405,7 @@ class CommandsTests(unittest.TestCase):
     def test_issue_comment_supported_and_provider_forgery_refused(self):
         request = approve_request(self.root, plan='plan.json', spec='spec.md', review='review.json',
             config='config.json', ticket='AWF-319', number=7, actor=7, now=NOW, target_kind='issue')
+        self.assertIn('round=' + str(request['round']) + ' cap_reached=' + str(request['cap_reached']).lower(), request['approval_text'])
         self.sign(request)
         self.assertEqual('BINDING_VALID', self.verify()['status'])
         request, approval = self.approval()
@@ -439,6 +467,7 @@ class CommandsTests(unittest.TestCase):
         request = approve_request(self.root, plan='plan.json', spec='spec.md', review='r3.json',
             previous=['r1.json', 'r2.json'], config='config.json', ticket='AWF-319', number=7,
             actor=7, now=NOW, action='OPEN_REVIEW')
+        self.assertIn('round=' + str(request['round']) + ' cap_reached=' + str(request['cap_reached']).lower(), request['approval_text'])
         self.sign(request)
         verify_approval(self.root, request='request.json', approval='approval.json', plan='plan.json',
             spec='spec.md', review='r3.json', config='config.json', now=NOW, provider_verifier=self.observe)
