@@ -19,6 +19,7 @@ import tempfile
 import threading
 import time
 import unittest
+import uuid
 import venv
 from unittest import mock
 
@@ -28,6 +29,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from agentic import ValidationError
 from agentic.canonical import canonical, fingerprint, sha256, timestamp
+from agentic.git_isolation import run_isolated_git
 from agentic import heavy_validation as heavy
 from agentic import heavy_validation_controller as heavy_controller
 from agentic.heavy_validation import (_engine_identity, _run_validation_at,
@@ -58,9 +60,9 @@ def tearDownModule():
 
 
 def git_archive_file(root, head, relative_path):
-    raw = subprocess.run(
-        ["git", "-C", str(root), "archive", "--format=tar", head, relative_path],
-        check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE).stdout
+    raw = run_isolated_git(Path(root),
+        ["archive", "--format=tar", head, relative_path],
+        maximum=16 * 1024 * 1024, timeout=180, label="Reviewed test fixture")
     with tarfile.open(fileobj=io.BytesIO(raw), mode="r:") as archive:
         member = archive.getmember(relative_path)
         source = archive.extractfile(member)
@@ -2285,6 +2287,39 @@ class HeavyValidationTests(unittest.TestCase):
             with self.assertRaisesRegex(ValidationError, "reparse alias"):
                 with snapshotter({"tree_sha": "a" * 40}, str(checkout)):
                     self.fail("Windows reparse alias was accepted")
+
+    def test_reviewed_archive_and_snapshot_ignore_host_line_endings(self):
+        root = Path(tempfile.gettempdir()) / ("awf-archive-" + uuid.uuid4().hex)
+        root.mkdir()
+        paths = [".agentic/lib/agentic/" + name for name in
+                 ("heavy_validation_child.py", "child_process.py")]
+        def git(*args):
+            return subprocess.run(["git", "-C", str(root), *args], check=True,
+                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE).stdout
+        git("init", "-q", "-b", "main")
+        for relative in paths:
+            target = root / relative
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(git_archive_file(SOURCE_ROOT, SOURCE_HEAD, relative))
+        git("-c", "core.autocrlf=false", "add", ".")
+        git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+            "commit", "-qm", "Reviewed launcher fixture")
+        git("config", "core.autocrlf", "true")
+        head = git("rev-parse", "HEAD").decode().strip()
+        tree = git("rev-parse", "HEAD^{tree}").decode().strip()
+        candidate = {**CANDIDATE, "head_sha": head, "tree_sha": tree}
+        committed = {path: git("cat-file", "blob", head + ":" + path) for path in paths}
+        for relative in paths:
+            with self.subTest(archive=relative):
+                self.assertNotIn(b"\r\n", committed[relative])
+                self.assertEqual(committed[relative], git_archive_file(root, head, relative))
+        with mock.patch(__name__ + ".SOURCE_ROOT", root):
+            with checkout_snapshotter(candidate, str(root)) as snapshot:
+                self.assertEqual(tree, snapshot["tree_sha"])
+                for relative in paths:
+                    with self.subTest(snapshot=relative):
+                        self.assertEqual(committed[relative],
+                            (Path(snapshot["snapshot_working_directory"]) / relative).read_bytes())
 
     def test_windows_launcher_bytes_are_reviewed_and_mutation_fenced(self):
         value = json.loads(plan([partition("launcher")], parallelism=1))
