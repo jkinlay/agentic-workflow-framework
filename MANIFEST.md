@@ -513,7 +513,7 @@ The machine manifest excludes itself and this human-readable file to avoid recur
 | `.agentic/tests/test_awf314_coding_standards_schema.py` | `09d83dcb9d243803e12ad4bf27bb73f72e8268361994710e14ce40cb8c936745` |
 | `.agentic/tests/test_awf314_coding_standards_snapshot.py` | `a0a7985c558b7e3532e3eb11f6e542b1507fb394100cc070c0067998ebf36d03` |
 | `.agentic/tests/test_awf314_configuration.py` | `64ad23dc37ca4968a6dab3e9a0c250a38e7f159591d7eb09a22216229000dc72` |
-| `.agentic/tests/test_awf314_host_delivery.py` | `5ffa7d419efdee531861aaf6923754fe4d5d41be8c977a0b8547214bf9fc2b8e` |
+| `.agentic/tests/test_awf314_host_delivery.py` | `050679a6cb2a2e8cf4e4cb342b2a77dd1b8107440f958afd8e6404222d235b38` |
 | `.agentic/tests/test_awf314_review_loop_schemas.py` | `9eba99ab16c66cd7f7b766f5ab7a73d91725c174933745a7b594553bab6b5d5f` |
 | `.agentic/tests/test_awf314_standards_review.py` | `06a5e6376c21f1a38063d430f97fdda624bb8a1706f981d3299a7a44446dece5` |
 | `.agentic/tests/test_awf34_configured_allowance_closure.py` | `0c7e09f71c688cc7cfb39fad09eeaa71e31254734fa358a7bee6348ab67174b5` |

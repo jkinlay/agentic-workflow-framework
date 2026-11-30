@@ -68,6 +68,7 @@ def _admission_effect_sites(source, names, relative):
     # Aliasing a driver method cannot remove the effect's admission boundary.
     known_leaves = ({name.rsplit('.', 1)[-1] for name in names}
         | {'_Git', 'run_bounded'} | capability_leaves)
+    resolved_receivers = {resolve(receiver) for receiver in adapter_receivers}
     for node in ast.walk(tree):
         if (isinstance(node, ast.Assign) and (isinstance(node.value, (ast.Name, ast.Attribute))
                 or (isinstance(node.value, ast.Call) and isinstance(node.value.func, ast.Name)
@@ -77,8 +78,8 @@ def _admission_effect_sites(source, names, relative):
             if ((value.split('.', 1)[0] in {'subprocess', 'os', 'asyncio'}
                     and value.rsplit('.', 1)[-1] in process_calls)
                     or value.rsplit('.', 1)[-1] in known_leaves
-                    or value.startswith('driver.') or value in adapter_receivers
-                    or value.rsplit('.', 1)[0] in adapter_receivers):
+                    or value.startswith('driver.') or value in resolved_receivers
+                    or value.rsplit('.', 1)[0] in resolved_receivers):
                 aliases.update({target.id: value for target in node.targets if isinstance(target, ast.Name)})
     resolved_receivers = {resolve(receiver) for receiver in adapter_receivers}
     # The source-bound reproducer retains its reviewed bytes. Its _Git port
@@ -1597,6 +1598,8 @@ class HostDeliveryTests(unittest.TestCase):
                     '\ndef new_adapter_method(git):\n    return git.push("origin")\n',
                     '\ndef new_effect(driver):\n    operation = getattr(driver, "git")\n    return operation("status")\n',
                     '\ndef new_effect(git):\n    target = git\n    return target.push("origin")\n',
+                    '\ndef new_effect():\n    op = git.push\n    return op()\n',
+                    '\ndef new_effect():\n    target = git\n    op = target.status\n    return op()\n',
                     '\ndef new_effect(driver):\n    return getattr(driver, operation_name)("status")\n',
                     '\ndef new_effect(git):\n    return getattr(git, operation_name)("origin")\n',
                     '\ndef new_effect(driver):\n    operation = getattr(driver, operation_name)\n    return operation("status")\n',
