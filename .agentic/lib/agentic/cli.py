@@ -19,6 +19,40 @@ from .child_process import render_bounded_diagnostic
 RENDER_INPUT_MAXIMUM = 1_048_576
 
 
+def _register_jira_plan_commands(sub):
+    parser = sub.add_parser('jira-plan', help='Offline accepted-specification planning and owner bindings; no Jira effects')
+    commands = parser.add_subparsers(dest='jira_plan_command', required=True)
+    p = commands.add_parser('propose', help='Validate proposal; create new sealed JSON plan and Markdown preview')
+    p.add_argument('--spec', required=True, help='Accepted specification, relative to --root; acceptance is a caller prerequisite')
+    p.add_argument('--proposal', required=True)
+    p.add_argument('--config', default='.agentic/PROJECT_CONFIG.yaml', help='Reviewed planning configuration JSON, relative to --root')
+    p.add_argument('--output', help='New plan path; default PROPOSAL.plan.json')
+    p.add_argument('--preview', help='New Markdown path; default PROPOSAL.preview.md')
+    p = commands.add_parser('check', help='Run mechanical checker; retain bound reviews in protected controller state')
+    for name in ('spec', 'proposal', 'config', 'plan', 'existing', 'review'):
+        p.add_argument('--' + name)
+    p.add_argument('--previous', action='append', default=[])
+    p.add_argument('--ticket', help='Controller ticket key; required for review admission')
+    for name in ('approve-request', 'review-decision-request', 'verify-approval'):
+        p = commands.add_parser(name, help={
+            'approve-request': 'Emit pre-issued owner request after retained PASS',
+            'review-decision-request': 'Request owner permission for one review after the failed cap',
+            'verify-approval': 'Verify owner comment through the host provider adapter; consume once'}[name])
+        for field in ('plan', 'spec', 'review', 'config'):
+            p.add_argument('--' + field, required=True, help='Explicit relative input path')
+        p.add_argument('--now', help='Explicit offline UTC time override, as for verify-authorization')
+        if name != 'verify-approval':
+            p.add_argument('--actor', required=True, type=int, help='Configured trusted owner ID')
+            p.add_argument('--ticket', required=True, help='Controller ticket key for retained review history')
+            p.add_argument('--number', required=True, type=int, help='Project GitHub issue or PR number')
+            p.add_argument('--target-kind', choices=('issue', 'pr'), default='pr')
+            p.add_argument('--previous', action='append', default=[])
+            p.add_argument('--output', required=True, help='New immutable request file, relative to --root')
+        else:
+            p.add_argument('--request', required=True)
+            p.add_argument('--approval', required=True)
+
+
 def local_semantics(name, value):
     def recurse(item, key=""):
         if isinstance(item, dict):
@@ -133,8 +167,7 @@ def main(argv=None, default_root=None):
     parser = argparse.ArgumentParser(description=f"Agentic Workflow {VERSION} offline evidence tools; native streams use the host's delegation tools and PR automation uses review_loop.py")
     parser.add_argument("--root", type=Path, default=default_root or Path.cwd())
     sub = parser.add_subparsers(dest="command", required=True)
-    from .jira_plan_commands import register_commands
-    register_commands(sub)
+    _register_jira_plan_commands(sub)
     sub.add_parser("verify-installation")
     reporting_parser = sub.add_parser('reporting-status', help='Read effective reporting settings, channel delivery and coverage; no providers or writes')
     reporting_parser.add_argument('--state', type=Path, required=True)

@@ -27,12 +27,12 @@ Then report integer marks 0-10 for every J-01..J-12 with reasons. Ten requires
 no findings for that criterion. Outstanding Major/Blocker forbids 8+.
 Pass requires no open Blocker, every Major fixed or owner-accepted, and all
 marks 9+, allowing one 8 with no open Major. Owner-accepted Majors exempt
-their criterion below 8 only under chapter 55's outstanding-finding rules.
+their criterion below 8 only when every outstanding finding on it is owner-accepted.
 Boundaries remain mandatory regardless of scores or owner acceptance.
 
 Use the [review record](../templates/jira-plan-review.yaml), binding actual
 plan/checker file digests, all six inputs, reviewer and full previous-record
-digest chain. Run `workflow.py jira-plan check --review PATH`, supplying every
+digest chain. Run `workflow.py jira-plan check --ticket TICKET --review PATH`, supplying every
 earlier record chronologically with --previous. Retain output and exit code.
 Three rounds maximum; failed round three means OWNER_DECISION_REQUIRED.
 Never start an automatic fourth round, write Jira or grant execution authority.

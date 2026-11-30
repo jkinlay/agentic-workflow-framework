@@ -1,10 +1,5 @@
-"""Offline plan files and single-use approval bindings; never calls an adapter.
-
-Accepted specification and reviewed configuration selection are caller duties.
-Actor consistency is not source authentication. A trusted controller must still
-authenticate the human source and consume its own apply permit in a later slice.
-"""
-from datetime import datetime, timedelta, timezone
+"""Jira proposals and controller-retained owner approval; no Jira effects."""
+from datetime import datetime, timedelta
 from hashlib import sha256
 from pathlib import Path
 import os
@@ -14,8 +9,6 @@ from jsonschema import Draft202012Validator, FormatChecker
 from referencing import Registry
 
 from . import ValidationError
-from .jira_plan import build_plan, canonical_bytes, digest, PlanError
-from .jira_plan_review import validate_review
 from .safeio import Tree
 from .specification_checks import bounded_json, safe_path, MAX_FILE, MAX_TOTAL
 
@@ -110,6 +103,7 @@ def render_preview(plan):
 
 def propose(root, *, spec, proposal, config='.agentic/PROJECT_CONFIG.yaml', output=None, preview=None):
     """Create new sealed plan and preview files; never replace owner files."""
+    from .jira_plan import build_plan, canonical_bytes, PlanError
     try:
         output = output or Path(proposal).with_suffix('.plan.json').as_posix()
         preview = preview or Path(proposal).with_suffix('.preview.md').as_posix()
@@ -133,16 +127,14 @@ def propose(root, *, spec, proposal, config='.agentic/PROJECT_CONFIG.yaml', outp
         raise CommandError(str(exc)) from exc
 
 
-def _review_binding(root, inputs, *, plan, spec, review, config, previous, actor):
+def _review_binding(root, inputs, *, plan, spec, review, config, previous, trusted, prior=None):
+    from .jira_plan import digest
+    from .jira_plan_review import validate_review
     _require(isinstance(previous, (list, tuple)) and len(previous) <= 2 and
              all(isinstance(name, str) for name in previous), 'at most three review rounds')
     reviewed = inputs.json(review)
-    cfg = inputs.json(config)
-    trusted = cfg.get('merge_gate', {}).get('trusted_owner_ids', [])
-    _require(type(actor) is int and actor > 0 and actor in trusted, 'actor is not a configured trusted owner')
-    # Preload every artifact and owner decision before replay, then re-read at
-    # publication. validate_review independently verifies the complete chain.
-    for name in [*previous, review]:
+    rows, artifacts = [], []
+    for index, name in enumerate([*previous, review]):
         row = inputs.json(name)
         for path in row['inputs'].values():
             inputs.read(path)
@@ -152,9 +144,10 @@ def _review_binding(root, inputs, *, plan, spec, review, config, previous, actor
                 decision = inputs.json(resolution['owner_decision']['path'])
                 _require(decision['actor'] in [str(x) for x in trusted],
                          'owner decision actor is not a configured trusted owner')
-    result, code = validate_review(root, review, previous)
-    _require(code == 0 and result.get('gate') == 'PASS',
-             'review gate PASS required; ' + str(result.get('next_action') or result.get('status')))
+        result, code = validate_review(root, name, [*previous, review][:index], _controller_prior=prior)
+        _require(code in (0, 1), 'invalid bound review inputs')
+        rows.append((row['round'], _sha(inputs.read(name)), row['plan_sha256'], result['gate']))
+        artifacts.append((inputs.read(name), inputs.read(row['inputs']['plan'])))
     paths = reviewed['inputs']
     _require(inputs.read(paths['plan']) == inputs.read(plan), 'review belongs to a different plan')
     _require(inputs.read(paths['spec']) == inputs.read(spec), 'review belongs to a different specification')
@@ -163,117 +156,162 @@ def _review_binding(root, inputs, *, plan, spec, review, config, previous, actor
     _require(sealed['source_specification_sha256'] == _sha(inputs.read(spec)), 'specification digest mismatch')
     _require(sealed['plan_sha256'] == digest({k: v for k, v in sealed.items() if k != 'plan_sha256'}),
              'sealed plan digest mismatch')
-    return dict(plan_sha256=_sha(inputs.read(plan)), specification_sha256=_sha(inputs.read(spec)),
-                review_sha256=_sha(inputs.read(review)), configuration_sha256=_sha(inputs.read(config)),
-                sealed_plan_sha256=sealed['plan_sha256'])
+    binding = dict(plan_sha256=_sha(inputs.read(plan)), specification_sha256=_sha(inputs.read(spec)),
+                   review_sha256=_sha(inputs.read(review)), planning_configuration_sha256=_sha(inputs.read(config)),
+                   sealed_plan_sha256=sealed['plan_sha256'])
+    return binding, result, rows, artifacts
 
 
 def approval_text(request):
-    fields = ('request_id', 'actor', 'plan_sha256', 'sealed_plan_sha256', 'specification_sha256',
-              'review_sha256', 'configuration_sha256', 'issued_at', 'expires_at')
-    return 'AWF-JIRA-PLAN APPROVE ' + ' '.join(k + '=' + str(request[k]) for k in fields)
+    from .authorization import render_plan_authorization
+    return render_plan_authorization(request)
 
 
-def approve_request(root, *, plan, spec, review, config, actor, now, expires, previous=()):
-    """Issue an expiring, unique signable request only after replayed PASS.
-
-    A failed third round always stops for OWNER_DECISION_REQUIRED. An owner
-    decision must resolve findings under chapter 55; it cannot replace PASS.
-    """
+def record_review(root, *, review, ticket, previous=()):
+    """Controller review admission; the standalone checker remains diagnostic."""
+    from .jira_plan_state import accepted_configuration, controller_state, subject_key, retain_rounds, continuation_prior
     try:
-        issued, end = _time(now), _time(expires)
-        _require(issued < end <= issued + timedelta(hours=24), 'expiry must be within 24 hours of issue')
+        cfg, _, _ = accepted_configuration(root)
         with Tree(root, authenticate_root=False) as tree:
             inputs = Inputs(tree)
-            binding = _review_binding(root, inputs, plan=plan, spec=spec, review=review,
-                config=config, previous=previous, actor=actor)
-            request = dict(format='awf-jira-plan-approval-request-1', execution_authority=False,
-                request_id=uuid.uuid4().hex, actor=actor, issued_at=now, expires_at=expires,
-                previous=list(previous), **binding)
-            request['approval_text'] = approval_text(request)
-            inputs.recheck()
+            paths = inputs.json(review)['inputs']
+            subject = subject_key(_sha(inputs.read(paths['spec'])), ticket)
+            with controller_state(root, cfg) as db:
+                binding, result, rows, artifacts = _review_binding(root, inputs,
+                    plan=paths['plan'], spec=paths['spec'], config=paths['config'], review=review,
+                    previous=previous, trusted=cfg['merge_gate']['trusted_owner_ids'],
+                    prior=continuation_prior(db, subject))
+                generation = retain_rounds(db, subject, rows, artifacts)
+                inputs.recheck()
+                _require(accepted_configuration(root)[0] == cfg, 'accepted configuration changed')
+            if generation and result['gate'] == 'FAIL':
+                result['next_action'] = 'OWNER_DECISION_REQUIRED'
+        return result, 0 if result['gate'] == 'PASS' else 1
+    except (OSError, ValidationError, ValueError, TypeError, KeyError) as exc:
+        raise CommandError(str(exc)) from exc
+
+
+def approve_request(root, *, plan, spec, review, config, actor, ticket, number,
+                    target_kind='pr', now=None, expires=None, previous=(), action='APPROVE_PLAN'):
+    """Retain review history before issuing the exact expiring GitHub comment."""
+    from .canonical import now_text, fingerprint
+    from .jira_plan import canonical_bytes
+    from .jira_plan_state import accepted_configuration, controller_state, subject_key, retain_rounds, continuation_prior
+    try:
+        cfg, _, policy = accepted_configuration(root)
+        trusted = cfg['merge_gate']['trusted_owner_ids']
+        _require(type(actor) is int and actor > 0 and actor in trusted, 'actor is not a configured trusted owner')
+        _require(type(number) is int and number > 0 and target_kind in ('issue', 'pr'), 'GitHub issue or PR required')
+        _require(action in ('APPROVE_PLAN', 'OPEN_REVIEW'), 'invalid owner decision action')
+        now = now or now_text()
+        issued = _time(now)
+        end = (issued + timedelta(seconds=cfg['merge_gate']['authorization_ttl_seconds'])).strftime('%Y-%m-%dT%H:%M:%SZ')
+        _require(expires is None or expires == end, 'expiry must equal configured authorization TTL')
+        with Tree(root, authenticate_root=False) as tree:
+            inputs = Inputs(tree)
+            subject = subject_key(_sha(inputs.read(spec)), ticket)
+            with controller_state(root, cfg) as db:
+                binding, result, rows, artifacts = _review_binding(root, inputs, plan=plan, spec=spec,
+                    review=review, config=config, previous=previous, trusted=trusted,
+                    prior=continuation_prior(db, subject))
+                generation = retain_rounds(db, subject, rows, artifacts)
+                if generation and result['gate'] == 'FAIL':
+                    result['next_action'] = 'OWNER_DECISION_REQUIRED'
+                inputs.recheck()
+                _require(accepted_configuration(root)[0] == cfg, 'accepted configuration changed')
+                allowed = (result['gate'] == 'PASS' if action == 'APPROVE_PLAN' else
+                           result['gate'] == 'FAIL' and (rows[-1][0] == 3 or generation > 0))
+                if allowed:
+                    request = dict(format='awf-jira-plan-approval-request-2', execution_authority=False,
+                        action=action, request_id=uuid.uuid4().hex, actor=actor, ticket=ticket,
+                        repository_id=cfg['github']['repository_id'], number=number, target_kind=target_kind,
+                        issued_at=now, expires_at=end, previous=list(previous), generation=generation,
+                        configuration_sha256=fingerprint('jira-plan-configuration', cfg), policy_sha256=policy, **binding)
+                    request['approval_text'] = approval_text(request)
+                    db.execute('INSERT INTO requests VALUES (?,?,0)', (request['request_id'], canonical_bytes(request)))
+            _require(allowed, 'review gate PASS required; ' + result['next_action'] if action == 'APPROVE_PLAN'
+                     else 'OPEN_REVIEW requires failed round 3')
             return request
     except (OSError, ValidationError, ValueError, TypeError, KeyError) as exc:
         raise CommandError(str(exc)) from exc
 
 
-def verify_approval(root, *, request, approval, plan, spec, review, config, state_dir, now):
-    """Validate bindings then exclusively record consumption in external state.
+def verify_approval(root, *, request, approval, plan, spec, review, config, now=None,
+                    provider_verifier=None):
+    """Reuse verify_record; the host adapter must observe the immutable comment.
 
-    Keep one controller-owned state directory for the complete request lifetime;
-    a new/rolled-back store cannot establish replay protection. This is an
-    offline binding check, not authenticated owner authority or an apply permit.
+    No CLI-selected replay store or owner configuration is accepted. The
+    adapter receives the source and request, as in ready authorization. Its
+    VERIFIED observation must bind the source, accepted config and trusted time.
     """
+    from copy import deepcopy
+    from .authorization import verify_record
+    from .canonical import now_text, fingerprint, timestamp
+    from .jira_plan import canonical_bytes
+    from .jira_plan_state import accepted_configuration, controller_state, subject_key, retain_rounds, continuation_prior
     try:
-        state = Path(state_dir).resolve(strict=True)
-        _require(not state.is_relative_to(Path(root).resolve()), 'approval state must be outside the worktree')
+        cfg, contracts, _ = accepted_configuration(root)
+        supplied_now = now
+        now = now or now_text()  # Same explicit offline --now override as verify-authorization.
         with Tree(root, authenticate_root=False) as tree:
             inputs = Inputs(tree)
             req, rec = inputs.json(request), inputs.json(approval)
-            expected = {'format', 'execution_authority', 'request_id', 'actor', 'issued_at', 'expires_at',
-                'previous', 'approval_text', 'plan_sha256', 'sealed_plan_sha256',
-                'specification_sha256', 'review_sha256', 'configuration_sha256'}
-            _require(set(req) == expected and req['format'] == 'awf-jira-plan-approval-request-1'
-                     and req['execution_authority'] is False, 'invalid approval request')
-            _require(uuid.UUID(hex=req['request_id']).hex == req['request_id'], 'invalid request identity')
-            issued, end, current = _time(req['issued_at']), _time(req['expires_at']), _time(now)
-            _require(issued <= current < end <= issued + timedelta(hours=24), 'request expired or not yet issued')
-            _require(set(rec) == {'format', 'actor', 'request_sha256', 'approved_at', 'raw_body'}
-                     and rec['format'] == 'awf-jira-plan-approval-1', 'invalid owner approval record')
-            _require(type(rec['actor']) is int and rec['actor'] == req['actor'], 'wrong actor binding')
-            _require(rec['request_sha256'] == _sha(inputs.read(request)), 'approval request digest mismatch')
-            _require(issued <= _time(rec['approved_at']) <= current, 'approval time outside request interval')
-            _require(rec['raw_body'] == req['approval_text'] == approval_text(req), 'edited approval body')
-            binding = _review_binding(root, inputs, plan=plan, spec=spec, review=review,
-                config=config, previous=req['previous'], actor=req['actor'])
-            _require(all(req[k] == v for k, v in binding.items()), 'approval artifact digest mismatch')
-            inputs.recheck()
-            with Tree(state, authenticate_root=False) as store:
+            with controller_state(root, cfg) as db:
+                saved = db.execute('SELECT raw,consumed FROM requests WHERE id=?', (req['request_id'],)).fetchone()
+                _require(saved is not None and saved[0] == canonical_bytes(req), 'request not issued by protected controller')
+                _require(not saved[1], 'approval request replay refused')
+                subject = subject_key(req['specification_sha256'], req['ticket'])
+                binding, _, rows, artifacts = _review_binding(root, inputs, plan=plan, spec=spec, review=review,
+                    config=config, previous=req['previous'], trusted=cfg['merge_gate']['trusted_owner_ids'],
+                    prior=continuation_prior(db, subject))
+                _require(all(req[k] == v for k, v in binding.items()), 'approval artifact digest mismatch')
+                generation = retain_rounds(db, subject, rows, artifacts)
+                _require(generation == req['generation'], 'request belongs to an earlier review generation')
+                result = verify_record(rec, req, None, cfg, contracts, now, accepted_policy_root=root)
+                _require(result['decision'] == 'AUTHORIZE', 'owner authorization required')
+                _require(callable(provider_verifier), 'authenticated provider adapter unavailable')
                 try:
-                    store.write_exclusive(req['request_id'] + '.json', canonical_bytes(dict(
-                        request_sha256=_sha(inputs.read(request)), approval_sha256=_sha(inputs.read(approval)),
-                        consumed_at=now)))
-                except FileExistsError as exc:
-                    raise CommandError('approval request replay refused') from exc
-        return dict(status='BINDING_VALID', execution_authority=False, owner_authenticity='UNVERIFIED',
+                    observation = provider_verifier(deepcopy(rec['source']), deepcopy(req))
+                except Exception as exc:
+                    raise CommandError('authenticated provider observation failed') from exc
+                now = supplied_now or now_text()
+                _require(_time(req['issued_at']) <= _time(now) < _time(req['expires_at']),
+                         'approval request expired during provider observation')
+                source = rec['source']
+                expected = dict(status='VERIFIED', source_id=('github-issue-comment:' if req['target_kind'] == 'issue'
+                    else 'github-pr-comment:') + str(source['comment_id']),
+                    configuration_status='ACCEPTED', configuration_sha256=req['configuration_sha256'])
+                expected.update({key: source[key] for key in ('actor_id', 'actor_login', 'repository_id', 'pr_number',
+                    'created_at', 'updated_at', 'raw_body_sha256')})
+                _require(isinstance(observation, dict) and set(observation) == set(expected) | {'observed_at'}
+                         and all(type(observation[k]) is type(v) and observation[k] == v for k, v in expected.items()),
+                         'provider observation differs from owner source or accepted configuration')
+                _require(timestamp(source['created_at']) <= timestamp(observation['observed_at']) <= timestamp(now),
+                         'provider observation time outside trusted interval')
+                _require((timestamp(now) - timestamp(observation['observed_at'])).total_seconds() <=
+                         cfg['merge_gate']['authorization_ttl_seconds'], 'stale provider observation')
+                inputs.recheck()
+                _require(accepted_configuration(root)[0] == cfg, 'accepted configuration changed')
+                db.execute('INSERT INTO authorizations VALUES (?,?,?)',
+                           (req['request_id'], inputs.read(approval), canonical_bytes(observation)))
+                db.execute('UPDATE requests SET consumed=1 WHERE id=?', (req['request_id'],))
+                if req['action'] == 'OPEN_REVIEW':
+                    db.execute('INSERT INTO continuations VALUES (?,?,?)',
+                               (subject, generation + 1, canonical_bytes(dict(record=rec, observation=observation))))
+        return dict(status='BINDING_VALID', execution_authority=False, owner_authenticity='VERIFIED',
                     request_id=req['request_id'], plan_sha256=req['plan_sha256'])
     except (OSError, ValidationError, ValueError, TypeError, KeyError, AttributeError) as exc:
         raise CommandError(str(exc)) from exc
 
 
-def register_commands(sub):
-    parser = sub.add_parser('jira-plan', help='Offline accepted-specification planning and owner bindings; no Jira effects')
-    commands = parser.add_subparsers(dest='jira_plan_command', required=True)
-    p = commands.add_parser('propose', help='Validate proposal; create new sealed JSON plan and Markdown preview')
-    p.add_argument('--spec', required=True, help='Accepted specification, relative to --root; acceptance is a caller prerequisite')
-    p.add_argument('--proposal', required=True)
-    p.add_argument('--config', default='.agentic/PROJECT_CONFIG.yaml', help='Reviewed planning configuration JSON, relative to --root')
-    p.add_argument('--output', help='New plan path; default PROPOSAL.plan.json')
-    p.add_argument('--preview', help='New Markdown path; default PROPOSAL.preview.md')
-    p = commands.add_parser('check', help='Run offline mechanical checker or bound review validation; stdout only')
-    for name in ('spec', 'proposal', 'config', 'plan', 'existing', 'review'):
-        p.add_argument('--' + name)
-    p.add_argument('--previous', action='append', default=[])
-    for name in ('approve-request', 'verify-approval'):
-        p = commands.add_parser(name, help=('Emit pre-issued owner request after replayed PASS' if name == 'approve-request'
-                               else 'Check offline owner binding and consume once; does not authenticate source'))
-        for field in ('plan', 'spec', 'review', 'config'):
-            p.add_argument('--' + field, required=True, help='Explicit relative input path')
-        p.add_argument('--now', help='UTC seconds; trusted host must supply trustworthy time for live use')
-        if name == 'approve-request':
-            p.add_argument('--actor', required=True, type=int, help='Configured trusted owner ID')
-            p.add_argument('--expires', required=True, help='UTC seconds, at most 24 hours after issue')
-            p.add_argument('--previous', action='append', default=[])
-            p.add_argument('--output', required=True, help='New immutable request file, relative to --root')
-        else:
-            p.add_argument('--request', required=True)
-            p.add_argument('--approval', required=True)
-            p.add_argument('--state-dir', required=True, help='Existing controller-owned external replay store; reuse for all requests')
-
-
 def run_command(args):
     from .output import emit_json
+    from .jira_plan import canonical_bytes
     if args.jira_plan_command == 'check':
+        if args.review:
+            result, code = record_review(args.root, review=args.review, ticket=args.ticket, previous=args.previous)
+            emit_json(result)
+            return code
         # Import the installed checker through its explicit installed scripts path.
         import importlib.util
         script = Path(__file__).absolute().parents[2] / 'scripts/check_jira_plan.py'
@@ -291,16 +329,18 @@ def run_command(args):
         result = propose(args.root, spec=args.spec, proposal=args.proposal, config=args.config,
                          output=args.output, preview=args.preview)
     else:
-        now = args.now or datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+        now = args.now
         common = dict(plan=args.plan, spec=args.spec, review=args.review, config=args.config, now=now)
-        if args.jira_plan_command == 'approve-request':
+        if args.jira_plan_command in ('approve-request', 'review-decision-request'):
             safe_path(args.output)
-            result = approve_request(args.root, actor=args.actor, expires=args.expires,
+            result = approve_request(args.root, actor=args.actor, ticket=args.ticket, number=args.number,
+                                     target_kind=args.target_kind, action=('OPEN_REVIEW' if
+                                         args.jira_plan_command == 'review-decision-request' else 'APPROVE_PLAN'),
                                      previous=args.previous, **common)
             with Tree(args.root, authenticate_root=False) as tree:
                 tree.write_exclusive(args.output, canonical_bytes(result))
         else:
             result = verify_approval(args.root, request=args.request, approval=args.approval,
-                                     state_dir=args.state_dir, **common)
+                                     **common)
     emit_json(result)
     return 0

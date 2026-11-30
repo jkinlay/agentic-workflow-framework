@@ -58,7 +58,7 @@ def _score(record, *, strict=False):
 
 
 def evaluate_review(record, *, plan_raw=None, mechanical_raw=None, checker_inputs=None,
-                    previous=(), owner_decisions=None):
+                    previous=(), owner_decisions=None, _controller_prior=None):
     """Recompute each supplied round, its raw artifact digests and full chain.
 
     previous is the complete chronological sequence of bundles containing
@@ -74,6 +74,14 @@ def evaluate_review(record, *, plan_raw=None, mechanical_raw=None, checker_input
     rounds = [*previous, dict(record_raw=canonical_bytes(record), plan_raw=plan_raw,
                              mechanical_raw=mechanical_raw, checker_inputs=checker_inputs)]
     try:
+        # Only controller admission supplies this protected terminal snapshot,
+        # after consuming authenticated owner permission for one further round.
+        # Its raw digest continues the chain and its findings still govern.
+        if _controller_prior is not None:
+            old_raw, prior_plan_raw = _controller_prior
+            old, old_plan = bounded_json(old_raw), bounded_json(prior_plan_raw)
+            validate_schema(old, 'jira-plan-review', 'J-12')
+            _score(old, strict=True)
         for number, bundle in enumerate(rounds, 1):
             raw = bundle['record_raw']
             current = bounded_json(raw)
@@ -153,7 +161,7 @@ def evaluate_review(record, *, plan_raw=None, mechanical_raw=None, checker_input
         raise ReviewError('invalid bound review inputs: ' + str(exc)) from exc
 
 
-def validate_review(root, review, previous=()):
+def validate_review(root, review, previous=(), *, _controller_prior=None):
     """Read explicitly inventoried round artifacts, replay, then recheck bytes.
 
     Each record's inputs names proposal/spec/config/plan/existing/mechanical
@@ -198,7 +206,8 @@ def validate_review(root, review, previous=()):
             current = load(review)
             result = evaluate_review(bounded_json(current['record_raw']),
                 plan_raw=current['plan_raw'], mechanical_raw=current['mechanical_raw'],
-                checker_inputs=current['checker_inputs'], previous=history, owner_decisions=snapshots)
+                checker_inputs=current['checker_inputs'], previous=history, owner_decisions=snapshots,
+                _controller_prior=_controller_prior)
             _require(all(tree.read(name, MAX_FILE) == raw for name, raw in snapshots.items()),
                      'review inputs changed')
         return result, 0 if result['gate'] == 'PASS' else 1
