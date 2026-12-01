@@ -279,7 +279,6 @@ def main(argv=None):
             return 2
     from ..child_process import redact_retention_credentials
     report = _safe_usage(report)
-    output = render_json(report) if args.format == 'json' else _text(report,
-        live_metadata=args.metadata_store is not None or args.attribution_store is not None)
+    output = render_json(report) if args.format == 'json' else _text(report, live_metadata=True)
     print(redact_retention_credentials(output), end='')
     return 0
