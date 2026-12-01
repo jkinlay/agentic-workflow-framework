@@ -1,0 +1,84 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "build",
+    "environment",
+    "scenario",
+    "evidence",
+    "decision",
+    "decider",
+    "decided_at",
+    "execution_authority"
+  ],
+  "properties": {
+    "build": {
+      "$ref": "urn:awf:1.2:reference-record",
+      "properties": {
+        "system": {
+          "enum": [
+            "git",
+            "evidence"
+          ]
+        }
+      }
+    },
+    "environment": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "revision"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"
+        },
+        "revision": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"
+        }
+      }
+    },
+    "scenario": {
+      "$ref": "urn:awf:1.2:reference-record"
+    },
+    "evidence": {
+      "type": "array",
+      "items": {
+        "$ref": "urn:awf:1.2:reference-record",
+        "properties": {
+          "system": {
+            "const": "evidence"
+          }
+        }
+      },
+      "minItems": 1
+    },
+    "decision": {
+      "enum": [
+        "ACCEPT",
+        "REJECT"
+      ]
+    },
+    "decider": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"
+    },
+    "decided_at": {
+      "type": "string",
+      "minLength": 1,
+      "format": "date-time"
+    },
+    "execution_authority": {
+      "const": false
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:awf:1.2:acceptance-decision",
+  "title": "Agentic Workflow 1.2 \u2014 acceptance-decision"
+}

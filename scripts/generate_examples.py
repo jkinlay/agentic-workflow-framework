@@ -431,6 +431,43 @@ def sample(schema, schemas, document=None):
     return "UNFILLED"
 
 
+def reference_examples():
+    """Deterministic, synthetic examples for each authoritative home."""
+    from agentic.references import content_digest
+    identities = {
+        "jira": {"namespace": "example", "key": "EX-1"},
+        "document": {"namespace": "example", "id": "scenario-7"},
+        "git": {"repository": "example/project"},
+        "evidence": {"uri": "https://evidence.example.invalid/runs/7"},
+        "awf_state": {"path": "records/reviews/7.json"},
+    }
+    contents = {"jira": {"objective": "Example objective", "status": "Ready"},
+                "document": b"Illustrative scenario revision 7\n",
+                "git": {"commit": "a" * 40, "tree": "b" * 40},
+                "evidence": b"Illustrative evidence; no execution occurred.\n",
+                "awf_state": b'{"status":"observed"}'}
+    revisions = {"jira": {"id": "7", "field_set": ["objective", "status"]},
+                 "document": {"version": 7}, "git": contents["git"],
+                 "evidence": {"sha256": sha256(contents["evidence"])},
+                 "awf_state": {"sha256": sha256(canonical({"status": "observed"}))}}
+    records = {}
+    for system, identity in identities.items():
+        record = dict(system=system, identity=identity, revision=revisions[system],
+                      digest_sha256="0" * 64, retrieved_at=NOW, observer="example-observer",
+                      provisional=False, execution_authority=False)
+        record["digest_sha256"] = content_digest(record, contents[system])
+        records[system] = record
+    examples = {"reference-" + system: record for system, record in records.items()}
+    examples["acceptance-decision"] = dict(build=records["git"],
+        environment={"id": "example-test", "revision": "image-7"}, scenario=records["document"],
+        evidence=[records["evidence"]], decision="REJECT", decider="example-owner",
+        decided_at=NOW, execution_authority=False)
+    provisional = copy.deepcopy(records["jira"])
+    provisional.update(identity={"provisional_id": "urn:awf:provisional:example-7"}, provisional=True)
+    examples["reference-provisional"] = provisional
+    return examples
+
+
 def generate(output_root, source_root=ROOT):
     output_root = Path(output_root)
     source_root = Path(source_root)
@@ -439,6 +476,8 @@ def generate(output_root, source_root=ROOT):
     schemas = (catalog(include_ticket_plan=False)
                if "include_ticket_plan" in inspect.signature(catalog).parameters
                else catalog())
+    for name, record in reference_examples().items():
+        write(output_root / ".agentic/examples" / (name + ".json"), record)
     from agentic.status_report import build_report
     write(output_root / '.agentic/examples/status-report.json', build_report({}))
     from agentic.model_routing import default_policy

@@ -1,0 +1,843 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "system",
+    "identity",
+    "revision",
+    "digest_sha256",
+    "retrieved_at",
+    "observer",
+    "provisional",
+    "execution_authority"
+  ],
+  "properties": {
+    "system": {
+      "enum": [
+        "jira",
+        "document",
+        "git",
+        "evidence",
+        "awf_state"
+      ]
+    },
+    "identity": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "namespace",
+            "key"
+          ],
+          "properties": {
+            "namespace": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"
+            },
+            "key": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "^[A-Z][A-Z0-9_]*-[1-9][0-9]*$"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "namespace",
+            "id"
+          ],
+          "properties": {
+            "namespace": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"
+            },
+            "id": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "repository"
+          ],
+          "properties": {
+            "repository": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "uri"
+          ],
+          "properties": {
+            "uri": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "^(?:https://[A-Za-z0-9.-]+(?::[0-9]+)?/|urn:[a-z][a-z0-9-]*:)[A-Za-z0-9_./:-]+$"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "path"
+          ],
+          "properties": {
+            "path": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "^records/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+\\.json$"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "provisional_id"
+          ],
+          "properties": {
+            "provisional_id": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "^urn:awf:provisional:[A-Za-z0-9_-]+$"
+            }
+          }
+        }
+      ]
+    },
+    "revision": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "id",
+            "field_set"
+          ],
+          "properties": {
+            "id": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"
+            },
+            "field_set": {
+              "type": "array",
+              "items": {
+                "enum": [
+                  "objective",
+                  "acceptance_criteria",
+                  "accountable_owner",
+                  "dependencies",
+                  "status"
+                ]
+              },
+              "minItems": 1,
+              "uniqueItems": true
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "version"
+          ],
+          "properties": {
+            "version": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "commit",
+            "tree"
+          ],
+          "properties": {
+            "commit": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "^[0-9a-f]{40}$"
+            },
+            "tree": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "^[0-9a-f]{40}$"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "sha256"
+          ],
+          "properties": {
+            "sha256": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "^[0-9a-f]{64}$"
+            }
+          }
+        }
+      ]
+    },
+    "digest_sha256": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "retrieved_at": {
+      "type": "string",
+      "minLength": 1,
+      "format": "date-time"
+    },
+    "observer": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"
+    },
+    "provisional": {
+      "type": "boolean"
+    },
+    "execution_authority": {
+      "const": false
+    },
+    "adopted_key": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "namespace",
+            "key"
+          ],
+          "properties": {
+            "namespace": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"
+            },
+            "key": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "^[A-Z][A-Z0-9_]*-[1-9][0-9]*$"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "namespace",
+            "id"
+          ],
+          "properties": {
+            "namespace": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"
+            },
+            "id": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "repository"
+          ],
+          "properties": {
+            "repository": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "uri"
+          ],
+          "properties": {
+            "uri": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "^(?:https://[A-Za-z0-9.-]+(?::[0-9]+)?/|urn:[a-z][a-z0-9-]*:)[A-Za-z0-9_./:-]+$"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "path"
+          ],
+          "properties": {
+            "path": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "^records/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+\\.json$"
+            }
+          }
+        }
+      ]
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "system": {
+            "const": "jira"
+          }
+        },
+        "required": [
+          "system"
+        ]
+      },
+      "then": {
+        "properties": {
+          "revision": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "field_set"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"
+              },
+              "field_set": {
+                "type": "array",
+                "items": {
+                  "enum": [
+                    "objective",
+                    "acceptance_criteria",
+                    "accountable_owner",
+                    "dependencies",
+                    "status"
+                  ]
+                },
+                "minItems": 1,
+                "uniqueItems": true
+              }
+            }
+          },
+          "adopted_key": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "namespace",
+              "key"
+            ],
+            "properties": {
+              "namespace": {
+                "type": "string",
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"
+              },
+              "key": {
+                "type": "string",
+                "minLength": 1,
+                "pattern": "^[A-Z][A-Z0-9_]*-[1-9][0-9]*$"
+              }
+            }
+          }
+        },
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "provisional": {
+                  "const": true
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "identity": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "provisional_id"
+                  ],
+                  "properties": {
+                    "provisional_id": {
+                      "type": "string",
+                      "minLength": 1,
+                      "pattern": "^urn:awf:provisional:[A-Za-z0-9_-]+$"
+                    }
+                  }
+                }
+              }
+            },
+            "else": {
+              "properties": {
+                "identity": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "namespace",
+                    "key"
+                  ],
+                  "properties": {
+                    "namespace": {
+                      "type": "string",
+                      "minLength": 1,
+                      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"
+                    },
+                    "key": {
+                      "type": "string",
+                      "minLength": 1,
+                      "pattern": "^[A-Z][A-Z0-9_]*-[1-9][0-9]*$"
+                    }
+                  }
+                }
+              },
+              "not": {
+                "required": [
+                  "adopted_key"
+                ]
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "system": {
+            "const": "document"
+          }
+        },
+        "required": [
+          "system"
+        ]
+      },
+      "then": {
+        "properties": {
+          "revision": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "version"
+            ],
+            "properties": {
+              "version": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 9007199254740991
+              }
+            }
+          },
+          "adopted_key": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "namespace",
+              "id"
+            ],
+            "properties": {
+              "namespace": {
+                "type": "string",
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"
+              },
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"
+              }
+            }
+          }
+        },
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "provisional": {
+                  "const": true
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "identity": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "provisional_id"
+                  ],
+                  "properties": {
+                    "provisional_id": {
+                      "type": "string",
+                      "minLength": 1,
+                      "pattern": "^urn:awf:provisional:[A-Za-z0-9_-]+$"
+                    }
+                  }
+                }
+              }
+            },
+            "else": {
+              "properties": {
+                "identity": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "namespace",
+                    "id"
+                  ],
+                  "properties": {
+                    "namespace": {
+                      "type": "string",
+                      "minLength": 1,
+                      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"
+                    },
+                    "id": {
+                      "type": "string",
+                      "minLength": 1,
+                      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"
+                    }
+                  }
+                }
+              },
+              "not": {
+                "required": [
+                  "adopted_key"
+                ]
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "system": {
+            "const": "git"
+          }
+        },
+        "required": [
+          "system"
+        ]
+      },
+      "then": {
+        "properties": {
+          "revision": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "commit",
+              "tree"
+            ],
+            "properties": {
+              "commit": {
+                "type": "string",
+                "minLength": 1,
+                "pattern": "^[0-9a-f]{40}$"
+              },
+              "tree": {
+                "type": "string",
+                "minLength": 1,
+                "pattern": "^[0-9a-f]{40}$"
+              }
+            }
+          },
+          "adopted_key": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "repository"
+            ],
+            "properties": {
+              "repository": {
+                "type": "string",
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"
+              }
+            }
+          }
+        },
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "provisional": {
+                  "const": true
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "identity": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "provisional_id"
+                  ],
+                  "properties": {
+                    "provisional_id": {
+                      "type": "string",
+                      "minLength": 1,
+                      "pattern": "^urn:awf:provisional:[A-Za-z0-9_-]+$"
+                    }
+                  }
+                }
+              }
+            },
+            "else": {
+              "properties": {
+                "identity": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "repository"
+                  ],
+                  "properties": {
+                    "repository": {
+                      "type": "string",
+                      "minLength": 1,
+                      "pattern": "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"
+                    }
+                  }
+                }
+              },
+              "not": {
+                "required": [
+                  "adopted_key"
+                ]
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "system": {
+            "const": "evidence"
+          }
+        },
+        "required": [
+          "system"
+        ]
+      },
+      "then": {
+        "properties": {
+          "revision": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "sha256"
+            ],
+            "properties": {
+              "sha256": {
+                "type": "string",
+                "minLength": 1,
+                "pattern": "^[0-9a-f]{64}$"
+              }
+            }
+          },
+          "adopted_key": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "uri"
+            ],
+            "properties": {
+              "uri": {
+                "type": "string",
+                "minLength": 1,
+                "pattern": "^(?:https://[A-Za-z0-9.-]+(?::[0-9]+)?/|urn:[a-z][a-z0-9-]*:)[A-Za-z0-9_./:-]+$"
+              }
+            }
+          }
+        },
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "provisional": {
+                  "const": true
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "identity": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "provisional_id"
+                  ],
+                  "properties": {
+                    "provisional_id": {
+                      "type": "string",
+                      "minLength": 1,
+                      "pattern": "^urn:awf:provisional:[A-Za-z0-9_-]+$"
+                    }
+                  }
+                }
+              }
+            },
+            "else": {
+              "properties": {
+                "identity": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "uri"
+                  ],
+                  "properties": {
+                    "uri": {
+                      "type": "string",
+                      "minLength": 1,
+                      "pattern": "^(?:https://[A-Za-z0-9.-]+(?::[0-9]+)?/|urn:[a-z][a-z0-9-]*:)[A-Za-z0-9_./:-]+$"
+                    }
+                  }
+                }
+              },
+              "not": {
+                "required": [
+                  "adopted_key"
+                ]
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "system": {
+            "const": "awf_state"
+          }
+        },
+        "required": [
+          "system"
+        ]
+      },
+      "then": {
+        "properties": {
+          "revision": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "sha256"
+            ],
+            "properties": {
+              "sha256": {
+                "type": "string",
+                "minLength": 1,
+                "pattern": "^[0-9a-f]{64}$"
+              }
+            }
+          },
+          "adopted_key": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "path"
+            ],
+            "properties": {
+              "path": {
+                "type": "string",
+                "minLength": 1,
+                "pattern": "^records/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+\\.json$"
+              }
+            }
+          }
+        },
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "provisional": {
+                  "const": true
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "identity": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "provisional_id"
+                  ],
+                  "properties": {
+                    "provisional_id": {
+                      "type": "string",
+                      "minLength": 1,
+                      "pattern": "^urn:awf:provisional:[A-Za-z0-9_-]+$"
+                    }
+                  }
+                }
+              }
+            },
+            "else": {
+              "properties": {
+                "identity": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "path"
+                  ],
+                  "properties": {
+                    "path": {
+                      "type": "string",
+                      "minLength": 1,
+                      "pattern": "^records/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+\\.json$"
+                    }
+                  }
+                }
+              },
+              "not": {
+                "required": [
+                  "adopted_key"
+                ]
+              }
+            }
+          }
+        ]
+      }
+    }
+  ],
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:awf:1.2:reference-record",
+  "title": "Agentic Workflow 1.2 \u2014 reference-record"
+}

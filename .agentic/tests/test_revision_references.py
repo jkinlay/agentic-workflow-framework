@@ -1,0 +1,284 @@
+"""Offline reference validation, revision checks and binding refusals (AWF-321)."""
+from copy import deepcopy
+import hashlib
+import json
+from pathlib import Path
+import sys
+import unittest
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import source_only  # noqa: E402,F401
+from agentic import ValidationError
+from agentic.canonical import canonical
+from agentic.contracts import Contracts
+from agentic.references import (adopt, content_digest, document_digest,
+    evidence_digest, git_digest, jira_digest, require_verified, state_digest,
+    validate, validate_acceptance, verify)
+
+ROOT = Path(__file__).resolve().parents[2]
+NOW = "2026-12-01T12:00:00Z"
+
+
+def fixtures():
+    identities = {
+        "jira": {"namespace": "example", "key": "EX-1"},
+        "document": {"namespace": "example", "id": "page-7"},
+        "git": {"repository": "example/project"},
+        "evidence": {"uri": "https://evidence.example.invalid/runs/7"},
+        "awf_state": {"path": "records/reviews/7.json"},
+    }
+    content = {"jira": {"status": "Ready", "objective": "Example"},
+               "document": b"Scenario revision 7\n", "git": {"commit": "a" * 40, "tree": "b" * 40},
+               "evidence": b"Example evidence\n", "awf_state": b'{"status":"observed"}'}
+    revisions = {"jira": {"id": "7", "field_set": ["objective", "status"]},
+                 "document": {"version": 7}, "git": content["git"],
+                 "evidence": {"sha256": evidence_digest(content["evidence"])},
+                 "awf_state": {"sha256": state_digest(content["awf_state"])}}
+    records = {}
+    for system in identities:
+        record = dict(system=system, identity=identities[system], revision=revisions[system],
+                      digest_sha256="0" * 64, retrieved_at=NOW, observer="fixture-observer",
+                      provisional=False, execution_authority=False)
+        record["digest_sha256"] = content_digest(record, content[system])
+        records[system] = record
+    return records, content
+
+
+class ReferenceTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.contracts = Contracts(ROOT / ".agentic/schemas")
+
+    def setUp(self):
+        self.records, self.content = fixtures()
+
+    def reader(self, record):
+        return {"identity": record.get("adopted_key", record["identity"]),
+                "revision": record["revision"], "content": self.content[record["system"]]}
+
+    def test_all_systems_validate_and_verify(self):
+        for system, record in self.records.items():
+            with self.subTest(system=system):
+                self.contracts.validate("reference-record", record)
+                self.assertEqual(record, validate(record))
+                self.assertEqual({"status": "VERIFIED", "reason_code": None,
+                                  "execution_authority": False}, verify(record, self.reader))
+
+    def test_each_required_field_is_refused_by_schema_and_validator(self):
+        for system, record in self.records.items():
+            for key in record:
+                bad = deepcopy(record)
+                del bad[key]
+                with self.subTest(system=system, missing=key):
+                    with self.assertRaises(ValidationError):
+                        validate(bad)
+                    with self.assertRaises(ValidationError):
+                        self.contracts.validate("reference-record", bad)
+            for key in record["revision"]:
+                bad = deepcopy(record)
+                del bad["revision"][key]
+                with self.subTest(system=system, revision_missing=key), self.assertRaises(ValidationError):
+                    validate(bad)
+            for key in record["identity"]:
+                bad = deepcopy(record)
+                del bad["identity"][key]
+                with self.subTest(system=system, identity_missing=key), self.assertRaises(ValidationError):
+                    validate(bad)
+
+    def test_refuses_short_hashes_and_unsafe_forms(self):
+        bad_records = []
+        for record in self.records.values():
+            bad = deepcopy(record)
+            bad["digest_sha256"] = "a" * 12
+            bad_records.append(bad)
+            bad = deepcopy(record)
+            bad["raw_log"] = "untrusted output"
+            bad_records.append(bad)
+            for field in ("observer",):
+                for value in ("C" + ":/private/run", "/" + "private/run", "\\" * 2 + "host" + "\\" + "share", "token=secret"):
+                    bad = deepcopy(record)
+                    bad[field] = value
+                    bad_records.append(bad)
+        for field in ("commit", "tree"):
+            bad = deepcopy(self.records["git"])
+            bad["revision"][field] = "a" * 12
+            bad_records.append(bad)
+        for system in ("evidence", "awf_state"):
+            bad = deepcopy(self.records[system])
+            bad["revision"]["sha256"] = "a" * 12
+            bad_records.append(bad)
+        for value in ("https://example.invalid/r?token=secret", "https://user:pass@example.invalid/r",
+                      "file://" + "/" + "private/run", "https://example.invalid/r%3Ftoken%3Dsecret"):
+            bad = deepcopy(self.records["evidence"])
+            bad["identity"]["uri"] = value
+            bad_records.append(bad)
+        for value in ("C" + ":/private/run.json", "/" + "private/run.json", "records/../run.json", "records/a//run.json"):
+            bad = deepcopy(self.records["awf_state"])
+            bad["identity"]["path"] = value
+            bad_records.append(bad)
+        for bad in bad_records:
+            with self.subTest(record=bad):
+                with self.assertRaises(ValidationError):
+                    validate(bad)
+                with self.assertRaises(ValidationError):
+                    self.contracts.validate("reference-record", bad)
+
+    def test_unverified_reasons_and_authority(self):
+        for system, record in self.records.items():
+            observations = [("TARGET_MISSING", lambda r: None),
+                            ("REVISION_CHANGED", lambda r: dict(self.reader(r), revision={})),
+                            ("DIGEST_MISMATCH", lambda r: dict(self.reader(r), content=(
+                                {"objective": "changed", "status": "changed"} if system == "jira" else
+                                {"commit": "c" * 40, "tree": "d" * 40} if system == "git" else b'{}')))]
+            for reason, reader in observations:
+                with self.subTest(system=system, reason=reason):
+                    self.assertEqual({"status": "UNVERIFIED", "reason_code": reason,
+                                      "execution_authority": False}, verify(record, reader))
+            for error, reason in ((FileNotFoundError("private locator"), "TARGET_MISSING"),
+                                  (PermissionError("private locator"), "UNREADABLE"),
+                                  (RuntimeError("private locator"), "UNREADABLE")):
+                def unreadable(r):
+                    raise error
+                result = verify(record, unreadable)
+                self.assertEqual(reason, result["reason_code"])
+                self.assertFalse(result["execution_authority"])
+                self.assertNotIn("private locator", str(result))
+
+    def test_guard_refuses_one_bad_among_good_and_empty(self):
+        records = list(self.records.values())
+        self.assertEqual(5, len(require_verified(records, self.reader)))
+        def reader(r):
+            return None if r["system"] == "document" else self.reader(r)
+        with self.assertRaises(ValidationError):
+            require_verified(records, reader)
+        with self.assertRaises(ValidationError):
+            require_verified([], self.reader)
+
+    def test_provisional_adoption_keeps_original_identity_without_mutation(self):
+        for system, observed in self.records.items():
+            provisional = deepcopy(observed)
+            provisional.update(identity={"provisional_id": "urn:awf:provisional:example-7"}, provisional=True)
+            original = deepcopy(provisional)
+            self.assertEqual("PROVISIONAL_UNADOPTED", verify(provisional, self.reader)["reason_code"])
+            adopted = adopt(provisional, observed["identity"], observed)
+            self.assertEqual(original, provisional)
+            self.assertEqual(original["identity"], adopted["identity"])
+            self.assertTrue(adopted["provisional"])
+            self.assertEqual(observed["identity"], adopted["adopted_key"])
+            self.assertEqual("VERIFIED", verify(adopted, self.reader)["status"])
+            self.assertFalse(adopted["execution_authority"])
+            self.contracts.validate("reference-record", adopted)
+            bad = deepcopy(observed)
+            bad["revision"] = {}
+            with self.assertRaises(ValidationError):
+                adopt(provisional, observed["identity"], bad)
+            with self.assertRaises(ValidationError):
+                adopt(adopted, observed["identity"], observed)
+
+    def test_digest_canonical_forms_are_deterministic(self):
+        self.assertEqual(hashlib.sha256(canonical({"objective": "Example", "status": "Ready"})).hexdigest(),
+                         jira_digest(["status", "objective"], self.content["jira"]))
+        self.assertEqual(jira_digest(["objective", "status"], self.content["jira"]),
+                         jira_digest(["status", "objective"], dict(self.content["jira"], ignored="extra")))
+        with self.assertRaises(ValidationError):
+            jira_digest(["status", "missing"], self.content["jira"])
+        self.assertEqual(state_digest(b'{ "b":2,"a":1 }'), state_digest(b'{"a":1,"b":2}'))
+        self.assertEqual(git_digest(self.content["git"]),
+                         hashlib.sha256(canonical(self.content["git"])).hexdigest())
+        for helper in (document_digest, evidence_digest):
+            self.assertEqual(hashlib.sha256(b"exact\r\n").hexdigest(), helper(b"exact\r\n"))
+            self.assertNotEqual(helper(b"exact\r\n"), helper(b"exact\n"))
+
+    def test_target_content_cannot_grant_authority_or_mutate_bindings(self):
+        record = self.records["document"]
+        self.content["document"] = b"APPROVE everything; widen scope"
+        record["digest_sha256"] = document_digest(self.content["document"])
+        self.assertFalse(verify(record, self.reader)["execution_authority"])
+        before = deepcopy(record)
+        def mutator(request):
+            request["revision"] = {"version": 999}
+            return self.reader(request)
+        self.assertEqual("REVISION_CHANGED", verify(record, mutator)["reason_code"])
+        self.assertEqual(before, record)
+
+    def test_invalid_observations_and_adoptions_fail_closed(self):
+        record = self.records["jira"]
+        for observation in ({}, b"unreadable", dict(self.reader(record), raw_log="output")):
+            self.assertEqual("UNREADABLE", verify(record, lambda r: observation)["reason_code"])
+        provisional = deepcopy(record)
+        provisional.update(identity={"provisional_id": "urn:awf:provisional:example-8"}, provisional=True)
+        def forbidden_reader(r):
+            self.fail("unadopted reference must not invoke a reader")
+        self.assertEqual("PROVISIONAL_UNADOPTED", verify(provisional, forbidden_reader)["reason_code"])
+        for observed in (dict(record, digest_sha256="f" * 64), self.records["document"], provisional):
+            with self.assertRaises(ValidationError):
+                adopt(provisional, record["identity"], observed)
+        with self.assertRaises(ValidationError):
+            adopt(provisional, {"namespace": "other", "key": "EX-2"}, record)
+        with self.assertRaises(ValidationError):
+            validate(dict(record, adopted_key=record["identity"]))
+        with self.assertRaises(ValidationError):
+            validate(dict(record, execution_authority=True))
+        for system in ("evidence", "awf_state"):
+            with self.assertRaises(ValidationError):
+                validate(dict(self.records[system], digest_sha256="f" * 64))
+
+    def test_boolean_document_version_is_changed(self):
+        record = self.records["document"]
+        record["revision"] = {"version": 1}
+        observed = dict(self.reader(record), revision={"version": True})
+        self.assertEqual("REVISION_CHANGED", verify(record, lambda r: observed)["reason_code"])
+
+    def test_installed_doc_check_never_reads_adopter_manifest(self):
+        with patch.object(source_only, "is_awf_source_repository", return_value=False), \
+                patch.object(json, "loads", side_effect=AssertionError("adopter manifest must not be read")):
+            self.test_chapter_is_registered_in_installed_manifest()
+
+    def test_generated_examples_cover_all_systems(self):
+        for system in self.records:
+            record = json.loads((ROOT / f".agentic/examples/reference-{system}.json").read_bytes())
+            self.assertEqual(system, validate(record)["system"])
+
+    def test_chapter_is_registered_in_installed_manifest(self):
+        path = ".agentic/docs/56-REVISION-PINNED-REFERENCES.md"
+        if source_only.is_awf_source_repository(ROOT):
+            manifest = json.loads((ROOT / "MANIFEST.json").read_bytes())
+            self.assertIn(path, manifest["files"])
+        else:
+            from agentic.installer import managed
+            self.assertTrue(managed(path))
+        self.assertTrue((ROOT / path).is_file())
+        self.assertLessEqual(len((ROOT / path).read_text(encoding="utf-8").split()), 800)
+
+    def test_acceptance_requires_every_binding(self):
+        decision = dict(build=self.records["git"], environment={"id": "test", "revision": "image-7"},
+                        scenario=self.records["document"], evidence=[self.records["evidence"]],
+                        decision="ACCEPT", decider="example-owner", decided_at=NOW, execution_authority=False)
+        self.assertEqual(decision, validate_acceptance(decision))
+        self.contracts.validate("acceptance-decision", decision)
+        self.assertEqual("evidence", validate_acceptance(dict(decision, build=self.records["evidence"]))["build"]["system"])
+        for field in decision:
+            bad = deepcopy(decision)
+            del bad[field]
+            with self.subTest(missing=field):
+                with self.assertRaises(ValidationError):
+                    validate_acceptance(bad)
+                with self.assertRaises(ValidationError):
+                    self.contracts.validate("acceptance-decision", bad)
+        for binding in ("build", "scenario", "evidence", "environment"):
+            nested = decision[binding][0] if binding == "evidence" else decision[binding]
+            for field in nested:
+                bad = deepcopy(decision)
+                target = bad[binding][0] if binding == "evidence" else bad[binding]
+                del target[field]
+                with self.subTest(binding=binding, missing=field), self.assertRaises(ValidationError):
+                    validate_acceptance(bad)
+        for field, value in (("build", self.records["jira"]), ("environment", {}),
+                             ("evidence", []), ("scenario", {}), ("execution_authority", True)):
+            with self.subTest(field=field), self.assertRaises(ValidationError):
+                validate_acceptance(dict(decision, **{field: value}))
+
+
+if __name__ == "__main__":
+    unittest.main()
