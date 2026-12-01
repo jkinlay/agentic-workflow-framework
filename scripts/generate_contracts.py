@@ -151,6 +151,95 @@ GATE_NAMES = ["review_completion", "verdict_posting", "acceptance_criteria", "sc
               "publication_safety"]
 
 
+
+def usage_schemas():
+    """AWF-316 v1 metadata and complete attributed-report serialization shapes."""
+    from agentic.reporting.usage_contracts import DIFFICULTIES
+    scope = obj({k: text(maxLength=256) for k in
+        ('project_id', 'repository_id', 'tenant_id', 'issue_id', 'ticket_id', 'creation_id')})
+    person = obj({'status': enum('KNOWN', 'UNKNOWN', 'UNASSIGNED'),
+                  'person_id': nullable(text(maxLength=256)), 'display_name': nullable(text(maxLength=256))})
+    member = obj({'assignee': person, 'epic_id': nullable(text()),
+        'sprint_status': enum('KNOWN', 'UNKNOWN', 'NONE'), 'sprint_id': nullable(text()),
+        'sprint_plan_digest': nullable(DIGEST)})
+    header = dict(kind=text(), version=const(1), record_id=text(), scope=scope, made_at=TIME,
+        revision=integer(1), first_id=text(), previous_digest=nullable(DIGEST))
+    estimate = obj({**header, 'kind': const('ticket_estimate'), 'time_value': nullable(integer()),
+        'time_unit': enum('seconds', 'minutes', 'hours'), 'difficulty': nullable(enum(*DIFFICULTIES)),
+        'setter': text(), 'rationale': text(maxLength=2048), 'comparison_key': text(), 'evidence_id': text()})
+    fraction = obj({'numerator': {'type': 'integer'}, 'denominator': integer(1)})
+    forecast = obj({**header, 'kind': const('token_forecast'), 'estimate_id': text(), 'estimate_digest': DIGEST,
+        'effort_seconds': nullable(integer()), 'membership': member, 'method': enum('ROUGH', 'MEASURED', 'UNAVAILABLE'),
+        'method_version': const('hourly-difficulty-1'), 'basis': text(maxLength=2048), 'tokens': nullable(integer()),
+        'rate_tokens_per_hour': nullable(fraction), 'sample_ids': arr(text(), uniqueItems=True),
+        'sample_digests': arr(DIGEST), 'sample_count': integer(), 'calibration_cutoff': TIME,
+        'settings_digest': DIGEST, 'measured_threshold': integer(1)})
+    attribution = obj({'kind': const('run_attribution'), 'version': const(1), 'record_id': text(), 'scope': scope,
+        'run_id': text(), 'started_at': TIME, 'observed_at': nullable(TIME), 'evidence_id': nullable(text()),
+        'membership': member})
+    observation = obj({'kind': const('ticket_attribution_observation'), 'version': const(1), 'scope': scope,
+        'run_id': text(), 'started_at': TIME, 'observed_at': nullable(TIME), 'evidence_id': nullable(text()),
+        'observation_id': nullable(text()), 'response_digest': nullable(DIGEST), 'assignee': person,
+        'reason': nullable(text())})
+    count = integer()
+    number = nullable({'type': 'integer'})
+    mean = nullable(fraction)
+    usage = obj({**{k: count for k in ('run_denominator', 'known_run_count', 'unknown_run_count',
+        'ticket_denominator', 'known_ticket_count', 'unknown_ticket_count')}, 'unknown_run_ids': arr(text()),
+        'actual_tokens': number, 'known_subtotal': number, 'mean_tokens_per_run': mean, 'mean_tokens_per_ticket': mean,
+        'open_reservations': obj({'run_count': count, 'known_run_count': count, 'unknown_run_count': count,
+                                 'known_subtotal': number, 'tokens': number}), 'reason': nullable(text())})
+    comparison = obj({**{k: count for k in ('ticket_denominator', 'matched_count', 'excluded_count')},
+        'exclusions': arr(obj({'ticket_id': text(), 'reason': text()})),
+        **{k: number for k in ('forecast_tokens', 'actual_tokens', 'error_tokens')},
+        **{k: mean for k in ('mean_forecast_tokens', 'mean_actual_tokens', 'mean_error_tokens',
+                            'mean_absolute_error_tokens', 'relative_error')}, 'basis': text()})
+    total = obj({'tokens': number, 'known_subtotal': number, 'ticket_denominator': count,
+                 'known_ticket_count': count, 'unknown_ticket_count': count})
+    baseline = obj({'basis': text(), 'ticket_ids': arr(text()), 'first': total, 'current': total,
+                    'completed_comparison': comparison})
+    average_properties = {**{k: count for k in ('entity_denominator', 'known_entity_count', 'unknown_entity_count')},
+        'mean_tokens': mean, 'known_entity_mean_tokens': mean,
+        **{k: text() for k in ('population', 'denominator_basis', 'known_entity_mean_basis')},
+        'all_entity_denominator': nullable(count), 'unknown_membership_bucket_count': count,
+        'unknown_membership_entity_count': nullable(count), 'nonentity_bucket_count': count, 'reason': nullable(text())}
+    average = obj(average_properties)
+    average['required'] = ['entity_denominator', 'known_entity_count', 'unknown_entity_count', 'mean_tokens', 'known_entity_mean_tokens']
+    revision = obj({k: copy.deepcopy(forecast['properties'][k]) for k in ('record_id', 'revision', 'made_at',
+        'estimate_id', 'method', 'method_version', 'basis', 'tokens', 'sample_ids', 'sample_count', 'calibration_cutoff', 'measured_threshold')})
+    estimate_revision = obj({k: copy.deepcopy(estimate['properties'][k]) for k in
+        ('record_id', 'revision', 'made_at', 'time_value', 'time_unit', 'difficulty', 'setter', 'rationale')})
+    estimate_revision['required'] = ['revision', 'made_at', 'time_value', 'time_unit', 'difficulty']
+    ticket = obj({'id': text(), 'epic_id': nullable(text()), 'completed': nullable(BOOL), 'usage': usage,
+        'forecast': obj({'tokens': number, 'actual_tokens': number, 'kind': text(), 'error_tokens': number,
+                         'relative_error': mean, 'reason': nullable(text())}),
+        'forecast_history': obj({'first_tokens': number, 'current_tokens': number, 'revisions': arr(revision)}),
+        'estimate_history': arr(estimate_revision), 'baseline_forecast': baseline})
+    aggregate = obj({'id': nullable(text()), 'ticket_ids': arr(text()), 'usage': usage,
+        'cohorts': obj({k: usage for k in ('completed', 'in_progress', 'unknown')}),
+        'forecast_comparison': comparison, 'baseline_forecast': baseline, 'attribution_basis': text(),
+        'attribution_label': text(), 'status': text()})
+    aggregate['required'] = ['id', 'ticket_ids', 'usage', 'cohorts', 'forecast_comparison', 'baseline_forecast']
+    attributed = obj({'id': nullable(text()), 'status': enum('KNOWN', 'UNKNOWN', 'UNASSIGNED', 'NONE'),
+        'display_name': text(), 'ticket_ids': arr(text()), 'attribution_basis': text(), 'usage': usage,
+        'baseline_forecast': baseline, 'baseline_comparison': comparison, 'attribution_label': text()})
+    attributed['required'].remove('attribution_label')
+    report_scope = obj({'project_id': text(), 'ticket_ids': arr(text()), 'attribution_basis': text(),
+                        'repository_id': text(), 'tenant_id': text()})
+    report_scope['required'] = ['project_id', 'ticket_ids', 'attribution_basis']
+    report = obj({'format': const('awf-attributed-usage-report-1'), 'status': const('USAGE_REPORT'),
+        'scope': report_scope, 'coverage': obj({'basis': text(), 'start': nullable(TIME), 'gaps': arr(text())}),
+        'source': text(), 'excluded_run_count': count, 'duplicate_run_count': count,
+        'entity_averages': obj({k: average for k in ('tickets', 'epics', 'sprints', 'persons', 'projects')}),
+        'tickets': arr(ticket), 'epics': arr(aggregate), 'projects': arr(aggregate),
+        'persons': arr(attributed), 'sprints': arr(attributed), 'visibility': text(),
+        'forecast_attribution_basis': text(), 'unattributed_run_count': count,
+        'trust_basis': text(), 'as_of': nullable(TIME), 'forecast_methods': arr(enum('ROUGH', 'MEASURED', 'UNAVAILABLE'))})
+    for key in ('trust_basis', 'as_of', 'forecast_methods'):
+        report['required'].remove(key)
+    return {'ticket-estimate': estimate, 'token-forecast': forecast,
+            'ticket-attribution-observation': observation, 'run-attribution': attribution, 'usage-report': report}
+
 def status_report_schemas():
     """Report-only contracts; producer records retain their own verifiers."""
     unknown = obj({'status': const('UNKNOWN'), 'reason': text()})
@@ -433,7 +522,10 @@ def catalog(*, include_ticket_plan=True):
         "operating_calendar": operating_calendar,
         "budgeting": obj({"accounting_enabled": BOOL, "enforcement_enabled": BOOL,
                           "max_tokens_per_ticket": integer(1),
-                          "max_tokens_per_project": integer(1)},
+                          "max_tokens_per_project": integer(1),
+                          "enforcement_mode": enum("strict", "pre_run")},
+                         required=["accounting_enabled", "enforcement_enabled",
+                                   "max_tokens_per_ticket", "max_tokens_per_project"],
                          allOf=[{"if": {"properties": {"enforcement_enabled": const(True)}},
                                  "then": {"properties": {"accounting_enabled": const(True)}}}]),
         "version": const(1),
@@ -1304,6 +1396,9 @@ def catalog(*, include_ticket_plan=True):
     for name in ("work-dispatch", "specialist-dispatch"):
         schemas[name]["properties"]["operating_hash"] = nullable(DIGEST)
     schemas.update(status_report_schemas())
+    schemas.update(usage_schemas())
+    for name in ('estimate_ref', 'forecast_ref'):
+        schemas['ticket-contract']['properties'][name] = nullable(obj({'record_id': text(), 'sha256': DIGEST}))
     for name, schema in schemas.items():
         schema.update({"$schema": "https://json-schema.org/draft/2020-12/schema", "$id": f"urn:awf:1.2:{name}",
                        "title": f"Agentic Workflow 1.2 — {name}"})

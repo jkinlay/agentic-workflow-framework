@@ -121,6 +121,8 @@ PRE_SLICE_PINS = {
 # escaped newlines and test-only path literals from resembling published paths.
 # Storage pins are separate from the unchanged raw manifest/blob/length pins.
 ENCODED_FIXTURES = {
+    'e1bae09a347dad14e2924ec747949d5261b535cc4b2ca6c7fed0e5160d742d6a':
+        '6ac9d83e564659dcc2fb0e8d60ccd93b834ab0ce7832d2f169ad22c822ebc455',
     '120833a9b88e20ebd5d6ba723bdd82e5877f9a7ec970ce9ca84168152c6f07e1':
         '48b398251133ae5fe7e71e3b17c9f55741b811ea4b515544014859aa3525d377',
     '2311c73deff9a22f8b896b5035920680e6ced4558e2ae1f06666c685d87e5d4c':

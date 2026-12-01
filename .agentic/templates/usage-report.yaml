@@ -1,0 +1,112 @@
+{
+  "template_for": "usage-report",
+  "status": "UNFILLED",
+  "instructions": "Replace all draft values, extract record, then validate shape AND semantics. This wrapper cannot satisfy a runtime record schema. Usage metadata grants no authority; authenticate sources independently.",
+  "record": {
+    "format": "awf-attributed-usage-report-1",
+    "status": "USAGE_REPORT",
+    "scope": {
+      "project_id": "UNFILLED",
+      "ticket_ids": [],
+      "attribution_basis": "UNFILLED",
+      "repository_id": "UNFILLED",
+      "tenant_id": "UNFILLED"
+    },
+    "coverage": {
+      "basis": "UNFILLED",
+      "start": null,
+      "gaps": []
+    },
+    "source": "UNFILLED",
+    "excluded_run_count": 0,
+    "duplicate_run_count": 0,
+    "entity_averages": {
+      "tickets": {
+        "entity_denominator": 0,
+        "known_entity_count": 0,
+        "unknown_entity_count": 0,
+        "mean_tokens": null,
+        "known_entity_mean_tokens": null,
+        "population": "UNFILLED",
+        "denominator_basis": "UNFILLED",
+        "known_entity_mean_basis": "UNFILLED",
+        "all_entity_denominator": null,
+        "unknown_membership_bucket_count": 0,
+        "unknown_membership_entity_count": null,
+        "nonentity_bucket_count": 0,
+        "reason": null
+      },
+      "epics": {
+        "entity_denominator": 0,
+        "known_entity_count": 0,
+        "unknown_entity_count": 0,
+        "mean_tokens": null,
+        "known_entity_mean_tokens": null,
+        "population": "UNFILLED",
+        "denominator_basis": "UNFILLED",
+        "known_entity_mean_basis": "UNFILLED",
+        "all_entity_denominator": null,
+        "unknown_membership_bucket_count": 0,
+        "unknown_membership_entity_count": null,
+        "nonentity_bucket_count": 0,
+        "reason": null
+      },
+      "sprints": {
+        "entity_denominator": 0,
+        "known_entity_count": 0,
+        "unknown_entity_count": 0,
+        "mean_tokens": null,
+        "known_entity_mean_tokens": null,
+        "population": "UNFILLED",
+        "denominator_basis": "UNFILLED",
+        "known_entity_mean_basis": "UNFILLED",
+        "all_entity_denominator": null,
+        "unknown_membership_bucket_count": 0,
+        "unknown_membership_entity_count": null,
+        "nonentity_bucket_count": 0,
+        "reason": null
+      },
+      "persons": {
+        "entity_denominator": 0,
+        "known_entity_count": 0,
+        "unknown_entity_count": 0,
+        "mean_tokens": null,
+        "known_entity_mean_tokens": null,
+        "population": "UNFILLED",
+        "denominator_basis": "UNFILLED",
+        "known_entity_mean_basis": "UNFILLED",
+        "all_entity_denominator": null,
+        "unknown_membership_bucket_count": 0,
+        "unknown_membership_entity_count": null,
+        "nonentity_bucket_count": 0,
+        "reason": null
+      },
+      "projects": {
+        "entity_denominator": 0,
+        "known_entity_count": 0,
+        "unknown_entity_count": 0,
+        "mean_tokens": null,
+        "known_entity_mean_tokens": null,
+        "population": "UNFILLED",
+        "denominator_basis": "UNFILLED",
+        "known_entity_mean_basis": "UNFILLED",
+        "all_entity_denominator": null,
+        "unknown_membership_bucket_count": 0,
+        "unknown_membership_entity_count": null,
+        "nonentity_bucket_count": 0,
+        "reason": null
+      }
+    },
+    "tickets": [],
+    "epics": [],
+    "projects": [],
+    "persons": [],
+    "sprints": [],
+    "visibility": "UNFILLED",
+    "forecast_attribution_basis": "UNFILLED",
+    "unattributed_run_count": 0,
+    "trust_basis": "UNFILLED",
+    "as_of": null,
+    "forecast_methods": []
+  }
+}

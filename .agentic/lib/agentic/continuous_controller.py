@@ -2046,7 +2046,7 @@ class ContinuousControllerStore:
 				db.execute("UPDATE controller_dispatch SET status='UNKNOWN',updated_at=? WHERE dispatch_id=?", (now, row['dispatch_id']))
 				self._record_dispatch_unknown(db, row['dispatch_id'], loads(row['payload_json']), now)
 
-	def prepare_jira_operation(self, record, now, *, identity=None):
+	def prepare_jira_operation(self, record, now, *, identity=None, target_config=None):
 		timestamp(now)
 		from .canonical import fingerprint
 		_require(isinstance(record, dict) and isinstance(record.get('operation_id'), str) and isinstance(record.get('binding'), dict) and isinstance(record['binding'].get('issue_id'), str), 'Jira operation intent is malformed')
@@ -2063,6 +2063,8 @@ class ContinuousControllerStore:
 			else:
 				_require(prior['intent_sha256'] == intent_sha256, 'Jira operation identity collided with a different durable intent')
 			row = db.execute('SELECT * FROM controller_jira_operation WHERE operation_id=?', (record['operation_id'],)).fetchone()
+			if target_config is not None and row['status'] == 'PENDING' and row['operation_json'] is None and row['readback_json'] is None:
+				_pin_jira_target_policy(db, target_config, loads(row['record_json']), intent_sha256)
 			return dict(row) | {'record': loads(row['record_json'])}
 
 	def begin_jira_operation(self, operation_id, now):
@@ -2345,6 +2347,37 @@ def _jira_operation_identity(config, record):
 def _pin_jira_identity(db, operation_id, intent_sha256, identity):
 	value = {'operation_id': operation_id, 'intent_sha256': intent_sha256, 'identity': identity}
 	db.execute('INSERT INTO controller_meta VALUES(?,?)', ('jira-identity:' + operation_id, canonical(value).decode()))
+
+
+def _pin_jira_target_policy(db, config, record, intent_sha256):
+	"""Retain target semantics before a write, never infer them on completed replay."""
+	from .canonical import fingerprint
+	from .lifecycle import JIRA_WRITES
+	key = JIRA_WRITES.get(record['lifecycle_event'])
+	target = record.get('to_status_id')
+	done = config['jira']['status_map']['done']
+	_require(key is not None and target == config['jira']['status_map'][key]
+		and all(isinstance(value, str) and value.strip() and value == value.strip() for value in (target, done)),
+		'Jira intent cannot establish its target under the write policy')
+	value = {'operation_id': record['operation_id'], 'intent_sha256': intent_sha256,
+		'target_key': key, 'target_status_id': target, 'done_status_id': done}
+	value['target_policy_sha256'] = fingerprint('controller-jira-target-policy', value)
+	# A retry can only preserve the original policy classification. Completed,
+	# attempted and unknown operations are never backfilled from today's policy.
+	db.execute('INSERT OR IGNORE INTO controller_meta VALUES(?,?)',
+		('jira-target-policy:' + record['operation_id'], canonical(value).decode()))
+	retained = loads(db.execute('SELECT value FROM controller_meta WHERE key=?',
+		('jira-target-policy:' + record['operation_id'],)).fetchone()['value'])
+	_require(isinstance(retained, dict) and set(retained) == set(value)
+		and {key: item for key, item in retained.items() if key not in {'done_status_id', 'target_policy_sha256'}} ==
+			{key: item for key, item in value.items() if key not in {'done_status_id', 'target_policy_sha256'}}
+		and isinstance(retained['done_status_id'], str) and retained['done_status_id'].strip()
+		and retained['done_status_id'] == retained['done_status_id'].strip()
+		and retained['target_policy_sha256'] == fingerprint('controller-jira-target-policy',
+			{key: item for key, item in retained.items() if key != 'target_policy_sha256'}),
+		'Retained Jira target policy is corrupt')
+	_require((retained['done_status_id'] == target) == (done == target),
+		'Jira target policy changed before retry; reissue the pending lifecycle intent')
 
 
 def _jira_adoption_identity(config, record, now, operator):
@@ -3185,6 +3218,7 @@ def _production_batch_jira_reconciliation(store, *, config, role, batch, observe
 				db.execute('INSERT INTO controller_batch_jira_operation VALUES(?,?,?,?,?,?,NULL,NULL,?)',
 					(record['operation_id'], record['binding']['issue_id'], 'JIRA_RECONCILED', intent, 'PENDING', canonical(record).decode(), now))
 				_pin_jira_identity(db, record['operation_id'], intent, _jira_operation_identity(config, record))
+				_pin_jira_target_policy(db, config, record, intent)
 			else:
 				stored = loads(row['record_json'])
 				# Recognize the shipped legacy provider-key spelling for replay,
@@ -3837,7 +3871,7 @@ def production_review_batching_cycle(store, *, calendar, repository_root, config
 
 
 @policy_cycle
-def production_controller_cycle(store, *, controller_config, now, host_capacity=None, inventory_binding, repository_root, repository_head_sha, repository_tree_sha, observe_inventory, dispatch_ticket, observe_dispatch, deliver_status, publication_config=None, observe_publication=None, dispatch_role=None, cycle_id=None, overlap_allowance_requests=None, observe_overlap_allowance=None, observe_overlap_conflict=None, sync_writer=None, reconcile_overlap_sync=None, observe_dispatch_quiescence=None, observe_overlap_sync_inventory=None, observe_reservations=None, replan_request=None, observe_replan_trigger=None, controller_clock=None, observe_host_resources=None, verify_host_observation=None, planning_resource_producer_sha256=None, project_config_sha256=None, operating_config_sha256=None, planning_state_store=None, planning_config=None, planning_operating_snapshot=None, planning_provider=None, observe_planning_backlog=None, verify_planning_backlog=None, observe_planning_events=None, verify_planning_events=None, verify_planning_owner=None, configure_budgeting=None, budget_ledger_path=None, observe_owner_ready=None, observe_review_candidate=None, deliver_review_batch=None, observe_review_delivery=None, reporting_providers=None, configure_reporting=None, observe_reporting_sources=None, verify_reporting_sources=None, verify_reporting_link=None, standards_host=None):
+def production_controller_cycle(store, *, controller_config, now, host_capacity=None, inventory_binding, repository_root, repository_head_sha, repository_tree_sha, observe_inventory, dispatch_ticket, observe_dispatch, deliver_status, publication_config=None, observe_publication=None, dispatch_role=None, cycle_id=None, overlap_allowance_requests=None, observe_overlap_allowance=None, observe_overlap_conflict=None, sync_writer=None, reconcile_overlap_sync=None, observe_dispatch_quiescence=None, observe_overlap_sync_inventory=None, observe_reservations=None, replan_request=None, observe_replan_trigger=None, controller_clock=None, observe_host_resources=None, verify_host_observation=None, planning_resource_producer_sha256=None, project_config_sha256=None, operating_config_sha256=None, planning_state_store=None, planning_config=None, planning_operating_snapshot=None, planning_provider=None, observe_planning_backlog=None, verify_planning_backlog=None, observe_planning_events=None, verify_planning_events=None, verify_planning_owner=None, configure_budgeting=None, budget_ledger_path=None, observe_owner_ready=None, observe_review_candidate=None, deliver_review_batch=None, observe_review_delivery=None, reporting_providers=None, configure_reporting=None, observe_reporting_sources=None, verify_reporting_sources=None, verify_reporting_link=None, standards_host=None, configure_usage=None):
 	# Validate before durable recovery or any provider observation. Only bools grant authority.
 	_require(isinstance(controller_config, dict), 'controller must be a mapping')
 	for key in ('dispatch_enabled', 'auto_dispatch', 'auto_request_critic', 'auto_resume_amendments'):
@@ -3911,6 +3945,14 @@ def production_controller_cycle(store, *, controller_config, now, host_capacity=
 	else:
 		_require(not budget_settings['accounting_enabled'] or 'legacy_behavior' in budget_settings,
 			'Enabled budgeting requires a reviewed dispatch budgeting adapter')
+	# Optional executable services own protected usage stores. OFF never calls
+	# the factory, source observers or coordinator, preserving legacy bytes.
+	usage_services = None
+	if accepted_operating.config.get('reporting', {}).get('mode', 'off') != 'off' and budget_settings['accounting_enabled'] and callable(configure_usage):
+		usage_services = require_current_admission(None, admission_driver, effect=lambda: configure_usage(accepted_operating.config, repository_root=policy_root))
+		if usage_services is not None:
+			from .reporting.usage_live import UsageServices
+			_require(isinstance(usage_services, UsageServices), 'USAGE_SERVICES_REQUIRED')
 	_require(isinstance(cycle_id, str) and cycle_id, 'Production planning requires a bound cycle identity')
 	planning_binding = {**inventory_binding, 'repository_head_sha': repository_head_sha,
 		'project_config_sha256': project_config_sha256, 'cycle_id': cycle_id}
@@ -4320,6 +4362,12 @@ def production_controller_cycle(store, *, controller_config, now, host_capacity=
 				'gate': s.get('verification_gate'), 'current': s.get('updated_at') == now} for s in streams],
 			coverage={'sources': 'UNAVAILABLE', 'accounting': 'UNAVAILABLE', 'capacity': 'OBSERVED',
 				'graph': 'OBSERVED' if plan is not None else 'UNAVAILABLE', 'gates': 'RETAINED; current provider gates unavailable'})
+		if report_settings['mode'] != 'off' and usage_services is not None:
+			try:
+				usage_services.creations()
+				context['usage_snapshot'] = usage_services.snapshot(operating_root)
+			except Exception:
+				errors.append({'operation': 'usage_reporting', 'state': 'UNAVAILABLE', 'reason': 'USAGE_SERVICES_UNAVAILABLE'})
 		if report_settings['mode'] != 'off':
 			# One observer spans both stages. Source collection has its own
 			# bounded allowance; presentation switches to the shared send budget.
@@ -4725,7 +4773,7 @@ def _production_jira_lifecycle(store, *, config, contract, event, facts, binding
 	if key is None:
 		return {'planned': False, 'reason': target, 'writes_stopped': False, 'current_observation': current, 'execution_authority': False}
 	record = transition_record(binding, event, current['status_id'], target, transition_id, jira_provider=provider, merge_result_id=merge_result_id, producer_id=producer_id, run_id=run_id, now=now, evidence=evidence)
-	intent = store.prepare_jira_operation(record, now, identity=_jira_operation_identity(config, record))
+	intent = store.prepare_jira_operation(record, now, identity=_jira_operation_identity(config, record), target_config=config)
 	record = intent['record']
 	if intent['status'] == 'SUCCEEDED':
 		return {'planned': False, 'reason': 'Durable Jira operation already succeeded', 'operation_id': record['operation_id'], 'current_observation': current, 'execution_authority': False}

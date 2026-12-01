@@ -5,6 +5,7 @@ from datetime import timedelta
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from email.utils import parsedate_to_datetime
 import hashlib
+import inspect
 import json
 import os
 from pathlib import Path
@@ -22,6 +23,7 @@ from agentic.coding_standards_host import AdmissionDriver, require_current_admis
 from agentic.canonical import canonical, fingerprint, load_yaml, now_text, sha256, timestamp, jira_timestamp
 from agentic.continuous_controller import validate_ticket_record, JiraTransitionNotAttempted
 from agentic.safeio import require_record_bytes
+from agentic.providers.codex_token_limiter import codex_usage_complete
 MAX_OUTPUT = 1024 * 1024
 MAX_PAGES = 20
 MAX_SECONDS = 120
@@ -86,6 +88,17 @@ class _SubprocessRunner:
 		self._budget_record(binding)
 		return deepcopy(binding)
 
+	def configure_token_limiter(self, factory):
+		_require(callable(factory), 'Trusted token limiter factory required')
+		self._token_limiter_factory = factory
+
+	def bind_budget_reservation(self, admission):
+		from agentic.providers.codex_subprocess_limiter import enrolled_limiter
+		record = self._budget_record(admission['binding'])
+		limiter = enrolled_limiter(self, admission['binding'], record['worktree'])
+		_require(limiter is not None, 'BUDGET_NOT_READY: trusted_host_enrollment unavailable')
+		return limiter.reserve(admission['binding'], admission['reservation'])
+
 	def observe_budget_admission(self, binding, selected):
 		from agentic.budgeting import subprocess_budget_request
 		record = self._budget_record(binding)
@@ -103,6 +116,15 @@ class _SubprocessRunner:
 			if writers:
 				worker_context = max(writers, key=lambda row: (row.get('created_at', ''), row['dispatch_id']))['session_id']
 		request = subprocess_budget_request(binding, worker_context_id=worker_context, stream=record.get('stream'))
+		from agentic.providers.codex_subprocess_limiter import enrolled_limiter
+		if getattr(self, '_token_limiter_factory', None) is not None:
+			try:
+				limiter = enrolled_limiter(self, binding, record['worktree'])
+				return limiter.admission(binding, selected, request, argv=argv, cwd=record['worktree'])
+			except (ValidationError, OSError):
+				# Unavailable qualification is an unenforced capability, never
+				# an accounting-only refusal. Enforced admission refuses below.
+				pass
 		# The CLI exposes usage after completion, not a verified total-token
 		# limiter/estimate. Accounting proceeds UNKNOWN; enforcement refuses.
 		return {'request': request, 'capabilities': {'models': {
@@ -128,6 +150,12 @@ class _SubprocessRunner:
 		efforts = [item.split('=', 1)[1] for item in argv if item.startswith('model_reasoning_effort=')]
 		_require(len(efforts) == 1, 'Budget outcome has no unique observed launch effort')
 		from agentic.budgeting import subprocess_budget_outcome
+		if admission.get('limiter_plan'):
+			from agentic.providers.codex_subprocess_limiter import enrolled_limiter
+			limiter = enrolled_limiter(self, binding, record['worktree'])
+			outcome = limiter.complete(admission['limiter_plan'], actual_tokens=proof.get('actual_tokens'),
+				lower_bound_tokens=proof.get('lower_bound_tokens'), success=success)
+			proof = dict(proof, actual_tokens=outcome['actual_tokens'])
 		return subprocess_budget_outcome(binding, dict(model=model, reasoning_effort=efforts[0]),
 			session_id=session, actual_tokens=proof.get('actual_tokens'), success=success,
 			failure_kind='infrastructure' if proof.get('diagnostic') == 'SANDBOX_SETUP_CONFIG_ERROR'
@@ -151,7 +179,8 @@ class _SubprocessRunner:
 		operation = self._overlap_operations.get('observe_overlap_sync_inventory')
 		_require(callable(operation), 'Production post-sync PR observer is unavailable')
 		return operation(gate)
-	_WATCHER = '\nimport json\nimport os\nimport subprocess\nimport sys\nimport tempfile\nimport threading\nimport time\n\nspec_path = sys.argv[1]\nMAX_RECORD = 1_048_576\ndef require_record(raw):\n    if len(raw) > MAX_RECORD:\n        raise ValueError("RECORD_SIZE: watcher record exceeds byte bound")\n    return raw\n\nwith open(spec_path, "rb") as stream:\n    raw = require_record(stream.read(MAX_RECORD + 1))\nspec = json.loads(raw.decode("utf-8"))\n\ndef durable(path, value):\n    raw = require_record((json.dumps(value, sort_keys=True, separators=(",", ":")) + "\\n").encode("utf-8"))\n    directory = os.path.dirname(path) or "."\n    fd, temporary = tempfile.mkstemp(prefix=".awf-durable-", dir=directory)\n    try:\n        with os.fdopen(fd, "wb") as stream:\n            stream.write(raw)\n            stream.flush()\n            os.fsync(stream.fileno())\n        os.replace(temporary, path)\n    finally:\n        try:\n            os.unlink(temporary)\n        except FileNotFoundError:\n            pass\n\npid = os.getpid()\nnonce = spec["launch_nonce"]\nhandoff = spec["handoff_path"]\nproof = spec["terminal_proof_path"]\nstartup_proof = spec["startup_proof_path"]\ndurable(handoff, {"pid": pid, "launch_nonce": nonce, "status": "LAUNCHED"})\nstartup_lock = threading.Lock()\nstartup_recorded = False\nsession_id = None\nusage_tokens = 0\nusage_seen = False\nusage_known = True\n\ndef publish_startup(value):\n    global startup_recorded\n    with startup_lock:\n        if startup_recorded:\n            return\n        durable(startup_proof, value)\n        startup_recorded = True\n\ncode = None\nstatus = "COMPLETED"\ndiagnostic = None\ntry:\n    child = subprocess.Popen(spec["argv"], cwd=spec["cwd"], env=spec["env"],\n                             shell=False, stdin=subprocess.PIPE,\n                             stdout=subprocess.PIPE, stderr=subprocess.PIPE)\n    stderr_tail = bytearray()\n    stderr_limit = spec["max_stderr_bytes"]\n    markers = ("setup refresh had errors", "helper_unknown_error", "os error 32",\n               "winerror 32", "invalid transport", "being used by another process")\n\n    def drain_stderr():\n        while True:\n            chunk = child.stderr.read1(8192)\n            if not chunk:\n                return\n            stderr_tail.extend(chunk)\n            if len(stderr_tail) > stderr_limit:\n                del stderr_tail[:-stderr_limit]\n            lowered = bytes(stderr_tail).decode("utf-8", "replace").casefold()\n            if any(marker in lowered for marker in markers):\n                publish_startup({"pid": pid, "launch_nonce": nonce,\n                                 "status": "FAILED", "terminal": False,\n                                 "diagnostic": "SANDBOX_SETUP_CONFIG_ERROR",\n                                 "config_source": spec["config_source"]})\n\n    def drain_stdout():\n        global session_id, usage_tokens, usage_seen, usage_known\n        while True:\n            line = child.stdout.readline(spec["max_output_bytes"] + 1)\n            if not line:\n                return\n            if len(line) > spec["max_output_bytes"]:\n                continue\n            try:\n                event = json.loads(line.decode("utf-8", "strict"))\n            except (UnicodeDecodeError, json.JSONDecodeError):\n                continue\n            if spec.get("budget_accounting") and isinstance(event, dict) and event.get("type") == "turn.completed":\n                usage_seen = True\n                usage = event.get("usage")\n                if (not isinstance(usage, dict) or any(type(usage.get(key)) is not int or usage[key] < 0\n                        for key in ("input_tokens", "output_tokens"))):\n                    usage_known = False\n                else:\n                    usage_tokens += usage["input_tokens"] + usage["output_tokens"]\n                    if usage_tokens > 2**63 - 1:\n                        usage_known = False\n            # Codex JSON mode emits this only after isolated configuration has\n            # been accepted and the execution thread has been initialized.\n            if (isinstance(event, dict) and event.get("type") == "thread.started"\n                    and isinstance(event.get("thread_id"), str) and event["thread_id"].strip()):\n                session_id = event["thread_id"]\n                publish_startup({"pid": pid, "launch_nonce": nonce,\n                                 "status": "STARTED", "terminal": False,\n                                 "session_id": session_id})\n\n    stderr_thread = threading.Thread(target=drain_stderr, daemon=True)\n    stdout_thread = threading.Thread(target=drain_stdout, daemon=True)\n    stderr_thread.start()\n    stdout_thread.start()\n    try:\n        try:\n            child.stdin.write(spec["stdin"].encode("utf-8"))\n        except BrokenPipeError:\n            pass\n        finally:\n            child.stdin.close()\n        child.wait(timeout=spec["timeout"])\n        code = child.returncode\n        stderr_thread.join()\n        stdout_thread.join()\n        lowered = bytes(stderr_tail).decode("utf-8", "replace").casefold()\n        if code and any(marker in lowered for marker in markers):\n            diagnostic = "SANDBOX_SETUP_CONFIG_ERROR"\n    except subprocess.TimeoutExpired:\n        status = "TIMED_OUT"\n        child.kill()\n        child.wait()\n        stderr_thread.join()\n        stdout_thread.join()\nexcept Exception:\n    status = "FAILED"\nvalue = {"pid": pid, "launch_nonce": nonce, "status": status,\n         "returncode": code, "terminal": True}\nif spec.get("budget_accounting"):\n    value["actual_tokens"] = usage_tokens if usage_seen and usage_known else None\nif session_id is not None:\n    value["session_id"] = session_id\nif diagnostic is not None:\n    value["diagnostic"] = diagnostic\n    value["config_source"] = spec["config_source"]\ndurable(proof, value)\npublish_startup(value)\n'
+	_WATCHER = '\nimport hashlib\nimport json\nimport os\nimport subprocess\nimport sys\nimport tempfile\nimport threading\nfrom types import SimpleNamespace\nimport time\n\nspec_path = sys.argv[1]\nMAX_RECORD = 1_048_576\ndef require_record(raw):\n    if len(raw) > MAX_RECORD:\n        raise ValueError("RECORD_SIZE: watcher record exceeds byte bound")\n    return raw\n\nwith open(spec_path, "rb") as stream:\n    raw = require_record(stream.read(MAX_RECORD + 1))\nspec = json.loads(raw.decode("utf-8"))\n\ndef durable(path, value):\n    raw = require_record((json.dumps(value, sort_keys=True, separators=(",", ":")) + "\\n").encode("utf-8"))\n    directory = os.path.dirname(path) or "."\n    fd, temporary = tempfile.mkstemp(prefix=".awf-durable-", dir=directory)\n    try:\n        with os.fdopen(fd, "wb") as stream:\n            stream.write(raw)\n            stream.flush()\n            os.fsync(stream.fileno())\n        os.replace(temporary, path)\n    finally:\n        try:\n            os.unlink(temporary)\n        except FileNotFoundError:\n            pass\n\npid = os.getpid()\nnonce = spec["launch_nonce"]\nhandoff = spec["handoff_path"]\nproof = spec["terminal_proof_path"]\nstartup_proof = spec["startup_proof_path"]\ndurable(handoff, {"pid": pid, "launch_nonce": nonce, "status": "LAUNCHED"})\nstartup_lock = threading.Lock()\nstartup_recorded = False\nsession_id = None\nusage_tokens = 0\nusage_seen = False\nusage_known = True\nusage_unfinished = False\nusage_open = False\nusage_thread = False\nusage_completions = set()\nstdout_finished = False\nstdout_read_error = False\n\ndef unique_event(pairs):\n    result = {}\n    for key, value in pairs:\n        if key in result:\n            raise ValueError("duplicate event key")\n        result[key] = value\n    return result\n\ndef publish_startup(value):\n    global startup_recorded\n    with startup_lock:\n        if startup_recorded:\n            return\n        durable(startup_proof, value)\n        startup_recorded = True\n\ncode = None\nstatus = "COMPLETED"\ndiagnostic = None\ntry:\n    child = subprocess.Popen(spec["argv"], cwd=spec["cwd"], env=spec["env"],\n                             shell=False, stdin=subprocess.PIPE,\n                             stdout=subprocess.PIPE, stderr=subprocess.PIPE)\n    stderr_tail = bytearray()\n    stderr_limit = spec["max_stderr_bytes"]\n    markers = ("setup refresh had errors", "helper_unknown_error", "os error 32",\n               "winerror 32", "invalid transport", "being used by another process")\n\n    def drain_stderr():\n        global stdout_read_error\n        while True:\n            if spec.get("budget_accounting"):\n                try:\n                    chunk = child.stderr.read1(8192)\n                except BaseException:\n                    stdout_read_error = True\n                    return\n            else:\n                chunk = child.stderr.read1(8192)\n            if not chunk:\n                return\n            stderr_tail.extend(chunk)\n            if len(stderr_tail) > stderr_limit:\n                del stderr_tail[:-stderr_limit]\n            lowered = bytes(stderr_tail).decode("utf-8", "replace").casefold()\n            if any(marker in lowered for marker in markers):\n                publish_startup({"pid": pid, "launch_nonce": nonce,\n                                 "status": "FAILED", "terminal": False,\n                                 "diagnostic": "SANDBOX_SETUP_CONFIG_ERROR",\n                                 "config_source": spec["config_source"]})\n\n    def drain_stdout():\n        global session_id, usage_tokens, usage_seen, usage_known, usage_unfinished, usage_open, usage_thread, stdout_finished, stdout_read_error\n        while True:\n            if spec.get("budget_accounting"):\n                try:\n                    line = child.stdout.readline(spec["max_output_bytes"] + 1)\n                except BaseException:\n                    stdout_read_error = True\n                    usage_known = False\n                    return\n            else:\n                line = child.stdout.readline(spec["max_output_bytes"] + 1)\n            if not line:\n                if spec.get("budget_accounting"):\n                    stdout_finished = line == b""\n                return\n            if len(line) > spec["max_output_bytes"]:\n                if spec.get("budget_accounting"):\n                    usage_known = False\n                continue\n            try:\n                event = json.loads(line.decode("utf-8", "strict"),\n                    object_pairs_hook=unique_event if spec.get("budget_accounting") else None)\n            except (UnicodeDecodeError, ValueError if spec.get("budget_accounting") else json.JSONDecodeError):\n                if spec.get("budget_accounting"):\n                    usage_known = False\n                continue\n            if spec.get("budget_accounting"):\n                kind = event.get("type") if isinstance(event, dict) else None\n                # A parsed final JSON object needs no newline at EOF.\n                # Usage is published only after child.wait() and stdout EOF.\n                if kind == "thread.started":\n                    if spec.get("budget_enforcement"):\n                        usage_known &= not usage_thread\n                    usage_thread = True\n                elif kind == "turn.started":\n                    usage_known &= not usage_open and (usage_thread or not spec.get("budget_enforcement"))\n                    usage_open, usage_unfinished = True, True\n                elif kind == "turn.completed":\n                    identity = hashlib.sha256(json.dumps(event, sort_keys=True,\n                        separators=(",", ":")).encode("utf-8")).digest()\n                    usage_duplicate = identity in usage_completions\n                    usage_known &= not usage_duplicate\n                    usage_known &= (not spec.get("budget_enforcement") or\n                        usage_thread and usage_open\n                        and len(usage_completions) * len(identity) < MAX_RECORD)\n                    usage_open, usage_unfinished = False, False\n                elif kind in ("item.started", "item.updated", "item.completed"):\n                    usage_known &= usage_open or not spec.get("budget_enforcement")\n                    usage_unfinished = True\n                elif kind == "error" and not usage_unfinished:\n                    pass\n                else:\n                    usage_known = False\n            if spec.get("budget_accounting") and isinstance(event, dict) and event.get("type") == "turn.completed":\n                usage_seen = True\n                usage = event.get("usage")\n                if (not isinstance(usage, dict) or any(type(usage.get(key)) is not int or usage[key] < 0\n                        for key in ("input_tokens", "output_tokens"))):\n                    usage_known = False\n                elif not usage_duplicate:\n                    if len(usage_completions) * len(identity) < MAX_RECORD:\n                        usage_completions.add(identity)\n                        usage_tokens += usage["input_tokens"] + usage["output_tokens"]\n                        if usage_tokens > 2**63 - 1:\n                            usage_known = False\n                    else:\n                        usage_known = False\n            # Codex JSON mode emits this only after isolated configuration has\n            # been accepted and the execution thread has been initialized.\n            if (isinstance(event, dict) and event.get("type") == "thread.started"\n                    and isinstance(event.get("thread_id"), str) and event["thread_id"].strip()):\n                session_id = event["thread_id"]\n                publish_startup({"pid": pid, "launch_nonce": nonce,\n                                 "status": "STARTED", "terminal": False,\n                                 "session_id": session_id})\n\n    stderr_thread = threading.Thread(target=drain_stderr, daemon=True)\n    stdout_thread = threading.Thread(target=drain_stdout, daemon=True)\n    stderr_thread.start()\n    stdout_thread.start()\n    try:\n        try:\n            child.stdin.write(spec["stdin"].encode("utf-8"))\n        except BrokenPipeError:\n            pass\n        finally:\n            child.stdin.close()\n        child.wait(timeout=spec["timeout"])\n        code = child.returncode\n        stderr_thread.join()\n        stdout_thread.join()\n        lowered = bytes(stderr_tail).decode("utf-8", "replace").casefold()\n        if code and any(marker in lowered for marker in markers):\n            diagnostic = "SANDBOX_SETUP_CONFIG_ERROR"\n    except subprocess.TimeoutExpired:\n        status = "TIMED_OUT"\n        child.kill()\n        child.wait()\n        if spec.get("budget_accounting"):\n            code = child.returncode\n        stderr_thread.join()\n        stdout_thread.join()\nexcept Exception:\n    status = "FAILED"\nvalue = {"pid": pid, "launch_nonce": nonce, "status": status,\n         "returncode": code, "terminal": True}\nif spec.get("budget_accounting"):\n    transport = SimpleNamespace(returncode=code, stdout_eof=stdout_finished,\n        stdout_read_error=stdout_read_error, completion_error=status == "FAILED")\n    value["actual_tokens"] = usage_tokens if codex_usage_complete(transport,\n        usage_complete=usage_seen and usage_known and not usage_unfinished and not usage_open) else None\n    value["lower_bound_tokens"] = usage_tokens if 0 <= usage_tokens <= 2**63 - 1 else None\nif session_id is not None:\n    value["session_id"] = session_id\nif diagnostic is not None:\n    value["diagnostic"] = diagnostic\n    value["config_source"] = spec["config_source"]\ndurable(proof, value)\npublish_startup(value)\n'
+	_WATCHER = inspect.getsource(codex_usage_complete) + _WATCHER
 
 	def run(self, argv, *, cwd, env, timeout, max_bytes, stdin=None):
 		_require(stdin is None or isinstance(stdin, str), 'External command stdin is invalid')
@@ -202,13 +231,26 @@ class _SubprocessRunner:
 				'content': result.stdout}
 
 	def launch(self, argv, *, cwd, env, timeout, stdin, handoff_path, terminal_proof_path, launch_nonce):
+		# The handoff uses dispatch.handoff.json, beside dispatch.json.
+		budget_path = Path(handoff_path).with_name(Path(handoff_path).name.removesuffix('.handoff.json') + '.json')
+		admission = _read_record(budget_path).get('budget_admission') if budget_path.is_file() else None
+		if admission is not None and admission.get('limiter_plan'):
+			from agentic.providers.codex_subprocess_limiter import enrolled_limiter
+			limiter = enrolled_limiter(self, admission['binding'], cwd)
+			_require(limiter is not None and tuple(argv[:len(limiter.command)]) == limiter.command,
+				'Budget launch executable changed')
+			argv = [*limiter.command, *require_current_admission(None, None, effect=lambda: limiter.launch(admission['limiter_plan'],
+				argv=list(argv[len(limiter.command):]), cwd=cwd))]
 		_write_record(Path(handoff_path), {'launch_nonce': launch_nonce, 'status': 'STARTING'})
 		spec_path = Path(handoff_path).with_suffix('.launch.json')
 		terminal_path = Path(terminal_proof_path)
 		startup_path = terminal_path.with_name(terminal_path.name.removesuffix('.terminal.json') + '.startup.json')
 		budget_record = Path(handoff_path).with_name(Path(handoff_path).name.removesuffix('.handoff.json') + '.json')
 		accounting = budget_record.is_file() and _read_record(budget_record).get('budget_admission') is not None
-		_write_record(spec_path, {'budget_accounting': accounting, 'argv': list(argv), 'cwd': str(cwd), 'env': dict(env), 'stdin': stdin, 'timeout': timeout, 'max_output_bytes': MAX_OUTPUT, 'max_stderr_bytes': MAX_OUTPUT, 'config_source': _CODEX_CONFIG_SOURCE, 'launch_nonce': launch_nonce, 'handoff_path': str(handoff_path), 'startup_proof_path': str(startup_path), 'terminal_proof_path': str(terminal_proof_path)})
+		spec = {'budget_accounting': accounting, 'argv': list(argv), 'cwd': str(cwd), 'env': dict(env), 'stdin': stdin, 'timeout': timeout, 'max_output_bytes': MAX_OUTPUT, 'max_stderr_bytes': MAX_OUTPUT, 'config_source': _CODEX_CONFIG_SOURCE, 'launch_nonce': launch_nonce, 'handoff_path': str(handoff_path), 'startup_proof_path': str(startup_path), 'terminal_proof_path': str(terminal_proof_path)}
+		if admission and admission.get('limiter_plan'):
+			spec['budget_enforcement'] = True
+		_write_record(spec_path, spec)
 		watcher_executable = getattr(sys, '_base_executable', sys.executable) if os.name == 'nt' else sys.executable
 		try:
 			process = require_current_admission(None, None, effect=lambda: subprocess.Popen([watcher_executable, '-B', '-c', self._WATCHER, str(spec_path)], cwd=str(cwd), env=env, shell=False, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True))
@@ -701,9 +743,159 @@ def _build(config):
 	_require(callable(getattr(clock, 'now', None)) and callable(getattr(clock, 'monotonic', None)), 'Clock injection is incomplete')
 
 	budgeting = None
+	usage_services = None
+
+	def configure_usage(operating, **_context):
+		nonlocal usage_services
+		from agentic.reporting.usage_live import configure_usage_services
+		from agentic.reporting.usage_factory import build_usage_services
+		def identity():
+			accepted = require_current_admission(None, admission_driver, effect=lambda: jira_scope_config())
+			return dict(project_id=accepted['project']['id'], repository_id=str(accepted['github']['repository_id']),
+				tenant_id=accepted['jira']['cloud_id'])
+		roots = (worktree_root, *_context.get('worktree_roots', ()),
+			*([_context['repository_root']] if _context.get('repository_root') is not None else []),
+			*(budgeting.worktree_roots if budgeting is not None else ()))
+		usage_services = configure_usage_services(operating,
+			(lambda: config['_usage_services']) if config.get('_usage_services') is not None else
+			lambda: build_usage_services(config.get('usage'), operating, clock=lambda: _clock_text(clock),
+				worktree_roots=roots, identity=identity, jira_enabled=jira['enabled'], verify_creation=verify_usage_creation))
+		if usage_services is not None:
+			if budgeting is not None and budgeting.database is not None:
+				_require(Path(usage_services.ledger).resolve() == budgeting.database.path.resolve()
+					and Path(usage_services.enrollments).resolve() == budgeting.registry.path.resolve(), 'USAGE_CANONICAL_LEDGER_MISMATCH')
+			usage_services.observe_assignee = observe_usage_assignee
+			usage_services.verify_assignee = verify_usage_assignee
+		return usage_services
+
+	def verify_usage_creation(request):
+		receipt = request['receipt']
+		value = read_planning_evidence('usage-creation', receipt['evidence_id'])
+		_require(value['receipt'] == {k: v for k, v in receipt.items() if k != 'evidence_id'},
+			'USAGE_CREATION_EVIDENCE_MISMATCH')
+		return dict(status='VERIFIED', request=deepcopy(request), evidence_id=receipt['evidence_id'])
+
+	def create_ticket(request):
+		"""Explicit controller creation; prepare before POST, bind observed receipt.
+
+		A durable intent fences uncertain provider outcomes. Never repeat a POST
+		after failure/timeout; restore its response/readback before reconciliation.
+		Reporting OFF uses the same creation response and no usage store/source.
+		"""
+		from agentic.reporting.usage_contracts import closed, record_digest, validate_estimate, validate_membership
+		closed(request, {'operation_id', 'fields', 'preparation'})
+		_text(request['operation_id'], 'Ticket creation operation', maximum=256)
+		policy = require_current_admission(None, admission_driver, effect=lambda: jira_scope_config())
+		_require(jira['enabled'] is True and policy['jira']['enabled'] is True, 'JIRA_DISABLED')
+		from agentic.provider_identity import require_jira_write_identity
+		require_jira_write_identity(policy, require_current_admission(None, admission_driver, effect=lambda: provider_identity()))
+		fields = request['fields']
+		_require(isinstance(fields, dict) and {'project', 'issuetype', 'summary'} <= set(fields)
+			<= {'project', 'issuetype', 'summary', 'description', 'labels', 'components', 'parent', 'assignee', 'timetracking'},
+			'Ticket creation fields are invalid')
+		_require(fields['project'] == {'id': jira['provider_project_id']} and fields['issuetype'] == {'name': 'Task'},
+			'Ticket creation requires the accepted project and a leaf Task')
+		_text(fields['summary'], 'Ticket creation summary')
+		# Admit the requested fields under the existing selectors before POST.
+		# This is an intent check, not an observation of a nonexistent issue.
+		# Actual provider scope is checked again before binding its receipt.
+		selectors = policy['jira']['scope']
+		_require(not selectors['additional_jql'], 'Ticket creation requires qualified additional-JQL scope evidence')
+		labels, components = fields.get('labels', []), fields.get('components', [])
+		_require(isinstance(labels, list) and isinstance(components, list), 'Ticket creation selectors are invalid')
+		for label in labels:
+			_text(label, 'Ticket creation label', maximum=256)
+		_require(len(labels) == len(set(labels)), 'Ticket creation labels are duplicated')
+		component_ids = []
+		for component in components:
+			_require(isinstance(component, dict) and set(component) == {'id'}, 'Ticket creation component needs an ID')
+			component_ids.append(_text(component['id'], 'Ticket creation component ID', maximum=256))
+		_require(len(component_ids) == len(set(component_ids)), 'Ticket creation components are duplicated')
+		epics, seen = [], set()
+		parent = fields.get('parent') if selectors['included_epics'] and not selectors['allow_entire_project'] else None
+		for _ in range(16):
+			if parent is None:
+				break
+			_require(isinstance(parent, dict) and set(parent) == {'key'} and isinstance(parent['key'], str)
+				and re.fullmatch(re.escape(jira['project_key']) + r'-[1-9][0-9]*', parent['key'])
+				and parent['key'] not in seen, 'Ticket creation parent scope is invalid')
+			key = parent['key']
+			seen.add(key)
+			ancestor = require_current_admission(None, admission_driver, effect=lambda: jira_json('GET', '/rest/api/3/issue/' + quote(key, safe='') + '?fields=project,parent,issuetype'))
+			data = ancestor.get('fields', {})
+			_require(ancestor.get('key') == key and isinstance(ancestor.get('id'), str)
+				and data.get('project', {}).get('id') == jira['provider_project_id']
+				and data['project'].get('key') == jira['project_key'], 'Ticket creation parent belongs to another project')
+			kind = data.get('issuetype', {})
+			_require(isinstance(kind, dict) and isinstance(kind.get('name'), str), 'Ticket creation parent type is unavailable')
+			if kind.get('hierarchyLevel') == 1 or kind['name'].casefold() == 'epic':
+				epics.append(key)
+				break
+			parent = data.get('parent')
+		else:
+			raise ValidationError('Ticket creation ancestry exceeded its 16-issue bound')
+		from agentic.policy import inside_scope
+		_require(inside_scope(dict(project_key=jira['project_key'], epic_ids=epics, labels=labels,
+			component_ids=component_ids), policy), 'Ticket creation scope is not admitted')
+		path = record_dir / ('ticket-create-' + record_digest(request['operation_id']) + '.json')
+		digest = record_digest(request)
+		if path.exists():
+			old = _read_record(path)
+			_require(old['request_digest'] == digest, 'Ticket creation retry differs from retained intent')
+			_require(old['status'] == 'OBSERVED', 'Ticket creation outcome unknown; reconcile without another POST')
+			if usage_services is not None and old.get('usage_receipt') is not None:
+				usage_services.creation.bind(old['usage_receipt'])
+			return old['response']
+		prepared = None
+		if usage_services is not None:
+			arguments = deepcopy(request['preparation'])
+			closed(arguments, {'estimate', 'membership', 'made_at'})
+			estimate = validate_estimate(arguments['estimate'])
+			validate_membership(arguments['membership'])
+			_require(estimate['scope']['creation_id'] == request['operation_id']
+				and estimate['scope']['project_id'] == policy['project']['id']
+				and estimate['scope']['repository_id'] == str(policy['github']['repository_id'])
+				and estimate['scope']['tenant_id'] == jira['cloud_id'], 'USAGE_CREATION_SCOPE')
+			arguments['samples'] = usage_services.measured_samples()
+			prepared = usage_services.creation.prepare(**arguments)
+		try:
+			fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+			with os.fdopen(fd, 'wb') as stream:
+				stream.write(canonical(dict(status='INTENT', request_digest=digest)) + b'\n')
+				stream.flush()
+				os.fsync(stream.fileno())
+		except FileExistsError:
+			raise ValidationError('Ticket creation intent already exists; reconcile without another POST') from None
+		response = require_current_admission(None, admission_driver, effect=lambda: jira_json('POST', '/rest/api/3/issue', dict(fields=fields)))
+		_require(isinstance(response, dict) and isinstance(response.get('id'), str)
+			and isinstance(response.get('key'), str) and re.fullmatch(re.escape(jira['project_key']) + r'-[1-9][0-9]*', response['key']),
+			'Ticket creation response identity is unavailable')
+		# Retain the returned identity before readback: unknown outcomes never
+		# cause a duplicate creation on retry.
+		_write_record(path, dict(status='CREATED', request_digest=digest, response=response))
+		observed = require_current_admission(None, admission_driver, effect=lambda: jira_json('GET', '/rest/api/3/issue/' + quote(response['key'], safe='') + '?fields=project,created'))
+		_require(observed.get('id') == response['id'] and observed.get('key') == response['key']
+			and observed.get('fields', {}).get('project', {}).get('id') == jira['provider_project_id'],
+			'Ticket creation readback differs from response')
+		_require(require_current_admission(None, admission_driver, effect=lambda: observe_issue_policy(response['key']))['issue_type'] == 'LEAF', 'Ticket creation readback is not a leaf issue')
+		receipt = None
+		if prepared is not None:
+			scope = dict(prepared['estimate']['scope'], issue_id=response['id'], ticket_id=response['key'])
+			created_at = jira_timestamp(observed['fields']['created']).isoformat().replace('+00:00', 'Z')
+			receipt = dict(kind='ticket_created', version=1, creation_id=request['operation_id'],
+				preparation_digest=record_digest(prepared), scope=scope, created_at=created_at, observed_at=_clock_text(clock))
+			evidence_id, _digest = retain_planning_evidence('usage-creation', dict(kind='usage-creation', receipt=receipt))
+			receipt['evidence_id'] = evidence_id
+		_write_record(path, dict(status='OBSERVED', request_digest=digest, response=response, usage_receipt=receipt))
+		if receipt is not None:
+			usage_services.creation.bind(receipt)
+		return response
 
 	def configure_budgeting(context=None, *, path=None, governance=None, operating=None, repository_root=None, worktree_roots=(), legacy_store=None):
-		nonlocal budgeting
+		nonlocal budgeting, usage_services
+		# Every cycle configures budgeting, including OFF transitions. Revoke
+		# the prior cycle usage port before any possible new dispatch.
+		usage_services = None
 		from agentic.budgeting import ControllerBudgeting
 		_require(context is not None or repository_root is not None,
 			'Budget construction requires the trusted controller repository root')
@@ -783,6 +975,17 @@ def _build(config):
 			admission = budgeting.admit(binding, selected, stream=record['stream'])
 			if admission is not None:
 				record['budget_admission'] = admission
+				_write_record(record_dir / (record['dispatch_id'] + '.json'), record)
+
+		if usage_services is not None and record['role'] in {'writer', 'critic'}:
+			try:
+				usage_services.start(dict(run_id=record['launch_nonce'], ticket=record['ticket']))
+			except Exception:
+				# Reporting is observational. Missing start evidence leaves this
+				# run unattributed; it cannot strand an admitted dispatch. Retain
+				# a fixed diagnostic, never source exceptions or private paths.
+				record['usage_start'] = dict(status='UNATTRIBUTED', run_id=record['launch_nonce'],
+					reason='USAGE_START_UNAVAILABLE')
 				_write_record(record_dir / (record['dispatch_id'] + '.json'), record)
 
 	def observe_run(method, record, **kwargs):
@@ -1775,6 +1978,59 @@ def _build(config):
 			'Jira canonical issue key is missing or malformed')
 		return {'issue_key': value['key'], 'observed_at': _clock_text(clock)}
 
+	def observe_usage_assignee(request, *, jira_enabled=True):
+		# Observational only: no owner-policy operations, labels, comments or POST.
+		unknown = dict(status='UNKNOWN', reason='JIRA_DISABLED', observed_at=None)
+		if not jira_enabled or jira['enabled'] is not True:
+			return unknown
+		from agentic.reporting.usage_contracts import validate_context, record_digest
+		_require(isinstance(request, dict) and set(request) == {'scope', 'run_id'}, 'USAGE_ASSIGNEE_REQUEST')
+		scope = validate_context(request['scope'])
+		_require(scope['project_id'] == github['project_id'] and scope['repository_id'] == str(github['repository_id'])
+			and scope['tenant_id'] == jira['cloud_id'], 'USAGE_ASSIGNEE_SCOPE')
+		issue = scope['ticket_id']
+		_require(re.fullmatch(r'[A-Z][A-Z0-9_]*-[1-9][0-9]*', issue) is not None, 'USAGE_ASSIGNEE_KEY')
+		try:
+			accepted = require_current_admission(None, admission_driver, effect=lambda: jira_scope_config())
+			_require(accepted['jira']['enabled'] is True and accepted['project']['id'] == scope['project_id']
+				and str(accepted['github']['repository_id']) == scope['repository_id']
+				and all(accepted['jira'][k] == jira[k] for k in ('cloud_id', 'site', 'provider_project_id', 'project_key')),
+				'USAGE_ASSIGNEE_ACCEPTED_SCOPE')
+			provider = require_current_admission(None, admission_driver, effect=lambda: provider_identity())
+			value = require_current_admission(None, admission_driver, effect=lambda: jira_json('GET', '/rest/api/3/issue/' + quote(issue, safe='') + '?fields=assignee,project,updated'))
+			observed_at = _clock_text(clock)
+			fields = value.get('fields', {})
+			_require(value.get('id') == scope['issue_id'] and value.get('key') == issue
+				and fields.get('project', {}).get('id') == jira['provider_project_id']
+				and fields['project'].get('key') == jira['project_key'], 'USAGE_ASSIGNEE_IDENTITY')
+			_require('assignee' in fields and 'updated' in fields, 'USAGE_ASSIGNEE_FIELDS')
+			from agentic.canonical import jira_timestamp
+			_require(jira_timestamp(fields['updated']) <= timestamp(observed_at), 'USAGE_ASSIGNEE_TIME')
+			person = fields['assignee']
+			if person is None:
+				assignee = dict(status='UNASSIGNED', person_id=None, display_name=None)
+			else:
+				_text(person.get('accountId'), 'USAGE_ASSIGNEE_ACCOUNT', maximum=256)
+				_text(person.get('displayName'), 'USAGE_ASSIGNEE_NAME', maximum=256)
+				assignee = dict(status='KNOWN', person_id=record_digest(dict(tenant=scope['tenant_id'], account=person['accountId'])),
+					display_name=person['displayName'])
+				person = {k: person[k] for k in ('accountId', 'displayName')}
+			response = dict(id=value['id'], key=value['key'], fields=dict(assignee=person,
+				project={k: fields['project'][k] for k in ('id', 'key')}, updated=fields['updated']))
+			result = dict(status='OBSERVED', request=deepcopy(request), provider=provider,
+				response=response, response_digest=record_digest(response), observed_at=observed_at, assignee=assignee,
+				accepted_config_digest=record_digest(accepted))
+			evidence_id, _digest = retain_planning_evidence('usage-assignee', dict(kind='usage-assignee', result=result))
+			return dict(result, authentication=dict(evidence_id=evidence_id))
+		except Exception:
+			return dict(status='UNKNOWN', reason='JIRA_UNAVAILABLE', observed_at=None)
+
+	def verify_usage_assignee(source):
+		value = read_planning_evidence('usage-assignee', source.get('authentication', {}).get('evidence_id'))
+		_require(canonical(value['result']) == canonical({k: v for k, v in source.items() if k != 'authentication'}),
+			'USAGE_ASSIGNEE_EVIDENCE_MISMATCH')
+		return dict(status='VERIFIED', request=deepcopy(source), evidence_id=source['authentication']['evidence_id'])
+
 	def jira_scope_config():
 		# Use the same pinned accepted project bytes as closeout, never an
 		# adapter-local selector or a ticket-supplied scope assertion.
@@ -2481,7 +2737,9 @@ def _build(config):
 	# cannot register them. Missing providers are refused by production.
 	reporting_ports = dict(configure_reporting=configure_reporting, observe_reporting_sources=observe_reporting_sources,
 		verify_reporting_sources=verify_reporting_sources, verify_reporting_link=verify_reporting_link) if 'reporting' in config else {}
-	return {**reporting_ports, 'observe_inventory': observe_inventory, 'observe_reservations': observe_reservations, 'observe_replan_trigger': observe_replan_trigger, 'dispatch_ticket': dispatch_ticket, 'observe_dispatch': observe_dispatch, 'observe_dispatch_quiescence': observe_dispatch_quiescence, 'deliver_status': deliver_status, 'observe_publication': observe_publication, 'observe_overlap_allowance': observe_overlap_allowance, 'observe_overlap_conflict': observe_overlap_conflict, 'observe_overlap_sync_inventory': observe_overlap_sync_inventory, 'sync_writer': sync_writer, 'reconcile_overlap_sync': reconcile_overlap_sync, 'observe_provider_identity': provider_identity, 'observe_issue_identity': observe_issue_identity, 'observe_issue_policy': observe_issue_policy, 'observe_jira_operation_identity': observe_jira_operation_identity, 'read_assignment': read_assignment, 'read_current_status': read_current_status, 'write_transition': write_transition, 'read_transition': read_transition, 'reconcile_merged_ticket': reconcile_merged_ticket, 'fetch_scope_page': fetch_scope_page, 'observe_accepted_project_config': observe_accepted_project_config, 'observe_closeout_record': observe_closeout_record, 'observe_jira_reconciliation': observe_jira_reconciliation, 'observe_host_resources': observe_host_resources, 'verify_host_observation': verify_host_observation, 'observe_planning_backlog': observe_planning_backlog, 'verify_planning_backlog': verify_planning_backlog, 'observe_planning_events': observe_planning_events, 'verify_planning_events': verify_planning_events, 'verify_planning_owner': verify_planning_owner}
+	usage_ports = dict(configure_usage=configure_usage, create_ticket=create_ticket, observe_usage_assignee=observe_usage_assignee,
+		verify_usage_assignee=verify_usage_assignee) if 'usage' in config or '_usage_services' in config else {}
+	return {**usage_ports, **reporting_ports, 'observe_inventory': observe_inventory, 'observe_reservations': observe_reservations, 'observe_replan_trigger': observe_replan_trigger, 'dispatch_ticket': dispatch_ticket, 'observe_dispatch': observe_dispatch, 'observe_dispatch_quiescence': observe_dispatch_quiescence, 'deliver_status': deliver_status, 'observe_publication': observe_publication, 'observe_overlap_allowance': observe_overlap_allowance, 'observe_overlap_conflict': observe_overlap_conflict, 'observe_overlap_sync_inventory': observe_overlap_sync_inventory, 'sync_writer': sync_writer, 'reconcile_overlap_sync': reconcile_overlap_sync, 'observe_provider_identity': provider_identity, 'observe_issue_identity': observe_issue_identity, 'observe_issue_policy': observe_issue_policy, 'observe_jira_operation_identity': observe_jira_operation_identity, 'read_assignment': read_assignment, 'read_current_status': read_current_status, 'write_transition': write_transition, 'read_transition': read_transition, 'reconcile_merged_ticket': reconcile_merged_ticket, 'fetch_scope_page': fetch_scope_page, 'observe_accepted_project_config': observe_accepted_project_config, 'observe_closeout_record': observe_closeout_record, 'observe_jira_reconciliation': observe_jira_reconciliation, 'observe_host_resources': observe_host_resources, 'verify_host_observation': verify_host_observation, 'observe_planning_backlog': observe_planning_backlog, 'verify_planning_backlog': verify_planning_backlog, 'observe_planning_events': observe_planning_events, 'verify_planning_events': verify_planning_events, 'verify_planning_owner': verify_planning_owner}
 
 def build_adapters(config):
 	return _build(config)
