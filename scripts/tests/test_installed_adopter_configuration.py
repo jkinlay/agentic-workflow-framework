@@ -200,16 +200,20 @@ class InstalledAdopterConfigurationTests(unittest.TestCase):
                 for code in ("SHARED_OWNER_AUTOMATION_ACCOUNT", "SHARED_OWNER_CONTROLLER_JIRA_ACCOUNT"):
                     self.assertEqual(shared, code in codes)
                 config_bytes = (project / ".agentic/PROJECT_CONFIG.yaml").read_bytes()
-                # Run the exact regression methods, then each enclosing module
-                # in a separate process to catch changes to shared helpers.
-                exact = [tuple(name for name in POLICY_METHODS if name.split(".")[0] == module)
-                         for module in POLICY_MODULES]
-                for selection in (*exact, *((module,) for module in POLICY_MODULES)):
-                    with self.subTest(selection=selection):
-                        done = subprocess.run([sys.executable, "-B", "-m", "unittest", "-v", *selection],
+                # Full modules include the named regressions. Require an explicit
+                # success for each so missing or skipped methods cannot hide behind exit 0.
+                # Buffer test diagnostics to keep verbose status lines intact.
+                for module in POLICY_MODULES:
+                    with self.subTest(module=module):
+                        done = subprocess.run([sys.executable, "-B", "-m", "unittest", "-v", "-b", module],
                             cwd=project / ".agentic/tests", env=env, capture_output=True, text=True,
                             timeout=SUITE_TIMEOUT_SECONDS)
                         self.assertEqual(0, done.returncode, done.stderr)
+                        lines = done.stderr.splitlines()
+                        for name in POLICY_METHODS:
+                            if name.split(".")[0] == module:
+                                method = name.rsplit(".", 1)[1]
+                                self.assertIn(f"{method} ({name}) ... ok", lines, done.stderr)
                 self.assertEqual(config_bytes, (project / ".agentic/PROJECT_CONFIG.yaml").read_bytes())
                 self.assertEqual(before, observe())
 
