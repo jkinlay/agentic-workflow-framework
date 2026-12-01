@@ -43,7 +43,7 @@ PR_DEFAULT = {"required_approving_review_count": 0, "dismiss_stale_reviews_on_pu
               "require_code_owner_review": False, "require_last_push_approval": False,
               "required_review_thread_resolution": True, "allowed_merge_methods": list(MERGE_METHODS)}
 CHECK_DEFAULT = {"strict_required_status_checks_policy": True, "do_not_enforce_on_create": False,
-                 "required_status_checks": []}
+                 "required_status_checks": [{"context": "ci-required"}, {"context": "manifest-required"}]}
 TEMPLATE = {"name": "AWF main", "target": "branch", "enforcement": "active",
             "conditions": {"ref_name": {"include": ["~DEFAULT_BRANCH"], "exclude": []}},
             "bypass_actors": [], "rules": [{"type": "deletion"}, {"type": "non_fast_forward"},
