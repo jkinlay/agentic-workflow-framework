@@ -174,7 +174,7 @@ class ShardTests(unittest.TestCase):
             '.agentic/tests/test_awf238_second_look.py': 1,
             '.agentic/tests/test_awf244_controller_wiring.py': 7,
             '.agentic/tests/test_reporting_e13_regressions.py': 1,
-            'scripts/tests/test_ac42_e2e.py': 4,
+            'scripts/tests/test_ac42_e2e.py': 8,
         }
         for path in expected:
             suite, name = path.rsplit('/', 1)

@@ -91,21 +91,24 @@ WINDOWS_CASE_SPLITS = {
 # moved module's estimate. Reserve 25 extra minutes on shard 8 for PR 317's
 # O3 installed-isolation case (about 2170 local s, 22-25 hosted minutes).
 # The original adopter case remains on shard 9; upgrade halves stay fixed.
-# Estimated minutes for shards 0-11, rounded upward to two decimal places:
-# Before PR 317: 44.63, 44.92, 48.00, 44.75, 44.37, 47.00, 52.00, 44.64, 19.60, 45.00, 44.43, 44.70.
-# After PR 317: 44.63, 44.92, 48.00, 44.75, 44.37, 47.00, 52.00, 44.64, 44.60, 45.00, 44.43, 44.70.
-# Nine module moves are needed: shard 8 needs at least four, shard 4 at
-# least one and shard 10 at least two. A single heavy move off shard 4 needs
-# shard 1 space and leaves three moves off shard 10; the alternate eight-move
-# packing (two off shard 4, two off shard 10, four off shard 8) cannot fit.
-# At most one measured module/half over 500 hosted seconds per shard, except
-# retained shard 2 tension: settings-second-look 586.138 s, publish-release
-# 660.329 s. Jira owner policy and E16 retain separate owners.
-# No receiving shard exceeds 45 minutes. Shards 2/5/6 retain 48/47/52 minutes.
-# A global 45-minute result is impossible: baselines total 524 minutes plus
-# 25 for O3 = 549, exceeding twelve 45-minute budgets (540). Keeping shards
-# 2 and 5 fixed leaves 454 minutes for ten 45-minute budgets, so shard 6
-# cannot also fit without an over-budget recipient or changing those pins.
+# Slice 2 uses PR 323 run 46636306069's slowest Python 3.11-3.13 job
+# minutes as the baseline, retaining the S1b scaling factors above.
+# Further whole-module moves (local seconds -> estimated hosted seconds):
+# test_reporting_e9_regressions: 4->1, 585.456 -> 290.393 s.
+# test_ac42_e2e: 4->8, 714.707 -> 414.739 s.
+# test_upgrade_195: 2->1, 330.182 -> 197.754 s.
+# test_awf242_pre_a4: 10->0, 374.232 -> 217.164 s.
+# Slowest-version minutes for shards 0-11 before these moves:
+# 38, 31, 47, 42, 54, 39, 41, 42, 11, 44, 46, 41.
+# Estimated minutes after these moves, rounded upward to two decimals:
+# 41.62, 39.14, 43.71, 42.00, 42.25, 39.00, 41.00, 42.00, 17.92, 44.00, 42.39, 41.00.
+# Reserve 25 extra minutes on shard 8 for PR 317's O3 installed-isolation
+# case (about 2170 local s, 22-25 hosted minutes): shard 8 becomes 42.92.
+# The original adopter case remains on shard 9; upgrade halves stay fixed.
+# The overall slowest estimate is 44.00 minutes both before and after O3.
+# All four moved modules are below 500 hosted seconds. Preserve existing
+# heavy owners; retained shard 2 tension remains settings-second-look
+# 586.138 s and publish-release 660.329 s, without adding another heavy pair.
 # Whole-module hashing covers all unpinned paths. Estimates are planning
 # evidence; fresh hosted validation remains needed for runner load, Python
 # versions and newer unmeasured modules. The 60-minute limit is unchanged.
@@ -123,7 +126,7 @@ HEAVY_MODULE_SHARDS = {
     '.agentic/tests/test_awf238_second_look.py': 1,
     '.agentic/tests/test_awf238_third_look.py': 5,
     '.agentic/tests/test_awf242_pre_a10.py': 0,
-    '.agentic/tests/test_awf242_pre_a4.py': 10,
+    '.agentic/tests/test_awf242_pre_a4.py': 0,
     '.agentic/tests/test_awf242_pre_a7.py': 0,
     '.agentic/tests/test_awf242_settings_pr.py': 1,
     '.agentic/tests/test_awf242_settings_second_look.py': 2,
@@ -167,7 +170,7 @@ HEAVY_MODULE_SHARDS = {
     '.agentic/tests/test_reporting_e4_regressions.py': 7,
     '.agentic/tests/test_reporting_e6_regressions.py': 9,
     '.agentic/tests/test_reporting_e7_regressions.py': 3,
-    '.agentic/tests/test_reporting_e9_regressions.py': 4,
+    '.agentic/tests/test_reporting_e9_regressions.py': 1,
     '.agentic/tests/test_reporting_owner_admission.py': 2,
     '.agentic/tests/test_reporting_policy_review.py': 11,
     '.agentic/tests/test_reporting_settings_pr.py': 5,
@@ -175,13 +178,13 @@ HEAVY_MODULE_SHARDS = {
     '.agentic/tests/test_reporting_wiring.py': 10,
     '.agentic/tests/test_review_first_draft194.py': 0,
     '.agentic/tests/test_review_policy.py': 3,
-    '.agentic/tests/test_upgrade_195.py': 2,
+    '.agentic/tests/test_upgrade_195.py': 1,
     '.agentic/tests/test_upgrade_195_preservation.py': 0,
     '.agentic/tests/test_upgrade_195_recovery.py': 4,
     '.agentic/tests/test_upgrade_196_budgeting.py': 0,
     '.agentic/tests/test_upgrade_journal.py': 11,
     '.agentic/tests/test_windows_diagnostics.py': 0,
-    'scripts/tests/test_ac42_e2e.py': 4,
+    'scripts/tests/test_ac42_e2e.py': 8,
     'scripts/tests/test_adoptable_source.py': 8,
     'scripts/tests/test_fresh_bootstrap.py': 4,
     'scripts/tests/test_installed_adopter_configuration.py': 9,
