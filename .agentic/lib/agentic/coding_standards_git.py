@@ -39,6 +39,7 @@ def read_policy(root, *, object_ids=None, tracking_ref=None, maximum):
     from .child_process import child_env
     from .git_isolation import (independent_policy_read, native_git_executable,
                                 isolated_git_environment)
+    from .shared_owner_policy import _enclosing_checkouts
     _require(type(maximum) is int and 0 < maximum <= 3 * (1024 * 1024 + 128), 'POLICY_CHANGED')
     if object_ids is not None:
         _require(tracking_ref is None and type(object_ids) in (tuple, list)
@@ -57,7 +58,7 @@ def read_policy(root, *, object_ids=None, tracking_ref=None, maximum):
     safe_directory = Path(root).resolve().as_posix()
     _require('*' not in safe_directory, 'POLICY_CHANGED')
     try:
-        with independent_policy_read(root):
+        with independent_policy_read(root, *_enclosing_checkouts(root)):
             executable = native_git_executable(root)
             environment = isolated_git_environment()
             done = subprocess.run([executable, '--no-replace-objects',
@@ -65,6 +66,7 @@ def read_policy(root, *, object_ids=None, tracking_ref=None, maximum):
                 '-c', 'core.attributesFile=' + os.devnull,
                 '-c', 'core.fsmonitor=false', '-c', 'core.preloadIndex=false',
                 '-c', 'core.untrackedCache=false', '-c', 'submodule.recurse=false',
+                '-c', 'tar.umask=0002', '-c', 'tar.tar.command=',
                 '-c', 'core.autocrlf=false', '-c', 'core.eol=lf',
                 '-C', str(root), *args], cwd=str(root), **input_options,
                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, shell=False,

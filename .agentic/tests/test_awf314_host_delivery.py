@@ -1933,7 +1933,7 @@ class DisabledRunIdTests(unittest.TestCase):
         launches = []
         driver._launch_agent = lambda *args, **kwargs: launches.append(args)
         with self.fixture.resolved(), self.assertRaisesRegex(
-                ValidationError, 'CODING_STANDARDS_[A-Z_]+'):
+                ValidationError, '^CODING_STANDARDS_SNAPSHOT_INVALID: '):
             driver.agent('critic', CANDIDATE, [], 'critic-run', PATHS)
         self.assertEqual(launches, [])
         self.assertEqual(self.fixture.events, [])
@@ -2007,31 +2007,76 @@ class NativePolicyFilesTests(unittest.TestCase):
             with self.subTest(field=name):
                 self.assertFalse(self.absence_probe({name: value}))
 
-    def test_policy_config_json_subset_matches_strict_yaml(self):
+    def test_policy_config_refuses_reviewer_differentials_exactly_as_strict_yaml(self):
         from agentic.coding_standards_host import _policy_config
         from agentic.canonical import load_yaml
-        values = [None, True, False, 0, -123, 2**53-1, 'quoted " slash /',
-            '\u03bb', '\U0001f680', '\x85', '\u2028', '\u2029', '\x7f', '\t']
-        documents = [json.dumps({'value': value}, ensure_ascii=ascii_only).encode('utf-8')
-            for value in values for ascii_only in (True, False)]
-        documents += [b'{"value":1e2}', b'{"value":1.5}', b'{"value":9007199254740992}',
-            b'{"a":1,"a":2}', b'{"a":1,\t"b":2}', b'{"value":"\\ud800"}',
-            b'value: yes\n', b'value: &alias [one]\nother: *alias\n', b'']
+        documents = [b'{"' + b'k' * 1100 + b'": 1}', b'{"a"\n: 1}', b'{"a"  \r\n : 1}']
         for raw in documents:
             with self.subTest(raw=raw):
-                try:
-                    expected = load_yaml(raw)
-                except ValidationError:
-                    with self.assertRaises(ValidationError):
-                        _policy_config(raw)
-                else:
-                    self.assertEqual(canonical(_policy_config(raw)), canonical(expected))
+                with self.assertRaises(ValidationError) as expected:
+                    load_yaml(raw)
+                with self.assertRaises(ValidationError) as observed:
+                    _policy_config(raw)
+                self.assertEqual(str(observed.exception), str(expected.exception))
 
-    def test_json_policy_config_uses_the_existing_strict_json_loader(self):
+    def test_native_and_existing_policy_reads_use_identical_isolation(self):
+        from agentic.coding_standards_git import read_policy
+        from agentic import git_isolation as isolation
+        cases = [
+            (['cat-file', 'blob', 'a'*40], dict(object_ids=[b'a'*40]), 2),
+            (['rev-parse', '--verify', 'refs/remotes/origin/main'],
+                dict(tracking_ref='refs/remotes/origin/main'), 5),
+        ]
+        for args, options, native_arg_count in cases:
+            with self.subTest(options=options), \
+                    patch.object(isolation, 'native_git_executable', return_value='native-git') as resolve, \
+                    patch.object(isolation.subprocess, 'run',
+                        return_value=types.SimpleNamespace(returncode=0, stdout=b'fixture')) as launch:
+                with isolation.independent_policy_read(ROOT):
+                    isolation.run_isolated_git(ROOT, args,
+                        maximum=64, timeout=30, label='policy read')
+                read_policy(ROOT, maximum=64, **options)
+            self.assertEqual(resolve.call_args_list, [((ROOT,), {}), ((ROOT,), {})])
+            existing, native = launch.call_args_list
+            existing_command = existing.args[0][:-len(args)]
+            native_command = native.args[0][:-native_arg_count]
+            self.assertEqual(existing_command, native_command)
+            self.assertEqual(native_command[0], 'native-git')
+            self.assertIn('--no-replace-objects', native_command)
+            self.assertIn('safe.directory=' + ROOT.resolve().as_posix(), native_command)
+            self.assertEqual(existing.kwargs['env'], native.kwargs['env'])
+
+    def test_native_policy_read_excludes_enclosing_checkouts_and_restores_context(self):
+        from agentic.coding_standards_git import read_policy
+        from agentic import git_isolation as isolation
+        enclosing = ROOT.parent
+        def native(root):
+            self.assertEqual(isolation._POLICY_READ.get(), (ROOT, enclosing))
+            return 'native-git'
+        before = isolation._POLICY_READ.get()
+        with patch('agentic.shared_owner_policy._enclosing_checkouts', return_value=(enclosing,)) as roots, \
+                patch.object(isolation, 'native_git_executable', side_effect=native), \
+                patch.object(isolation.subprocess, 'run',
+                    return_value=types.SimpleNamespace(returncode=0, stdout=b'fixture')):
+            read_policy(ROOT, object_ids=[b'a'*40], maximum=64)
+        roots.assert_called_once_with(ROOT)
+        self.assertEqual(isolation._POLICY_READ.get(), before)
+
+    def test_json_policy_config_always_uses_strict_yaml_and_retains_its_refusal(self):
         from agentic.coding_standards_host import _policy_config
-        value = {'project': {'id': 'fixture'}, 'coding_standards_file': None}
-        with patch('agentic.coding_standards_host.load_yaml', side_effect=AssertionError('YAML loader')):
-            self.assertEqual(_policy_config(canonical(value)), value)
+        from agentic.canonical import load_yaml
+        accepted = canonical({'project': {'id': 'fixture'}, 'coding_standards_file': None})
+        refused = b'{"a"\n: 1}'
+        with patch('agentic.coding_standards_host.load_yaml', wraps=load_yaml) as loader:
+            self.assertEqual(_policy_config(accepted), load_yaml(accepted))
+            loader.assert_called_once_with(accepted)
+        with self.assertRaises(ValidationError) as expected:
+            load_yaml(refused)
+        with patch('agentic.coding_standards_host.load_yaml', wraps=load_yaml) as loader:
+            with self.assertRaises(ValidationError) as observed:
+                _policy_config(refused)
+            loader.assert_called_once_with(refused)
+        self.assertEqual(str(observed.exception), str(expected.exception))
 
     def test_native_default_commit_matches_git_for_packed_indirect_and_tag_refs(self):
         from agentic.coding_standards_host import _native_default_commit

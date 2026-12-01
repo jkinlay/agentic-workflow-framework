@@ -140,7 +140,8 @@ def frozen_bytes(path):
 
 
 MODULES = ('coding_standards', 'coding_standards_policy',
-           'coding_standards_schema', 'coding_standards_snapshot', 'coding_standards_host')
+           'coding_standards_schema', 'coding_standards_snapshot', 'coding_standards_host',
+           'coding_standards_git')
 PROMPTS = ('.agentic/prompts/amendment.md', '.agentic/prompts/critic.md',
            '.agentic/prompts/specialist-reviewer.md',
            '.agentic/review-loop/critic-prompt.md',
@@ -204,7 +205,8 @@ sys.path[:0] = [str(root / '.agentic/lib'), str(root / '.agentic/tests')]
 '''
 IMPORT_PROBE = '''
 for name in ('coding_standards', 'coding_standards_policy',
-             'coding_standards_schema', 'coding_standards_snapshot', 'coding_standards_host'):
+             'coding_standards_schema', 'coding_standards_snapshot', 'coding_standards_host',
+             'coding_standards_git'):
     importlib.import_module('agentic.' + name)
 from agentic.coding_standards_schema import schema_catalog
 assert schema_catalog()

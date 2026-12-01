@@ -160,13 +160,7 @@ def _native_default_commit(reader, root, expected_ref):
 
 
 def _policy_config(raw):
-    """Use strict JSON only where its interpretation agrees with strict YAML."""
-    if (raw.isascii() and raw.lstrip().startswith(b'{') and b'\t' not in raw and b'\x7f' not in raw
-            and not re.search(rb'\\u[dD][89a-fA-F][0-9a-fA-F]{2}', raw)):
-        try:
-            return loads(raw.decode('ascii'))
-        except ValidationError:
-            pass
+    """Interpret accepted configuration with the shared strict YAML reader."""
     return load_yaml(raw)
 
 
@@ -317,7 +311,7 @@ def accepted_enabled(root, config, *, previously_enabled=False, repository_ident
             if not native_reader:
                 commit = reader._git(root, 'rev-parse', '--verify', ref + '^{commit}').decode('ascii').strip()
             native_files = (_native_policy_files(reader, root, commit, include_policy=observation is not None)
-                if _native_files_policy_reader(reader) else None)
+                if native_reader else None)
             raw = (native_files('.agentic/PROJECT_CONFIG.yaml') if native_files is not None
                 else reader._blob(root, commit, '.agentic/PROJECT_CONFIG.yaml'))
             accepted = _policy_config(raw) if raw is not None else None
