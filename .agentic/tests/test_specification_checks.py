@@ -68,6 +68,53 @@ def render(doc, suffix=''):
 
 
 class SpecificationChecksTests(unittest.TestCase):
+    def test_inventoried_markdown_member_sources_fail_with_member_location(self):
+        self.doc['members'].append('notes.md')
+        for broken in ('[details](missing.md)',
+                       '[details][missing]\n[missing]: missing.md',
+                       'see REQ-999 for details'):
+            with self.subTest(broken=broken):
+                (self.root / 'notes.md').write_text(
+                    '<a id="notes"></a>\n' + broken + '\n', encoding='utf-8', newline='\n')
+                for suffix in ('', '\n[notes](notes.md#notes)\n'):
+                    report, code = self.run_check(text=render(self.doc, suffix))
+                    self.assertEqual(1, code, report)
+                    check = next(c for c in report['checks'] if c['id'] == 'SC-LINKS')
+                    self.assertEqual('FAIL', check['status'])
+                    expected = 'REQ-999' if broken.startswith('see ') else 'internal-link'
+                    self.assertIn('notes.md/' + expected, check['locations'])
+                    seed = next(s for s in report['finding_seeds'] if s['check_id'] == 'SC-LINKS')
+                    self.assertEqual(check['locations'], seed['locations'])
+                    self.assertFalse(report['execution_authority'])
+
+    def test_member_sources_use_rendered_regions_and_member_relative_targets(self):
+        (self.root / 'nested').mkdir()
+        self.doc['members'] += ['nested/notes.markdown', 'nested/target.md']
+        (self.root / 'nested/target.md').write_text('<a id="target"></a>\n', encoding='utf-8')
+        bad = '[details](missing.md) [details][undefined] see REQ-999'
+        for content in ('[details](target.md#target)', '[details][target]\n[target]: target.md#target',
+                        '[self](#notes) see REQ-001',
+                        f'`{bad}`', f'```text\n{bad}\n```', f'~~~text\n{bad}\n~~~',
+                        f'<!--\n{bad}\n-->', f'    {bad}'):
+            with self.subTest(content=content):
+                (self.root / 'nested/notes.markdown').write_text(
+                    '<a id="notes"></a>\n\n' + content + '\n', encoding='utf-8', newline='\n')
+                report, code = self.run_check()
+                self.assertEqual(0, code, report)
+                self.assertEqual([], report['finding_seeds'])
+                self.assertFalse(report['execution_authority'])
+        # A file outside the explicit inventory contributes neither links nor IDs.
+        (self.root / 'unlisted.md').write_text(bad, encoding='utf-8')
+        self.assertEqual(0, self.run_check()[1])
+
+    def test_member_reference_definitions_do_not_resolve_other_documents(self):
+        self.doc['members'].append('notes.md')
+        (self.root / 'notes.md').write_text('[details][shared]\n', encoding='utf-8')
+        report, code = self.run_check(text=render(self.doc, '\n[shared]: data.txt\n'))
+        self.assertEqual(1, code, report)
+        check = next(c for c in report['checks'] if c['id'] == 'SC-LINKS')
+        self.assertIn('notes.md/unresolved-reference-link', check['locations'])
+
     def test_prefixed_block_digest_in_delivery_is_recomputed(self):
         actual = hashlib.sha256(b'"2026-01-01"\n').hexdigest()
         self.doc['digests'].append(dict(subject='#payload-example', convention='block-lf', sha256=actual))
