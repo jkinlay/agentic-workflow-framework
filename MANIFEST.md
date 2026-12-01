@@ -375,7 +375,7 @@ The machine manifest excludes itself and this human-readable file to avoid recur
 | `.agentic/templates/work-dispatch.yaml` | `b5f2fc50348d04c7c1b217f3d842941df02833f8c9398bdfee3a23ae3f92cfdc` |
 | `.agentic/templates/worker-result.yaml` | `d770c07863bcd51bbb3dd1d913251e07e13099fd41580b2c8597c1f799bda569` |
 | `.agentic/tests/accepted_owner_fixture.py` | `e642fb85e83730730661925f510d6a4e90e1fc9aabb04e317b9c0d63b655c8f0` |
-| `.agentic/tests/accepted_policy_fixture.py` | `49e6be278191ca581299ef5330cceb71039aaf088262e5bc763d1b283805b84d` |
+| `.agentic/tests/accepted_policy_fixture.py` | `7bec28488c840c0c7825ea21636e0432c25825c00f816e468646b6459389ecd0` |
 | `.agentic/tests/fixtures/fake_host_process.py` | `951bcc4f2702277b58d709083415e5f365fece7713122675830763032c1a9897` |
 | `.agentic/tests/fixtures/history/blobs/01a922aa81ad494fb15553929c1291023e8ae33fb17bb6d63d16412065153507` | `01a922aa81ad494fb15553929c1291023e8ae33fb17bb6d63d16412065153507` |
 | `.agentic/tests/fixtures/history/blobs/a826f8bd39ee6672d9f720d78cb0b2f5e455ebe091cb39cc76e80781a1a6aaf8` | `a826f8bd39ee6672d9f720d78cb0b2f5e455ebe091cb39cc76e80781a1a6aaf8` |
@@ -534,7 +534,7 @@ The machine manifest excludes itself and this human-readable file to avoid recur
 | `.agentic/tests/test_github_review_host_provenance.py` | `93547b8b24762384e39f53f984bca4befcac77bdbfc86ebd05d5fbb351a98d98` |
 | `.agentic/tests/test_gittree.py` | `0e0ad6e18da3cc1638f66df688c87f8be729f041ad51d6f59824be1990e3da95` |
 | `.agentic/tests/test_handoff.py` | `215757c1acc347ce0a458ee1b915591115255d8a1aec673abf712ef6084eac9f` |
-| `.agentic/tests/test_heavy_validation.py` | `2d1b90b81589f0cf9a951d79975496421359a7e6aeca0cb5b6e78546bac72795` |
+| `.agentic/tests/test_heavy_validation.py` | `9016c0b3c70eb94ee6bfa84c1b5c6bd580d7be145de81bebee24af6ccb720fcc` |
 | `.agentic/tests/test_host_preflight_split_root.py` | `9712a824776650d57f32f07e6aeee656d700c60acaaf3583663d34b47f0fe2e7` |
 | `.agentic/tests/test_host_process.py` | `46091cc447313bade12513cc3990a3cdf4fc29abfb8b1367eafdbd17ec7cbe78` |
 | `.agentic/tests/test_installation_hygiene_awf206.py` | `3ff91748d614c9ce72216662c52bcdf5a21cad9418d95414c23a8c40551595a1` |
@@ -879,8 +879,9 @@ The machine manifest excludes itself and this human-readable file to avoid recur
 | `scripts/tests/test_generate_examples_status_report.py` | `00d899906ad02e35b5170bb28a9485de365e41b1d7c86df2f12f58288e956989` |
 | `scripts/tests/test_generate_examples_ticket_plan.py` | `6ff2760308b8e661365f119416b15f7868e3429e57ba132bad328545e4fe01c2` |
 | `scripts/tests/test_generate_workflow_blob_sha.py` | `8b1bb85282a8ca5a7df1fa7c5c1b15a863ebdc5596746153ae23e47acab38cd6` |
+| `scripts/tests/test_git_fixture_isolation.py` | `9bf6d01973a80bccb59e0650feea1a3d4939e965642408b7ee687fd6f03844aa` |
 | `scripts/tests/test_historical_fixtures.py` | `2ce44d94aef78863f88445c5b39e2097aac94602872a9928e19103207cbc5c34` |
-| `scripts/tests/test_installed_adopter_configuration.py` | `e2cc9f4859680cedb225b5051de9901fab97ef0912abf2e71354e43a8970e1ba` |
+| `scripts/tests/test_installed_adopter_configuration.py` | `cf5ffeaa10066324927d177bcdfad8458fddff4e25a92e44aadb3e561d666a66` |
 | `scripts/tests/test_installed_origin_ruling.py` | `25c526e8aa336b44138bf71f72c6a8af0c974b4c02392d8c05b06db7829bc87c` |
 | `scripts/tests/test_installed_platform_rulings.py` | `7b93760b01f530629147626f8f1a15456d82f1ddca1361e5af7ea265d5f8cdbd` |
 | `scripts/tests/test_installed_root_boundaries.py` | `daafe53fcfaf9ac1296206db763655ecf4ec6a654fe1e742c69a86e54f8bba48` |

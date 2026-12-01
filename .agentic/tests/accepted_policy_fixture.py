@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / ".agentic/lib"))
 
 from agentic.canonical import canonical, load
-from agentic.child_process import child_env
+from agentic.child_process import isolated_git_env
 from agentic.configuration import inspect_config
 from agentic.contracts import Contracts
 from agentic.git_isolation import independent_policy_read
@@ -68,9 +68,9 @@ class AcceptedPolicyProject:
             verify_installed(self.root)
 
     def git(self, *args):
-        return subprocess.run(["git", "-C", str(self.root), *args],
+        return subprocess.run(["git", "-c", "core.longpaths=true", "-C", str(self.root), *args],
             check=True, capture_output=True, timeout=180,
-            env=child_env(os.environ)).stdout.strip()
+            env=isolated_git_env(os.environ)).stdout.strip()
 
     def accept(self, config, *, initial=False):
         # Some CLI unit fixtures deliberately supply a partial configuration.

@@ -29,6 +29,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from agentic import ValidationError
 from agentic.canonical import canonical, fingerprint, sha256, timestamp
+from agentic.child_process import isolated_git_env
 from agentic.git_isolation import run_isolated_git
 from agentic import heavy_validation as heavy
 from agentic import heavy_validation_controller as heavy_controller
@@ -2291,11 +2292,16 @@ class HeavyValidationTests(unittest.TestCase):
     def test_reviewed_archive_and_snapshot_ignore_host_line_endings(self):
         root = Path(tempfile.gettempdir()) / ("awf-archive-" + uuid.uuid4().hex)
         root.mkdir()
+        def remove_readonly(function, path, _error):
+            os.chmod(path, stat.S_IWRITE)
+            function(path)
+        self.addCleanup(shutil.rmtree, root, onerror=remove_readonly)
         paths = [".agentic/lib/agentic/" + name for name in
                  ("heavy_validation_child.py", "child_process.py")]
         def git(*args):
             return subprocess.run(["git", "-C", str(root), *args], check=True,
-                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE).stdout
+                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                  env=isolated_git_env()).stdout
         git("init", "-q", "-b", "main")
         for relative in paths:
             target = root / relative

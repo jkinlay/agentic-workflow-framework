@@ -12,6 +12,8 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import shutil
+import stat
 from pathlib import Path
 import subprocess
 import sys
@@ -21,7 +23,7 @@ import uuid
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / ".agentic/lib"))
-from agentic.child_process import child_env  # noqa: E402
+from agentic.child_process import child_env, isolated_git_env  # noqa: E402
 from agentic.contracts import Contracts  # noqa: E402
 from agentic.installer import install  # noqa: E402
 from agentic.launch_surfaces import validate_repository_launch_surfaces  # noqa: E402
@@ -106,7 +108,7 @@ def accept_installed_policy(project, shared):
                                    shared_owner_automation_actor_id=1002)
         config["jira"]["shared_owner_controller_actor_id"] = config["jira"]["controller_actor_id"]
     _write(project / ".agentic/PROJECT_CONFIG.yaml", config)
-    env = child_env(os.environ)
+    env = isolated_git_env(os.environ)
     def git(*args):
         return subprocess.run(["git", "-C", str(project), *args], env=env,
                               check=True, capture_output=True, timeout=180).stdout.strip()
@@ -121,6 +123,11 @@ def accept_installed_policy(project, shared):
     git("update-ref", "refs/remotes/origin/main", git("rev-parse", "HEAD").decode("ascii"))
     git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
     return config
+
+
+def _remove_readonly(function, path, _error):
+    os.chmod(path, stat.S_IWRITE)
+    function(path)
 
 
 def _read(path):
@@ -182,6 +189,7 @@ class InstalledAdopterConfigurationTests(unittest.TestCase):
                 folder = Path(tempfile.gettempdir()) / ("awf-policy-" + uuid.uuid4().hex)
                 project = folder / "project"
                 project.mkdir(parents=True)
+                self.addCleanup(shutil.rmtree, folder, onerror=_remove_readonly)
                 pin = hashlib.sha256((ROOT / "MANIFEST.json").read_bytes()).hexdigest()
                 install(ROOT, project, pin, mode="install", discover=False)
                 config = accept_installed_policy(project, shared)
@@ -226,7 +234,7 @@ class InstalledAdopterConfigurationTests(unittest.TestCase):
             install(ROOT, project, pin, mode="install", discover=False)
             config = adopt_non_default_configuration(project)
             subprocess.run(["git", "-C", str(project), "init", "-q", "-b", "main"],
-                           check=True, capture_output=True, env=env, timeout=180)
+                           check=True, capture_output=True, env=isolated_git_env(env), timeout=180)
 
             # The fixture is a valid adopter, not a broken one: the schema
             # accepts it, routing loads, and the declared scripts validate.
