@@ -6,9 +6,9 @@ Add --list to guard all allocations and print this shard without importing tests
 Paths are repository-relative POSIX strings. Measured heavy modules have fixed
 owners in HEAVY_MODULE_SHARDS; every other module uses the unsigned big-endian
 SHA-256 of its UTF-8 path modulo twelve. Adding a path cannot move existing paths.
-Each shard's paths are sorted by Unicode code point. The single module in
-SPLIT_MODULES is the only exception to whole-module
-sharding: it is selected in both of its shards, and each of them runs a fixed,
+Each shard's paths are sorted by Unicode code point. Modules in WINDOWS_CASE_SPLITS
+are the only exceptions to whole-module
+sharding: each is selected in both of its shards, and each shard runs a fixed,
 disjoint half of its test methods (the named first half, or everything else).
 Each suite uses a fresh interpreter, the repository cwd and its Linux CI
 discovery top-level contract. Selection is logged before any child is launched;
@@ -34,8 +34,7 @@ SUITES = ('.agentic/tests', 'scripts/tests', 'global/awf/tests',
 EXPLICIT_TOP = frozenset(SUITES[:2])
 SHARDS = (0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11)
 # test_upgrade_matrix exceeded the Windows job budget on Python 3.13.
-# It is the only module split by test
-# method: shard 1 runs UPGRADE_MATRIX_FIRST_HALF and shard 8 runs the rest
+# Split it by test method: shard 1 runs UPGRADE_MATRIX_FIRST_HALF and shard 8 runs the rest
 # (about 943 s and 922 s of the 1865 s measured on 3.13 locally;
 # Windows 3.12 CI measured 1042 s and 1185 s). Keep the existing halves.
 UPGRADE_MATRIX = '.agentic/tests/test_upgrade_matrix.py'
@@ -55,6 +54,23 @@ UPGRADE_MATRIX_FIRST_HALF = frozenset({
     'test_state_compatibility_is_listed_for_every_adjacent_step',
 })
 SPLIT_MODULES = {UPGRADE_MATRIX: ((1, 8), UPGRADE_MATRIX_FIRST_HALF)}
+# On e02126b0, hosted Windows shard 9 took 55/60+/60+ minutes on
+# Python 3.11/3.12/3.13; 3.12 and 3.13 hit the unchanged 60-minute limit.
+# Shards 0-11 took, in the same Python-version order (minutes):
+# 0 33/38/31, 1 19/19/19, 2 39/39/40, 3 34/42/29, 4 57/36/56,
+# 5 35/43/34, 6 43/35/35, 7 34/35/26, 8 18/18/14, 9 55/60+/60+,
+# 10 53/42/52, 11 28/35/30. Owner decision, 30 November: split 9 and 8.
+# Keep the original adopter-configuration case on 9; run the new O3 shared-owner
+# isolation case on 8. This changes no other measured module or upgrade half.
+INSTALLED_ADOPTER_CONFIGURATION = 'scripts/tests/test_installed_adopter_configuration.py'
+# Keep Windows unit-case splits separate from SPLIT_MODULES: the installed
+# self-test planner consumes that shared table with its own nine-shard policy.
+WINDOWS_CASE_SPLITS = {
+    **SPLIT_MODULES,
+    INSTALLED_ADOPTER_CONFIGURATION: ((9, 8), frozenset({
+        'test_installed_tests_pass_with_non_default_adopter_configuration',
+    })),
+}
 # Twelve unit shards budget the slowest observed Windows 3.11 module time;
 # where unavailable, use 1.45 times the slowest measured other-version time.
 # Retain the upgrade-matrix halves above and conservatively budget their newer
@@ -189,8 +205,8 @@ def allocate(modules):
         ordered = sorted(path for path in paths if path not in EXCLUDED_MODULES)
         shards = {shard: [] for shard in SHARDS}
         for path in ordered:
-            if path in SPLIT_MODULES:
-                for shard in SPLIT_MODULES[path][0]:
+            if path in WINDOWS_CASE_SPLITS:
+                for shard in WINDOWS_CASE_SPLITS[path][0]:
                     shards[shard].append(path)
             else:
                 shard = HEAVY_MODULE_SHARDS.get(path)
@@ -213,9 +229,9 @@ def guard(root, allocation):
             raise ValueError(f'invalid shard indices: {suite}')
         counts = Counter(path for paths in shards.values() for path in paths)
         duplicate = sorted(path for path, count in counts.items() if count != copies(path))
-        misplaced = sorted(path for path in SPLIT_MODULES if path in counts
+        misplaced = sorted(path for path in WINDOWS_CASE_SPLITS if path in counts
                            and {index for index, paths in shards.items() if path in paths}
-                           != set(SPLIT_MODULES[path][0]))
+                           != set(WINDOWS_CASE_SPLITS[path][0]))
         included = set(expected[suite]) - EXCLUDED_MODULES
         unknown = sorted(set(counts) - included)
         missing = sorted(included - set(counts))
@@ -226,7 +242,7 @@ def guard(root, allocation):
 
 def copies(path):
     """A split module is selected once in each of its shards; others once."""
-    return len(SPLIT_MODULES[path][0]) if path in SPLIT_MODULES else 1
+    return len(WINDOWS_CASE_SPLITS[path][0]) if path in WINDOWS_CASE_SPLITS else 1
 
 
 def flatten(tests):
@@ -239,7 +255,7 @@ def flatten(tests):
 
 def split_cases(path, tests, shard):
     """Return this shard's fixed, disjoint half of a split module's cases."""
-    shards, first_half = SPLIT_MODULES[path]
+    shards, first_half = WINDOWS_CASE_SPLITS[path]
     cases = sorted(flatten(tests), key=lambda case: case.id())
     if any(type(case).__module__ == 'unittest.loader' for case in cases):
         # Import errors and module-level skips stay visible in both shards.
@@ -318,8 +334,8 @@ class SelectedLoader(unittest.TestLoader):
                 if relative not in ZERO_TEST_MODULES:
                     raise ValueError(f'empty discovery for selected module: {relative}')
                 self.zero_test_modules[relative] = 0
-            if relative in SPLIT_MODULES:
-                if self.shard not in SPLIT_MODULES[relative][0]:
+            if relative in WINDOWS_CASE_SPLITS:
+                if self.shard not in WINDOWS_CASE_SPLITS[relative][0]:
                     raise ValueError(f'split module outside its shards: {relative}')
                 tests = split_cases(relative, tests, self.shard)
                 self.split_cases[relative] = tests.countTestCases()
@@ -409,10 +425,10 @@ def main(argv=None):
             return run_suite(root, args._suite, allocation[args._suite][args.shard], args.shard)
         print(json.dumps(dict(event='selected', shard=args.shard,
                               excluded=sorted(EXCLUDED_MODULES),
-                              split={path: dict(shards=list(SPLIT_MODULES[path][0]),
-                                                half=SPLIT_MODULES[path][0].index(args.shard))
+                              split={path: dict(shards=list(WINDOWS_CASE_SPLITS[path][0]),
+                                                half=WINDOWS_CASE_SPLITS[path][0].index(args.shard))
                                      for suite in SUITES for path in allocation[suite][args.shard]
-                                     if path in SPLIT_MODULES},
+                                     if path in WINDOWS_CASE_SPLITS},
                               modules={suite: allocation[suite][args.shard] for suite in SUITES})),
               flush=True)
         if args.list:

@@ -15,10 +15,12 @@ sys.path.insert(0, str(ROOT / ".agentic/lib"))
 
 from agentic.cli import main as workflow_main  # noqa: E402
 import test_authorization_awf98 as auth_fixture  # noqa: E402
+from accepted_policy_fixture import AcceptedPolicyProject  # noqa: E402
 
 
 class DispositionRequestCliTests(unittest.TestCase):
     def _invoke_request(self, base, config, disposition, verdict, bundle):
+        project = AcceptedPolicyProject(base, config).root
         request_id = str(uuid.uuid4())
         config_path = base / "config.json"
         disposition_path = base / "disposition.json"
@@ -39,7 +41,7 @@ class DispositionRequestCliTests(unittest.TestCase):
                            return_value=bundle["contract"]["policy_hash"]), \
                 contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
             code = workflow_main([
-                "--root", str(ROOT), "disposition-request",
+                "--root", str(project), "disposition-request",
                 "review-cap-disposition", str(disposition_path),
                 "--head", bundle["candidate"]["head_sha"],
                 "--config", str(config_path),
@@ -52,6 +54,7 @@ class DispositionRequestCliTests(unittest.TestCase):
         return code, json.loads(stream.getvalue()), request_id
 
     def _invoke_cap_plan(self, base, config, disposition, verdict, bundle):
+        project = AcceptedPolicyProject(base, config).root
         paths = {
             "config": base / "config.json",
             "disposition": base / "disposition.json",
@@ -79,7 +82,7 @@ class DispositionRequestCliTests(unittest.TestCase):
                            return_value=bundle["contract"]["policy_hash"]), \
                 contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
             code = workflow_main([
-                "--root", str(ROOT), "cap-plan",
+                "--root", str(project), "cap-plan",
                 "--disposition", str(paths["disposition"]),
                 "--findings", str(paths["findings"]),
                 "--cycles", "3", "--extensions", "0",
