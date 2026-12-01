@@ -718,8 +718,29 @@ def cap_disposition_record_id(record):
     return authorization_record_id(record)
 
 
+def evaluate_delivery_final_gate(contract, closeout, *, contracts, reader=None, current_document=None):
+    """Offline non-software terminal gate; never produces a merge authorization."""
+    from .closeout import validate_closeout
+    from .delivery import delivery_path
+    if delivery_path(contract) == "software_change":
+        raise ValidationError("Software changes require the existing PR final gate and observed merge")
+    report = validate_closeout(closeout, None, contracts, contract=contract,
+                              reader=reader, current_document=current_document)
+    return {**report, "risk_tier": contract["risk_tier"],
+            "closure_standard": contract["closure_standard"]["kind"],
+            "contract_hash": fingerprint("contract", contract),
+            "conclusion": "DELIVERY_VERIFIED",
+            "jira_facts": {"terminal_verified": True, "closeout_valid": True}}
+
+
 def evaluate(config, workflow, bundle, contracts, now, *, posting_collector_registry=None,
-             repository=None, accepted_policy_root=None):
+             repository=None, accepted_policy_root=None, reference_reader=None, current_document=None):
+    from .delivery import delivery_path
+    if delivery_path(bundle["contract"]) != "software_change":
+        if set(bundle) != {"contract", "delivery_closeout"}:
+            raise ValidationError("Non-software final gate needs contract and delivery_closeout only")
+        return evaluate_delivery_final_gate(bundle["contract"], bundle["delivery_closeout"],
+            contracts=contracts, reader=reference_reader, current_document=current_document)
     # Production intentionally has no built-in collector registration.  Only a
     # runtime adapter may pass a registry.  Configuration and environment data
     # can narrow that registry but can never create membership.

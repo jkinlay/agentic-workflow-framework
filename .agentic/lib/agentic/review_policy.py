@@ -422,7 +422,7 @@ def successor_contract(contract, finding, merge_commit_sha, now, *, ticket=None,
     if not re.fullmatch(r"[0-9a-f]{40}", merge_commit_sha or ""):
         raise ValidationError("successor needs the observed merge commit")
     successor = copy.deepcopy(contract)
-    successor.update(contract_id=str(uuid.uuid4()), contract_version=1, created_at=now, disposition="DRAFT",
+    successor.update(schema_version=4, delivery_path="software_change", contract_id=str(uuid.uuid4()), contract_version=1, created_at=now, disposition="DRAFT",
                      ticket=ticket or contract["ticket"] + "-successor", risk_tier=2,
                      tier_justification="Successor of a merged ticket; uncertain until scoped, so Tier 2.",
                      objective=objective or f"Correct finding {finding['id']} found after merge of {contract['ticket']}: {finding['summary']}",

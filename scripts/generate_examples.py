@@ -570,6 +570,9 @@ def generate(output_root, source_root=ROOT):
                     "operating-recommendation"}:
             continue
         draft = {"template_for": name, "status": "UNFILLED", "instructions": "Replace all draft values, extract record, then validate shape AND semantics. This wrapper cannot satisfy a runtime record schema.", "record": sample(schema, schemas)}
+        if name == "ticket-contract":
+            draft["record"]["schema_version"] = 4
+            draft["instructions"] += " Declare exactly one delivery_path at intake; name responsible_reviewers for design_procedure or acceptance_scope for operational_acceptance. Split mixed work into ordered linked tickets."
         if name in {"ticket-estimate", "token-forecast", "ticket-attribution-observation", "run-attribution", "usage-report"}:
             draft["instructions"] += " Usage metadata grants no authority; authenticate sources independently."
         if name == "doctor-output":

@@ -1,0 +1,135 @@
+"""Offline delivery terminals. Injected ports only read; none grants execution.
+
+Revision 4 contracts are new intake. Absent delivery_path in revision 3 means
+software_change, without mutating or rehashing the legacy contract.
+"""
+from copy import deepcopy
+
+from . import ValidationError
+from .canonical import canonical, fingerprint, loads, timestamp
+from . import references
+
+PATHS = ("software_change", "design_procedure", "operational_acceptance")
+
+
+def delivery_path(contract):
+    path = contract.get("delivery_path", "software_change")
+    if not isinstance(path, str) or path not in PATHS:
+        raise ValidationError("Declare one delivery_path; split mixed work into ordered linked tickets")
+    if "delivery_path" not in contract and contract.get("schema_version", 3) != 3:
+        raise ValidationError("New contract requires delivery_path")
+    return path
+
+
+def validate_intake_contract(contract, contracts):
+    """Every newly authored contract declares its path, even a legacy-format input."""
+    contracts.validate("ticket-contract", contract)
+    if "delivery_path" not in contract:
+        raise ValidationError("New contract requires delivery_path at intake")
+    return delivery_path(contract)
+
+
+def _same(left, right, reason):
+    if canonical(left) != canonical(right):
+        raise ValidationError(reason)
+
+
+def _retained(reference, reader, contracts, schema):
+    # Capture the same read that require_verified checks; never read unchecked
+    # payload bytes a second time (a mutable reader could change between calls).
+    observed = []
+    def capture(ref):
+        value = deepcopy(reader(ref))
+        observed.append(value)
+        return deepcopy(value)
+    references.require_verified([reference], capture)
+    if reference["system"] not in {"awf_state", "evidence"}:
+        raise ValidationError("Delivery decision requires retained record bytes")
+    try:
+        value = loads(observed[0]["content"].decode("utf-8"))
+    except (ValueError, TypeError, AttributeError, UnicodeError):
+        raise ValidationError("Delivery decision record is unreadable") from None
+    try:
+        contracts.validate(schema, value)
+    except ValidationError:
+        raise ValidationError("Invalid retained " + schema + " record") from None
+    return value
+
+
+def _current_document(document, observer):
+    try:
+        current = deepcopy(observer(deepcopy(document)))
+    except Exception:
+        raise ValidationError("Current document revision unavailable") from None
+    references.validate(current)
+    return current
+
+
+def validate_delivery_closeout(record, contract, contracts, reader, current_document=None):
+    """Verify a published approval or human acceptance; never execute a scenario.
+
+    current_document is a host-injected read-only latest-revision observer. A
+    pinned historical read alone cannot prove no edit followed an agreement.
+    """
+    if contracts is None or not callable(reader) or not isinstance(contract, dict):
+        raise ValidationError("Delivery closeout requires contract, schemas and read-only reader")
+    contract, record = deepcopy(contract), deepcopy(record)
+    contracts.validate("ticket-contract", contract)
+    contracts.validate("delivery-closeout", record)
+    path = delivery_path(contract)
+    if path == "software_change" or path != record["delivery_path"]:
+        raise ValidationError("Closeout delivery_path differs from the contract")
+    if contract["disposition"] != "READY":
+        raise ValidationError("Delivery closeout requires a READY contract")
+    if (contract["closure_standard"]["kind"] == "DECLARED_LIMITATIONS"
+            and not contract["closure_standard"]["accepted_limitations"]):
+        raise ValidationError("Closure requires attributed limitations")
+    for key in ("project_id", "repository_id", "issue_id", "requirements_hash", "policy_hash"):
+        _same(record["binding"][key], contract[key], "Delivery contract binding mismatch")
+    contract_hash = fingerprint("contract", contract)
+    _same(record["binding"]["contract_hash"], contract_hash, "Delivery contract hash mismatch")
+    if path == "design_procedure":
+        document = record["document"]
+        references.require_verified([document], reader)
+        if not callable(current_document):
+            raise ValidationError("Document closeout needs a fresh current-revision observation")
+        current = _current_document(document, current_document)
+        _same(current, document, "Later document revision voids agreement")
+        reviewers, agreements = [], []
+        for ref in record["agreements"]:
+            agreement = _retained(ref, reader, contracts, "document-agreement")
+            _same(agreement["contract_hash"], contract_hash, "Agreement contract mismatch")
+            _same(agreement["document"], document, "Document edit voids agreement")
+            reviewers.append(agreement["reviewer"])
+            agreements.append(agreement)
+        if sorted(reviewers) != sorted(contract["responsible_reviewers"]):
+            raise ValidationError("Exact responsible reviewers must agree once each")
+        publication = _retained(record["publication"], reader, contracts, "document-publication")
+        _same(publication["contract_hash"], contract_hash, "Publication contract mismatch")
+        _same(publication["document"], document, "Published revision differs from agreed revision")
+        for agreement in agreements:
+            if timestamp(agreement["agreed_at"]) > timestamp(publication["published_at"]):
+                raise ValidationError("Publication precedes responsible agreement")
+        # Re-observe after all reads to refuse an edit during verification.
+        _same(_current_document(document, current_document), document, "Document changed during closeout")
+        terminal = record["publication"]
+    else:
+        acceptance = _retained(record["acceptance"], reader, contracts, "acceptance-decision")
+        references.validate_acceptance(acceptance)
+        if acceptance["decision"] != "ACCEPT":
+            raise ValidationError("Acceptance decision must ACCEPT")
+        for key in ("build", "environment", "scenario", "decider"):
+            _same(acceptance[key], contract["acceptance_scope"][key], "Acceptance scope mismatch")
+        run = _retained(record["human_run"], reader, contracts, "human-run")
+        _same(run["contract_hash"], contract_hash, "Human run contract mismatch")
+        for key in ("build", "environment", "scenario", "evidence"):
+            _same(run[key], acceptance[key], "Human run acceptance binding mismatch")
+        ids = [item["id"] for item in run["acceptance_criteria"]]
+        if len(ids) != len(set(ids)) or sorted(ids) != sorted(ac["id"] for ac in contract["acceptance_criteria"]):
+            raise ValidationError("Human run must resolve every acceptance criterion")
+        if timestamp(run["executed_at"]) > timestamp(acceptance["decided_at"]):
+            raise ValidationError("Acceptance precedes human execution")
+        references.require_verified([acceptance["build"], acceptance["scenario"], *acceptance["evidence"]], reader)
+        terminal = record["acceptance"]
+    return {"record_id": record["record_id"], "delivery_path": path, "status": "VALID",
+            "terminal_event": deepcopy(terminal), "working_tree_read": False, "execution_authority": False}

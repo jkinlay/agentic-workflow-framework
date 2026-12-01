@@ -1,0 +1,90 @@
+{
+  "template_for": "delivery-closeout",
+  "status": "UNFILLED",
+  "instructions": "Replace all draft values, extract record, then validate shape AND semantics. This wrapper cannot satisfy a runtime record schema.",
+  "record": {
+    "schema_version": 3,
+    "record_id": "00000000-0000-0000-0000-000000000000",
+    "created_at": "1970-01-01T00:00:00Z",
+    "producer_id": "UNFILLED",
+    "run_id": "00000000-0000-0000-0000-000000000000",
+    "binding": {
+      "project_id": "00000000-0000-0000-0000-000000000000",
+      "repository_id": 1,
+      "issue_id": "UNFILLED",
+      "requirements_hash": "0000000000000000000000000000000000000000000000000000000000000000",
+      "contract_hash": "0000000000000000000000000000000000000000000000000000000000000000",
+      "policy_hash": "0000000000000000000000000000000000000000000000000000000000000000",
+      "candidate_id": "0000000000000000000000000000000000000000000000000000000000000000"
+    },
+    "delivery_path": "design_procedure",
+    "document": {
+      "system": "jira",
+      "identity": {
+        "namespace": "UNFILLED",
+        "key": "UNFILLED"
+      },
+      "revision": {
+        "id": "UNFILLED",
+        "field_set": [
+          "objective"
+        ]
+      },
+      "digest_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "retrieved_at": "1970-01-01T00:00:00Z",
+      "observer": "UNFILLED",
+      "provisional": false,
+      "execution_authority": false,
+      "adopted_key": {
+        "namespace": "UNFILLED",
+        "key": "UNFILLED"
+      }
+    },
+    "agreements": [
+      {
+        "system": "jira",
+        "identity": {
+          "namespace": "UNFILLED",
+          "key": "UNFILLED"
+        },
+        "revision": {
+          "id": "UNFILLED",
+          "field_set": [
+            "objective"
+          ]
+        },
+        "digest_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+        "retrieved_at": "1970-01-01T00:00:00Z",
+        "observer": "UNFILLED",
+        "provisional": false,
+        "execution_authority": false,
+        "adopted_key": {
+          "namespace": "UNFILLED",
+          "key": "UNFILLED"
+        }
+      }
+    ],
+    "publication": {
+      "system": "jira",
+      "identity": {
+        "namespace": "UNFILLED",
+        "key": "UNFILLED"
+      },
+      "revision": {
+        "id": "UNFILLED",
+        "field_set": [
+          "objective"
+        ]
+      },
+      "digest_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "retrieved_at": "1970-01-01T00:00:00Z",
+      "observer": "UNFILLED",
+      "provisional": false,
+      "execution_authority": false,
+      "adopted_key": {
+        "namespace": "UNFILLED",
+        "key": "UNFILLED"
+      }
+    }
+  }
+}
