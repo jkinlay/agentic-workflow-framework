@@ -203,6 +203,12 @@ def main(argv=None, default_root=ROOT):
 	cycle.add_argument('--cycle-id', help='immutable controller cycle bound by overlap approvals')
 	cycle.add_argument('--overlap-allowances', type=Path, help='JSON list of exact provider-comment allowance requests')
 	cycle.add_argument('--replan-request', type=Path, help='JSON object containing the GitHub comment_id locator for an immutable trusted-owner AWF-ROUND-REPLAN event')
+	# Keep legacy help/error output byte-identical on the dormant path. The
+	# explicit new command is documented in the reporting operator contract.
+	if 'ticket-create' in (sys.argv[1:] if argv is None else argv):
+		create = sub.add_parser('ticket-create', help='Explicit controller ticket creation with optional usage forecast')
+		create.add_argument('--request', type=Path, required=True)
+		create.add_argument('--repository-root', type=Path, required=True)
 	jira = sub.add_parser('jira-lifecycle', help='Read, optionally write once, and read back Jira lifecycle state')
 	jira.add_argument('--contract', type=Path, required=True)
 	jira.add_argument('--event', required=True)
@@ -244,6 +250,19 @@ def main(argv=None, default_root=ROOT):
 		parser.error('--stream is required for this command; supply each configured stream (for example --stream A)')
 	config_path = args.project_config or default_root / '.agentic/PROJECT_CONFIG.yaml'
 	config = load(config_path)
+	if args.command == 'ticket-create':
+		if args.repository_root.resolve() != default_root.resolve():
+			raise ValidationError('Controller policy must use the controller own checkout, not a worker worktree')
+		adapters = _load_reviewed_adapters(args.adapter_module, args.adapter_sha256, args.adapter_config)
+		calls = _require_adapters(adapters, {'create_ticket', 'configure_usage'})
+		from agentic.operating import read_operating
+		operating = read_operating(default_root, config)
+		from agentic.protected_settings import require_budget_policy
+		require_budget_policy(operating)
+		calls['configure_usage'](operating.config, repository_root=default_root, worktree_roots=args.worktree_root)
+		output = calls['create_ticket'](load(args.request))
+		print(json.dumps(output, indent=2))
+		return 0
 	configured_cadence = config.get('controller', {}).get('status_cadence_seconds', 600)
 	cadence_seconds = args.cadence_seconds if args.cadence_seconds is not None else configured_cadence
 	if not isinstance(cadence_seconds, int) or isinstance(cadence_seconds, bool) or cadence_seconds < 1:
@@ -300,7 +319,7 @@ def main(argv=None, default_root=ROOT):
 		for name in ('observe_overlap_conflict', 'observe_overlap_sync_inventory', 'sync_writer', 'reconcile_overlap_sync', 'observe_dispatch_quiescence', 'observe_owner_ready', 'observe_review_candidate', 'deliver_review_batch', 'observe_review_delivery'):
 			if callable(adapters.get(name)):
 				calls[name] = adapters[name]
-		for name in ('controller_clock', 'configure_reporting', 'observe_reporting_sources', 'verify_reporting_sources', 'verify_reporting_link'):
+		for name in ('controller_clock', 'configure_usage', 'configure_reporting', 'observe_reporting_sources', 'verify_reporting_sources', 'verify_reporting_link'):
 			if callable(adapters.get(name)):
 				calls[name] = adapters[name]
 		# Reviewed code registers the reporting port; configuration cannot supply

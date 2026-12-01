@@ -1,0 +1,33 @@
+{
+  "template_for": "run-attribution",
+  "status": "UNFILLED",
+  "instructions": "Replace all draft values, extract record, then validate shape AND semantics. This wrapper cannot satisfy a runtime record schema. Usage metadata grants no authority; authenticate sources independently.",
+  "record": {
+    "kind": "run_attribution",
+    "version": 1,
+    "record_id": "UNFILLED",
+    "scope": {
+      "project_id": "UNFILLED",
+      "repository_id": "UNFILLED",
+      "tenant_id": "UNFILLED",
+      "issue_id": "UNFILLED",
+      "ticket_id": "UNFILLED",
+      "creation_id": "UNFILLED"
+    },
+    "run_id": "UNFILLED",
+    "started_at": "1970-01-01T00:00:00Z",
+    "observed_at": null,
+    "evidence_id": null,
+    "membership": {
+      "assignee": {
+        "status": "UNKNOWN",
+        "person_id": null,
+        "display_name": null
+      },
+      "epic_id": null,
+      "sprint_status": "UNKNOWN",
+      "sprint_id": null,
+      "sprint_plan_digest": null
+    }
+  }
+}

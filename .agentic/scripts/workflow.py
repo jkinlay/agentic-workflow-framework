@@ -15,6 +15,12 @@ if __name__ == "__main__":
     if options.command == "provision-runtime":
         from agentic.runtime_provision import main as provision_main
         raise SystemExit(provision_main(remaining, root=options.root))
+    if options.command == "token-report":
+        # Like the operating/controller surfaces, keep this read-only route
+        # separate so existing governance commands retain their exact output.
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        from token_report import main as token_report_main
+        raise SystemExit(token_report_main(remaining, default_root=options.root))
     try:
         from agentic.cli import main
     except ImportError as exc:

@@ -78,7 +78,38 @@ def describe(value):
     return str(value)
 
 
-def compose_report(kind, supplied, accepted_binding, *, verify_sources=None, verify_link=None):
+def usage_section(kind, data, snapshot, binding):
+    """Carry one trusted-host admitted snapshot into existing Usage sections.
+
+    No source reads, recomputation or person-directory lookup during rendering.
+    The separate host port is independent of progress-source freshness.
+    """
+    from .bodies import LAYOUTS
+    if snapshot is None or 'Usage (tokens)' not in LAYOUTS[kind]:
+        return
+    from .usage_entry import _safe_usage
+    if _safe_usage(snapshot) != snapshot:
+        # Refuse the entire projection: redacting an identity or a reason must
+        # not leave plausible partial numbers or change attribution silently.
+        snapshot = dict(status='UNAVAILABLE', scope=None, reason='USAGE_SNAPSHOT_UNSAFE_TEXT')
+    scope = snapshot.get('scope')
+    require(scope is None and snapshot.get('status') == 'UNAVAILABLE' or isinstance(scope, dict)
+            and scope.get('project_id') == binding['project']
+            and scope.get('repository_id') == binding['repository'], 'REPORT_USAGE_SCOPE_MISMATCH')
+    if snapshot.get('status') == 'AVAILABLE':
+        from .usage_entry import _text
+        require(all(snapshot['report']['scope'].get(k) == v for k, v in scope.items()),
+                'REPORT_USAGE_SCOPE_MISMATCH')
+        text = _text(snapshot['report'], live_metadata=True).rstrip()
+    else:
+        require(snapshot.get('status') == 'UNAVAILABLE', 'REPORT_USAGE_SNAPSHOT_INVALID')
+        text = 'Unknown: ' + snapshot['reason']
+    data.setdefault('detail_metrics', {})['attributed_usage'] = deepcopy(snapshot)
+    data['sections']['Usage (tokens)'] = text
+
+
+def compose_report(kind, supplied, accepted_binding, *, verify_sources=None, verify_link=None,
+                   usage_snapshot=None):
     """Superset of the version-2 snapshot inputs, with optional admitted fields.
 
     Extra source fields: project_name/timezone, prs, current_keys/next_keys,
@@ -122,6 +153,7 @@ def compose_report(kind, supplied, accepted_binding, *, verify_sources=None, ver
     sections['Sources and freshness'] = freshness + '\n' + describe(sources)
     if freshness != 'FRESH':
         data['summary'] = 'Unknown: source observations ' + freshness
+        usage_section(kind, data, usage_snapshot, accepted_binding)
         return prepare_body(kind, data, verify_link=verify_link)
     if values.get('prs') is None:
         # Ticket observations remain usable; PR absence cannot establish zero.
@@ -210,6 +242,7 @@ def compose_report(kind, supplied, accepted_binding, *, verify_sources=None, ver
     sections['Time and review outcome'] = sections['Time and estimate comparison'] + '\nReview: ' + describe(values.get('review'))
     sections['Time and review outcome'] += '\nOwner approval: ' + describe(values.get('owner_approval'))
     sections['Usage (tokens)'] = describe(usage)
+    usage_section(kind, data, usage_snapshot, accepted_binding)
     sections['Critical path'] = ('\n\n'.join(name + '\n' + forecast_text(rows, data['timezone'])
         for name, rows in forecast['milestones'].items()) if 'milestones' in forecast else describe(forecast))
     sections['Critical paths'] = sections['Critical path']
