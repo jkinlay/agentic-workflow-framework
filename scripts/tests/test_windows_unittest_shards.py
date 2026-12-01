@@ -116,11 +116,11 @@ class ShardTests(unittest.TestCase):
         expected = {
             '.agentic/tests/test_awf238_migration_identity.py': 7,
             '.agentic/tests/test_awf238_same_version_identity.py': 9,
-            '.agentic/tests/test_awf243_review_regressions.py': 4,
+            '.agentic/tests/test_awf243_review_regressions.py': 1,
             '.agentic/tests/test_awf307_combined_visibility.py': 10,
             '.agentic/tests/test_awf307_excluded_refusal_proofs.py': 4,
             '.agentic/tests/test_awf307_jira_owner_policy.py': 10,
-            '.agentic/tests/test_awf307_jira_whole_repository.py': 8,
+            '.agentic/tests/test_awf307_jira_whole_repository.py': 3,
             '.agentic/tests/test_awf307_queue_owner_policy.py': 2,
             '.agentic/tests/test_bootstrap_configuration.py': 9,
             '.agentic/tests/test_continuous_controller_planning.py': 3,
@@ -172,9 +172,9 @@ class ShardTests(unittest.TestCase):
         expected = {
             '.agentic/tests/test_awf238_pre_f3.py': 9,
             '.agentic/tests/test_awf238_second_look.py': 1,
-            '.agentic/tests/test_awf244_controller_wiring.py': 8,
+            '.agentic/tests/test_awf244_controller_wiring.py': 7,
             '.agentic/tests/test_reporting_e13_regressions.py': 1,
-            'scripts/tests/test_ac42_e2e.py': 10,
+            'scripts/tests/test_ac42_e2e.py': 4,
         }
         for path in expected:
             suite, name = path.rsplit('/', 1)
