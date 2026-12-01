@@ -1,0 +1,29 @@
+{
+  "template_for": "ticket-estimate",
+  "status": "UNFILLED",
+  "instructions": "Replace all draft values, extract record, then validate shape AND semantics. This wrapper cannot satisfy a runtime record schema. Usage metadata grants no authority; authenticate sources independently.",
+  "record": {
+    "kind": "ticket_estimate",
+    "version": 1,
+    "record_id": "UNFILLED",
+    "scope": {
+      "project_id": "UNFILLED",
+      "repository_id": "UNFILLED",
+      "tenant_id": "UNFILLED",
+      "issue_id": "UNFILLED",
+      "ticket_id": "UNFILLED",
+      "creation_id": "UNFILLED"
+    },
+    "made_at": "1970-01-01T00:00:00Z",
+    "revision": 1,
+    "first_id": "UNFILLED",
+    "previous_digest": null,
+    "time_value": null,
+    "time_unit": "seconds",
+    "difficulty": null,
+    "setter": "UNFILLED",
+    "rationale": "UNFILLED",
+    "comparison_key": "UNFILLED",
+    "evidence_id": "UNFILLED"
+  }
+}

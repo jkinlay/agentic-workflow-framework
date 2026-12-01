@@ -1,0 +1,321 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "kind",
+    "version",
+    "record_id",
+    "scope",
+    "made_at",
+    "revision",
+    "first_id",
+    "previous_digest",
+    "estimate_id",
+    "estimate_digest",
+    "effort_seconds",
+    "membership",
+    "method",
+    "method_version",
+    "basis",
+    "tokens",
+    "rate_tokens_per_hour",
+    "sample_ids",
+    "sample_digests",
+    "sample_count",
+    "calibration_cutoff",
+    "settings_digest",
+    "measured_threshold"
+  ],
+  "properties": {
+    "kind": {
+      "const": "token_forecast"
+    },
+    "version": {
+      "const": 1
+    },
+    "record_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "scope": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "project_id",
+        "repository_id",
+        "tenant_id",
+        "issue_id",
+        "ticket_id",
+        "creation_id"
+      ],
+      "properties": {
+        "project_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "repository_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "tenant_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "issue_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "ticket_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "creation_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        }
+      }
+    },
+    "made_at": {
+      "type": "string",
+      "minLength": 1,
+      "format": "date-time"
+    },
+    "revision": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 9007199254740991
+    },
+    "first_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "previous_digest": {
+      "oneOf": [
+        {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "estimate_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "estimate_digest": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "effort_seconds": {
+      "oneOf": [
+        {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "membership": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "assignee",
+        "epic_id",
+        "sprint_status",
+        "sprint_id",
+        "sprint_plan_digest"
+      ],
+      "properties": {
+        "assignee": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "status",
+            "person_id",
+            "display_name"
+          ],
+          "properties": {
+            "status": {
+              "enum": [
+                "KNOWN",
+                "UNKNOWN",
+                "UNASSIGNED"
+              ]
+            },
+            "person_id": {
+              "oneOf": [
+                {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 256
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "display_name": {
+              "oneOf": [
+                {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 256
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          }
+        },
+        "epic_id": {
+          "oneOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "sprint_status": {
+          "enum": [
+            "KNOWN",
+            "UNKNOWN",
+            "NONE"
+          ]
+        },
+        "sprint_id": {
+          "oneOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "sprint_plan_digest": {
+          "oneOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "method": {
+      "enum": [
+        "ROUGH",
+        "MEASURED",
+        "UNAVAILABLE"
+      ]
+    },
+    "method_version": {
+      "const": "hourly-difficulty-1"
+    },
+    "basis": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 2048
+    },
+    "tokens": {
+      "oneOf": [
+        {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "rate_tokens_per_hour": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "numerator",
+            "denominator"
+          ],
+          "properties": {
+            "numerator": {
+              "type": "integer"
+            },
+            "denominator": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            }
+          }
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "sample_ids": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
+      "minItems": 0,
+      "uniqueItems": true
+    },
+    "sample_digests": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "pattern": "^[0-9a-f]{64}$"
+      },
+      "minItems": 0
+    },
+    "sample_count": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991
+    },
+    "calibration_cutoff": {
+      "type": "string",
+      "minLength": 1,
+      "format": "date-time"
+    },
+    "settings_digest": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "measured_threshold": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 9007199254740991
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:awf:1.2:token-forecast",
+  "title": "Agentic Workflow 1.2 \u2014 token-forecast"
+}

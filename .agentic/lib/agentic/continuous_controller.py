@@ -3836,7 +3836,7 @@ def production_review_batching_cycle(store, *, calendar, repository_root, config
 
 
 @policy_cycle
-def production_controller_cycle(store, *, controller_config, now, host_capacity=None, inventory_binding, repository_root, repository_head_sha, repository_tree_sha, observe_inventory, dispatch_ticket, observe_dispatch, deliver_status, publication_config=None, observe_publication=None, dispatch_role=None, cycle_id=None, overlap_allowance_requests=None, observe_overlap_allowance=None, observe_overlap_conflict=None, sync_writer=None, reconcile_overlap_sync=None, observe_dispatch_quiescence=None, observe_overlap_sync_inventory=None, observe_reservations=None, replan_request=None, observe_replan_trigger=None, controller_clock=None, observe_host_resources=None, verify_host_observation=None, planning_resource_producer_sha256=None, project_config_sha256=None, operating_config_sha256=None, planning_state_store=None, planning_config=None, planning_operating_snapshot=None, planning_provider=None, observe_planning_backlog=None, verify_planning_backlog=None, observe_planning_events=None, verify_planning_events=None, verify_planning_owner=None, configure_budgeting=None, budget_ledger_path=None, observe_owner_ready=None, observe_review_candidate=None, deliver_review_batch=None, observe_review_delivery=None, reporting_providers=None, configure_reporting=None, observe_reporting_sources=None, verify_reporting_sources=None, verify_reporting_link=None):
+def production_controller_cycle(store, *, controller_config, now, host_capacity=None, inventory_binding, repository_root, repository_head_sha, repository_tree_sha, observe_inventory, dispatch_ticket, observe_dispatch, deliver_status, publication_config=None, observe_publication=None, dispatch_role=None, cycle_id=None, overlap_allowance_requests=None, observe_overlap_allowance=None, observe_overlap_conflict=None, sync_writer=None, reconcile_overlap_sync=None, observe_dispatch_quiescence=None, observe_overlap_sync_inventory=None, observe_reservations=None, replan_request=None, observe_replan_trigger=None, controller_clock=None, observe_host_resources=None, verify_host_observation=None, planning_resource_producer_sha256=None, project_config_sha256=None, operating_config_sha256=None, planning_state_store=None, planning_config=None, planning_operating_snapshot=None, planning_provider=None, observe_planning_backlog=None, verify_planning_backlog=None, observe_planning_events=None, verify_planning_events=None, verify_planning_owner=None, configure_budgeting=None, budget_ledger_path=None, observe_owner_ready=None, observe_review_candidate=None, deliver_review_batch=None, observe_review_delivery=None, reporting_providers=None, configure_reporting=None, observe_reporting_sources=None, verify_reporting_sources=None, verify_reporting_link=None, configure_usage=None):
 	# Validate before durable recovery or any provider observation. Only bools grant authority.
 	_require(isinstance(controller_config, dict), 'controller must be a mapping')
 	for key in ('dispatch_enabled', 'auto_dispatch', 'auto_request_critic', 'auto_resume_amendments'):
@@ -3907,6 +3907,14 @@ def production_controller_cycle(store, *, controller_config, now, host_capacity=
 	else:
 		_require(not budget_settings['accounting_enabled'] or 'legacy_behavior' in budget_settings,
 			'Enabled budgeting requires a reviewed dispatch budgeting adapter')
+	# Optional executable services own protected usage stores. OFF never calls
+	# the factory, source observers or coordinator, preserving legacy bytes.
+	usage_services = None
+	if accepted_operating.config.get('reporting', {}).get('mode', 'off') != 'off' and budget_settings['accounting_enabled'] and callable(configure_usage):
+		usage_services = configure_usage(accepted_operating.config, repository_root=policy_root)
+		if usage_services is not None:
+			from .reporting.usage_live import UsageServices
+			_require(isinstance(usage_services, UsageServices), 'USAGE_SERVICES_REQUIRED')
 	_require(isinstance(cycle_id, str) and cycle_id, 'Production planning requires a bound cycle identity')
 	planning_binding = {**inventory_binding, 'repository_head_sha': repository_head_sha,
 		'project_config_sha256': project_config_sha256, 'cycle_id': cycle_id}
@@ -4280,6 +4288,12 @@ def production_controller_cycle(store, *, controller_config, now, host_capacity=
 				'gate': s.get('verification_gate'), 'current': s.get('updated_at') == now} for s in streams],
 			coverage={'sources': 'UNAVAILABLE', 'accounting': 'UNAVAILABLE', 'capacity': 'OBSERVED',
 				'graph': 'OBSERVED' if plan is not None else 'UNAVAILABLE', 'gates': 'RETAINED; current provider gates unavailable'})
+		if report_settings['mode'] != 'off' and usage_services is not None:
+			try:
+				usage_services.creations()
+				context['usage_snapshot'] = usage_services.snapshot(operating_root)
+			except Exception:
+				errors.append({'operation': 'usage_reporting', 'state': 'UNAVAILABLE', 'reason': 'USAGE_SERVICES_UNAVAILABLE'})
 		if report_settings['mode'] != 'off':
 			# One observer spans both stages. Source collection has its own
 			# bounded allowance; presentation switches to the shared send budget.

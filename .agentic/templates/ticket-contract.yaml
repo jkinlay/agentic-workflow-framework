@@ -78,6 +78,8 @@
       },
       "rule": "UNFILLED",
       "risk_flags": []
-    }
+    },
+    "estimate_ref": null,
+    "forecast_ref": null
   }
 }

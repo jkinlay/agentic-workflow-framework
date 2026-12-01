@@ -726,9 +726,159 @@ def _build(config):
 	_require(callable(getattr(clock, 'now', None)) and callable(getattr(clock, 'monotonic', None)), 'Clock injection is incomplete')
 
 	budgeting = None
+	usage_services = None
+
+	def configure_usage(operating, **_context):
+		nonlocal usage_services
+		from agentic.reporting.usage_live import configure_usage_services
+		from agentic.reporting.usage_factory import build_usage_services
+		def identity():
+			accepted = jira_scope_config()
+			return dict(project_id=accepted['project']['id'], repository_id=str(accepted['github']['repository_id']),
+				tenant_id=accepted['jira']['cloud_id'])
+		roots = (worktree_root, *_context.get('worktree_roots', ()),
+			*([_context['repository_root']] if _context.get('repository_root') is not None else []),
+			*(budgeting.worktree_roots if budgeting is not None else ()))
+		usage_services = configure_usage_services(operating,
+			(lambda: config['_usage_services']) if config.get('_usage_services') is not None else
+			lambda: build_usage_services(config.get('usage'), operating, clock=lambda: _clock_text(clock),
+				worktree_roots=roots, identity=identity, jira_enabled=jira['enabled'], verify_creation=verify_usage_creation))
+		if usage_services is not None:
+			if budgeting is not None and budgeting.database is not None:
+				_require(Path(usage_services.ledger).resolve() == budgeting.database.path.resolve()
+					and Path(usage_services.enrollments).resolve() == budgeting.registry.path.resolve(), 'USAGE_CANONICAL_LEDGER_MISMATCH')
+			usage_services.observe_assignee = observe_usage_assignee
+			usage_services.verify_assignee = verify_usage_assignee
+		return usage_services
+
+	def verify_usage_creation(request):
+		receipt = request['receipt']
+		value = read_planning_evidence('usage-creation', receipt['evidence_id'])
+		_require(value['receipt'] == {k: v for k, v in receipt.items() if k != 'evidence_id'},
+			'USAGE_CREATION_EVIDENCE_MISMATCH')
+		return dict(status='VERIFIED', request=deepcopy(request), evidence_id=receipt['evidence_id'])
+
+	def create_ticket(request):
+		"""Explicit controller creation; prepare before POST, bind observed receipt.
+
+		A durable intent fences uncertain provider outcomes. Never repeat a POST
+		after failure/timeout; restore its response/readback before reconciliation.
+		Reporting OFF uses the same creation response and no usage store/source.
+		"""
+		from agentic.reporting.usage_contracts import closed, record_digest, validate_estimate, validate_membership
+		closed(request, {'operation_id', 'fields', 'preparation'})
+		_text(request['operation_id'], 'Ticket creation operation', maximum=256)
+		policy = jira_scope_config()
+		_require(jira['enabled'] is True and policy['jira']['enabled'] is True, 'JIRA_DISABLED')
+		from agentic.provider_identity import require_jira_write_identity
+		require_jira_write_identity(policy, provider_identity())
+		fields = request['fields']
+		_require(isinstance(fields, dict) and {'project', 'issuetype', 'summary'} <= set(fields)
+			<= {'project', 'issuetype', 'summary', 'description', 'labels', 'components', 'parent', 'assignee', 'timetracking'},
+			'Ticket creation fields are invalid')
+		_require(fields['project'] == {'id': jira['provider_project_id']} and fields['issuetype'] == {'name': 'Task'},
+			'Ticket creation requires the accepted project and a leaf Task')
+		_text(fields['summary'], 'Ticket creation summary')
+		# Admit the requested fields under the existing selectors before POST.
+		# This is an intent check, not an observation of a nonexistent issue.
+		# Actual provider scope is checked again before binding its receipt.
+		selectors = policy['jira']['scope']
+		_require(not selectors['additional_jql'], 'Ticket creation requires qualified additional-JQL scope evidence')
+		labels, components = fields.get('labels', []), fields.get('components', [])
+		_require(isinstance(labels, list) and isinstance(components, list), 'Ticket creation selectors are invalid')
+		for label in labels:
+			_text(label, 'Ticket creation label', maximum=256)
+		_require(len(labels) == len(set(labels)), 'Ticket creation labels are duplicated')
+		component_ids = []
+		for component in components:
+			_require(isinstance(component, dict) and set(component) == {'id'}, 'Ticket creation component needs an ID')
+			component_ids.append(_text(component['id'], 'Ticket creation component ID', maximum=256))
+		_require(len(component_ids) == len(set(component_ids)), 'Ticket creation components are duplicated')
+		epics, seen = [], set()
+		parent = fields.get('parent') if selectors['included_epics'] and not selectors['allow_entire_project'] else None
+		for _ in range(16):
+			if parent is None:
+				break
+			_require(isinstance(parent, dict) and set(parent) == {'key'} and isinstance(parent['key'], str)
+				and re.fullmatch(re.escape(jira['project_key']) + r'-[1-9][0-9]*', parent['key'])
+				and parent['key'] not in seen, 'Ticket creation parent scope is invalid')
+			key = parent['key']
+			seen.add(key)
+			ancestor = jira_json('GET', '/rest/api/3/issue/' + quote(key, safe='') + '?fields=project,parent,issuetype')
+			data = ancestor.get('fields', {})
+			_require(ancestor.get('key') == key and isinstance(ancestor.get('id'), str)
+				and data.get('project', {}).get('id') == jira['provider_project_id']
+				and data['project'].get('key') == jira['project_key'], 'Ticket creation parent belongs to another project')
+			kind = data.get('issuetype', {})
+			_require(isinstance(kind, dict) and isinstance(kind.get('name'), str), 'Ticket creation parent type is unavailable')
+			if kind.get('hierarchyLevel') == 1 or kind['name'].casefold() == 'epic':
+				epics.append(key)
+				break
+			parent = data.get('parent')
+		else:
+			raise ValidationError('Ticket creation ancestry exceeded its 16-issue bound')
+		from agentic.policy import inside_scope
+		_require(inside_scope(dict(project_key=jira['project_key'], epic_ids=epics, labels=labels,
+			component_ids=component_ids), policy), 'Ticket creation scope is not admitted')
+		path = record_dir / ('ticket-create-' + record_digest(request['operation_id']) + '.json')
+		digest = record_digest(request)
+		if path.exists():
+			old = _read_record(path)
+			_require(old['request_digest'] == digest, 'Ticket creation retry differs from retained intent')
+			_require(old['status'] == 'OBSERVED', 'Ticket creation outcome unknown; reconcile without another POST')
+			if usage_services is not None and old.get('usage_receipt') is not None:
+				usage_services.creation.bind(old['usage_receipt'])
+			return old['response']
+		prepared = None
+		if usage_services is not None:
+			arguments = deepcopy(request['preparation'])
+			closed(arguments, {'estimate', 'membership', 'made_at'})
+			estimate = validate_estimate(arguments['estimate'])
+			validate_membership(arguments['membership'])
+			_require(estimate['scope']['creation_id'] == request['operation_id']
+				and estimate['scope']['project_id'] == policy['project']['id']
+				and estimate['scope']['repository_id'] == str(policy['github']['repository_id'])
+				and estimate['scope']['tenant_id'] == jira['cloud_id'], 'USAGE_CREATION_SCOPE')
+			arguments['samples'] = usage_services.measured_samples()
+			prepared = usage_services.creation.prepare(**arguments)
+		try:
+			fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+			with os.fdopen(fd, 'wb') as stream:
+				stream.write(canonical(dict(status='INTENT', request_digest=digest)) + b'\n')
+				stream.flush()
+				os.fsync(stream.fileno())
+		except FileExistsError:
+			raise ValidationError('Ticket creation intent already exists; reconcile without another POST') from None
+		response = jira_json('POST', '/rest/api/3/issue', dict(fields=fields))
+		_require(isinstance(response, dict) and isinstance(response.get('id'), str)
+			and isinstance(response.get('key'), str) and re.fullmatch(re.escape(jira['project_key']) + r'-[1-9][0-9]*', response['key']),
+			'Ticket creation response identity is unavailable')
+		# Retain the returned identity before readback: unknown outcomes never
+		# cause a duplicate creation on retry.
+		_write_record(path, dict(status='CREATED', request_digest=digest, response=response))
+		observed = jira_json('GET', '/rest/api/3/issue/' + quote(response['key'], safe='') + '?fields=project,created')
+		_require(observed.get('id') == response['id'] and observed.get('key') == response['key']
+			and observed.get('fields', {}).get('project', {}).get('id') == jira['provider_project_id'],
+			'Ticket creation readback differs from response')
+		_require(observe_issue_policy(response['key'])['issue_type'] == 'LEAF', 'Ticket creation readback is not a leaf issue')
+		receipt = None
+		if prepared is not None:
+			scope = dict(prepared['estimate']['scope'], issue_id=response['id'], ticket_id=response['key'])
+			created_at = jira_timestamp(observed['fields']['created']).isoformat().replace('+00:00', 'Z')
+			receipt = dict(kind='ticket_created', version=1, creation_id=request['operation_id'],
+				preparation_digest=record_digest(prepared), scope=scope, created_at=created_at, observed_at=_clock_text(clock))
+			evidence_id, _digest = retain_planning_evidence('usage-creation', dict(kind='usage-creation', receipt=receipt))
+			receipt['evidence_id'] = evidence_id
+		_write_record(path, dict(status='OBSERVED', request_digest=digest, response=response, usage_receipt=receipt))
+		if receipt is not None:
+			usage_services.creation.bind(receipt)
+		return response
 
 	def configure_budgeting(context=None, *, path=None, governance=None, operating=None, repository_root=None, worktree_roots=(), legacy_store=None):
-		nonlocal budgeting
+		nonlocal budgeting, usage_services
+		# Every cycle configures budgeting, including OFF transitions. Revoke
+		# the prior cycle usage port before any possible new dispatch.
+		usage_services = None
 		from agentic.budgeting import ControllerBudgeting
 		_require(context is not None or repository_root is not None,
 			'Budget construction requires the trusted controller repository root')
@@ -807,6 +957,17 @@ def _build(config):
 			admission = budgeting.admit(binding, selected, stream=record['stream'])
 			if admission is not None:
 				record['budget_admission'] = admission
+				_write_record(record_dir / (record['dispatch_id'] + '.json'), record)
+
+		if usage_services is not None and record['role'] in {'writer', 'critic'}:
+			try:
+				usage_services.start(dict(run_id=record['launch_nonce'], ticket=record['ticket']))
+			except Exception:
+				# Reporting is observational. Missing start evidence leaves this
+				# run unattributed; it cannot strand an admitted dispatch. Retain
+				# a fixed diagnostic, never source exceptions or private paths.
+				record['usage_start'] = dict(status='UNATTRIBUTED', run_id=record['launch_nonce'],
+					reason='USAGE_START_UNAVAILABLE')
 				_write_record(record_dir / (record['dispatch_id'] + '.json'), record)
 
 	def observe_run(method, record, **kwargs):
@@ -1709,6 +1870,59 @@ def _build(config):
 			'Jira canonical issue key is missing or malformed')
 		return {'issue_key': value['key'], 'observed_at': _clock_text(clock)}
 
+	def observe_usage_assignee(request, *, jira_enabled=True):
+		# Observational only: no owner-policy operations, labels, comments or POST.
+		unknown = dict(status='UNKNOWN', reason='JIRA_DISABLED', observed_at=None)
+		if not jira_enabled or jira['enabled'] is not True:
+			return unknown
+		from agentic.reporting.usage_contracts import validate_context, record_digest
+		_require(isinstance(request, dict) and set(request) == {'scope', 'run_id'}, 'USAGE_ASSIGNEE_REQUEST')
+		scope = validate_context(request['scope'])
+		_require(scope['project_id'] == github['project_id'] and scope['repository_id'] == str(github['repository_id'])
+			and scope['tenant_id'] == jira['cloud_id'], 'USAGE_ASSIGNEE_SCOPE')
+		issue = scope['ticket_id']
+		_require(re.fullmatch(r'[A-Z][A-Z0-9_]*-[1-9][0-9]*', issue) is not None, 'USAGE_ASSIGNEE_KEY')
+		try:
+			accepted = jira_scope_config()
+			_require(accepted['jira']['enabled'] is True and accepted['project']['id'] == scope['project_id']
+				and str(accepted['github']['repository_id']) == scope['repository_id']
+				and all(accepted['jira'][k] == jira[k] for k in ('cloud_id', 'site', 'provider_project_id', 'project_key')),
+				'USAGE_ASSIGNEE_ACCEPTED_SCOPE')
+			provider = provider_identity()
+			value = jira_json('GET', '/rest/api/3/issue/' + quote(issue, safe='') + '?fields=assignee,project,updated')
+			observed_at = _clock_text(clock)
+			fields = value.get('fields', {})
+			_require(value.get('id') == scope['issue_id'] and value.get('key') == issue
+				and fields.get('project', {}).get('id') == jira['provider_project_id']
+				and fields['project'].get('key') == jira['project_key'], 'USAGE_ASSIGNEE_IDENTITY')
+			_require('assignee' in fields and 'updated' in fields, 'USAGE_ASSIGNEE_FIELDS')
+			from agentic.canonical import jira_timestamp
+			_require(jira_timestamp(fields['updated']) <= timestamp(observed_at), 'USAGE_ASSIGNEE_TIME')
+			person = fields['assignee']
+			if person is None:
+				assignee = dict(status='UNASSIGNED', person_id=None, display_name=None)
+			else:
+				_text(person.get('accountId'), 'USAGE_ASSIGNEE_ACCOUNT', maximum=256)
+				_text(person.get('displayName'), 'USAGE_ASSIGNEE_NAME', maximum=256)
+				assignee = dict(status='KNOWN', person_id=record_digest(dict(tenant=scope['tenant_id'], account=person['accountId'])),
+					display_name=person['displayName'])
+				person = {k: person[k] for k in ('accountId', 'displayName')}
+			response = dict(id=value['id'], key=value['key'], fields=dict(assignee=person,
+				project={k: fields['project'][k] for k in ('id', 'key')}, updated=fields['updated']))
+			result = dict(status='OBSERVED', request=deepcopy(request), provider=provider,
+				response=response, response_digest=record_digest(response), observed_at=observed_at, assignee=assignee,
+				accepted_config_digest=record_digest(accepted))
+			evidence_id, _digest = retain_planning_evidence('usage-assignee', dict(kind='usage-assignee', result=result))
+			return dict(result, authentication=dict(evidence_id=evidence_id))
+		except Exception:
+			return dict(status='UNKNOWN', reason='JIRA_UNAVAILABLE', observed_at=None)
+
+	def verify_usage_assignee(source):
+		value = read_planning_evidence('usage-assignee', source.get('authentication', {}).get('evidence_id'))
+		_require(canonical(value['result']) == canonical({k: v for k, v in source.items() if k != 'authentication'}),
+			'USAGE_ASSIGNEE_EVIDENCE_MISMATCH')
+		return dict(status='VERIFIED', request=deepcopy(source), evidence_id=source['authentication']['evidence_id'])
+
 	def jira_scope_config():
 		# Use the same pinned accepted project bytes as closeout, never an
 		# adapter-local selector or a ticket-supplied scope assertion.
@@ -2415,7 +2629,9 @@ def _build(config):
 	# cannot register them. Missing providers are refused by production.
 	reporting_ports = dict(configure_reporting=configure_reporting, observe_reporting_sources=observe_reporting_sources,
 		verify_reporting_sources=verify_reporting_sources, verify_reporting_link=verify_reporting_link) if 'reporting' in config else {}
-	return {**reporting_ports, 'observe_inventory': observe_inventory, 'observe_reservations': observe_reservations, 'observe_replan_trigger': observe_replan_trigger, 'dispatch_ticket': dispatch_ticket, 'observe_dispatch': observe_dispatch, 'observe_dispatch_quiescence': observe_dispatch_quiescence, 'deliver_status': deliver_status, 'observe_publication': observe_publication, 'observe_overlap_allowance': observe_overlap_allowance, 'observe_overlap_conflict': observe_overlap_conflict, 'observe_overlap_sync_inventory': observe_overlap_sync_inventory, 'sync_writer': sync_writer, 'reconcile_overlap_sync': reconcile_overlap_sync, 'observe_provider_identity': provider_identity, 'observe_issue_identity': observe_issue_identity, 'observe_issue_policy': observe_issue_policy, 'observe_jira_operation_identity': observe_jira_operation_identity, 'read_assignment': read_assignment, 'read_current_status': read_current_status, 'write_transition': write_transition, 'read_transition': read_transition, 'reconcile_merged_ticket': reconcile_merged_ticket, 'fetch_scope_page': fetch_scope_page, 'observe_accepted_project_config': observe_accepted_project_config, 'observe_closeout_record': observe_closeout_record, 'observe_jira_reconciliation': observe_jira_reconciliation, 'observe_host_resources': observe_host_resources, 'verify_host_observation': verify_host_observation, 'observe_planning_backlog': observe_planning_backlog, 'verify_planning_backlog': verify_planning_backlog, 'observe_planning_events': observe_planning_events, 'verify_planning_events': verify_planning_events, 'verify_planning_owner': verify_planning_owner}
+	usage_ports = dict(configure_usage=configure_usage, create_ticket=create_ticket, observe_usage_assignee=observe_usage_assignee,
+		verify_usage_assignee=verify_usage_assignee) if 'usage' in config or '_usage_services' in config else {}
+	return {**usage_ports, **reporting_ports, 'observe_inventory': observe_inventory, 'observe_reservations': observe_reservations, 'observe_replan_trigger': observe_replan_trigger, 'dispatch_ticket': dispatch_ticket, 'observe_dispatch': observe_dispatch, 'observe_dispatch_quiescence': observe_dispatch_quiescence, 'deliver_status': deliver_status, 'observe_publication': observe_publication, 'observe_overlap_allowance': observe_overlap_allowance, 'observe_overlap_conflict': observe_overlap_conflict, 'observe_overlap_sync_inventory': observe_overlap_sync_inventory, 'sync_writer': sync_writer, 'reconcile_overlap_sync': reconcile_overlap_sync, 'observe_provider_identity': provider_identity, 'observe_issue_identity': observe_issue_identity, 'observe_issue_policy': observe_issue_policy, 'observe_jira_operation_identity': observe_jira_operation_identity, 'read_assignment': read_assignment, 'read_current_status': read_current_status, 'write_transition': write_transition, 'read_transition': read_transition, 'reconcile_merged_ticket': reconcile_merged_ticket, 'fetch_scope_page': fetch_scope_page, 'observe_accepted_project_config': observe_accepted_project_config, 'observe_closeout_record': observe_closeout_record, 'observe_jira_reconciliation': observe_jira_reconciliation, 'observe_host_resources': observe_host_resources, 'verify_host_observation': verify_host_observation, 'observe_planning_backlog': observe_planning_backlog, 'verify_planning_backlog': verify_planning_backlog, 'observe_planning_events': observe_planning_events, 'verify_planning_events': verify_planning_events, 'verify_planning_owner': verify_planning_owner}
 
 def build_adapters(config):
 	return _build(config)
