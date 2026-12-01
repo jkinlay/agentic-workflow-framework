@@ -7,6 +7,7 @@ from copy import deepcopy
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from pathlib import Path
+import hashlib
 import json
 import re
 import os
@@ -16,7 +17,7 @@ import weakref
 from types import FunctionType
 
 from . import ValidationError
-from .canonical import canonical, fingerprint, load_yaml, sha256
+from .canonical import canonical, fingerprint, load_yaml, loads, sha256
 
 
 _CURRENT_ADMISSION_DRIVER = ContextVar('coding_standards_driver', default=None)
@@ -61,6 +62,14 @@ def _definitely_no_symbolic_origin_head(root):
                 and (stat.S_ISDIR(info.st_mode) if directory
                      else stat.S_ISREG(info.st_mode) and info.st_nlink == 1))
 
+    def unchanged(before, after):
+        # Reading can update access time. Compare identity and mutation fields
+        # explicitly, including nanoseconds omitted by stat_result equality.
+        fields = ('st_dev', 'st_ino', 'st_mode', 'st_nlink', 'st_uid', 'st_gid',
+                  'st_size', 'st_mtime_ns', 'st_ctime_ns',
+                  'st_file_attributes', 'st_reparse_tag')
+        return all(getattr(before, name, None) == getattr(after, name, None) for name in fields)
+
     try:
         git = Path(root) / '.git'
         if not ordinary(git, directory=True):
@@ -76,7 +85,7 @@ def _definitely_no_symbolic_origin_head(root):
             before = path.lstat()
             raw = path.read_bytes()
             after = path.lstat()
-            if before != after or any(word in raw.lower() for word in (b'include', b'extension')):
+            if not unchanged(before, after) or any(word in raw.lower() for word in (b'include', b'extension')):
                 return False
         for suffix in ('refs', 'refs/remotes', 'refs/remotes/origin'):
             path = git / suffix
@@ -94,7 +103,7 @@ def _native_files_policy_reader(reader):
     Inspect the CURRENT ports; never cache this choice or a policy result.
     """
     ports = ((reader, ('_default_ref', '_git', '_blob', '_origin_url', '_policy_blob')),
-             (reader._settings, ('_default_ref', '_git')))
+             (reader._settings, ('_default_ref', '_git', '_blob', '_origin_url')))
     for module, names in ports:
         for name in names:
             port = getattr(module, name, None)
@@ -103,6 +112,157 @@ def _native_files_policy_reader(reader):
                     or Path(port.__code__.co_filename).resolve() != Path(module.__file__).resolve()):
                 return False
     return True
+
+
+def _native_tracking_ref(ref):
+    from .coding_standards_git import valid_tracking_ref
+    return valid_tracking_ref(ref)
+
+
+def _native_default_ref(reader, root):
+    """Validate Git's returned tracking name without a second Git process."""
+    raw = reader._git(root, 'symbolic-ref', '-q', 'refs/remotes/origin/HEAD', optional=True)
+    if not raw:
+        return None, None
+    ref = raw.decode('utf-8').rstrip('\n')
+    _require(_native_tracking_ref(ref), 'POLICY_CHANGED')
+    return ref, None
+
+
+def _native_default_commit(reader, root, expected_ref):
+    """Bind both names and a parsed commit in one fresh native metadata read.
+
+    The expected name only selects a batching opportunity. Indirect, unusual,
+    unsupported or changing refs fall back to the original observation route.
+    """
+    if isinstance(expected_ref, str) and len(expected_ref) <= 4096 and _native_tracking_ref(expected_ref):
+        head, target = b'refs/remotes/origin/HEAD', expected_ref.encode('utf-8')
+        try:
+            raw = _native_policy_read(root, tracking_ref=expected_ref, maximum=65536)
+        except ValidationError:
+            pass
+        else:
+            rows = [line.split(b'\0') for line in raw.splitlines()]
+            if (len(rows) == 2 and all(len(row) == 5 for row in rows)
+                    and {row[0] for row in rows} == {head, target}):
+                entries = {row[0]: row for row in rows}
+                current, branch = entries[head], entries[target]
+                if (current[1] == target and not branch[1]
+                        and current[2:] == branch[2:] and branch[3] == b'commit'
+                        and re.fullmatch(rb'(?:[0-9a-f]{40}|[0-9a-f]{64})', branch[2])
+                        and len(branch[4]) == len(branch[2])
+                        and re.fullmatch(rb'[0-9a-f]+', branch[4])):
+                    return expected_ref, branch[2].decode('ascii')
+    ref, _ = _native_default_ref(reader, root)
+    if ref is None:
+        return None, None
+    return ref, reader._git(root, 'rev-parse', '--verify', ref + '^{commit}').decode('ascii').strip()
+
+
+def _policy_config(raw):
+    """Use strict JSON only where its interpretation agrees with strict YAML."""
+    if (raw.isascii() and raw.lstrip().startswith(b'{') and b'\t' not in raw and b'\x7f' not in raw
+            and not re.search(rb'\\u[dD][89a-fA-F][0-9a-fA-F]{2}', raw)):
+        try:
+            return loads(raw.decode('ascii'))
+        except ValidationError:
+            pass
+    return load_yaml(raw)
+
+
+def _native_policy_read(root, *, object_ids=None, tracking_ref=None, maximum):
+    from .coding_standards_git import read_policy
+    return read_policy(root, object_ids=object_ids, tracking_ref=tracking_ref, maximum=maximum)
+
+
+def _native_blob_batch(root, object_ids, maximum):
+    return _native_policy_read(root, object_ids=object_ids, maximum=3 * (maximum + 128))
+
+
+def _native_policy_files(reader, root, commit, *, include_policy=True):
+    """Share one metadata read; freshly verify every requested blob's bytes.
+
+    This is local to one observation, with no cached policy or executable.
+    A bounded raw batch reads immutable blobs together. Object hashing replaces
+    separate size probes and detects same-length object corruption.
+    """
+    paths = ('.agentic/PROJECT_CONFIG.yaml', '.agentic/workflow.yaml',
+             'PROJECT_INSTRUCTIONS.md')
+    entries = {}
+    raw = reader._git(root, 'ls-tree', '-z', '-l', commit, '--', *paths)
+    for entry in raw.split(b'\0'):
+        if not entry:
+            continue
+        metadata, separator, path = entry.partition(b'\t')
+        fields = metadata.split()
+        _require(separator and path in {item.encode('ascii') for item in paths}
+            and path not in entries and len(fields) == 4, 'POLICY_CHANGED')
+        entries[path] = fields
+
+    pending = {}
+    batch_error = []
+
+    def validate(entry, regular=False):
+        mode, kind, oid, size = entry
+        _require(kind == b'blob' and (not regular or mode == b'100644')
+            and re.fullmatch(rb'(?:[0-9a-f]{40}|[0-9a-f]{64})', oid)
+            and re.fullmatch(rb'[0-9]{1,7}', size)
+            and 0 < int(size) <= reader._settings.MAX_BYTES, 'POLICY_CHANGED')
+        return oid, int(size)
+
+    def batch():
+        selected = {path: fields for path, fields in entries.items()
+            if include_policy or path == b'.agentic/PROJECT_CONFIG.yaml'}
+        for entry in selected.values():
+            validate(entry)
+        if not selected:
+            return
+        raw = _native_blob_batch(root, [fields[2] for fields in selected.values()], reader._settings.MAX_BYTES)
+        offset = 0
+        for path, fields in selected.items():
+            end = raw.find(b'\n', offset)
+            header = raw[offset:end].split() if end >= offset else []
+            _require(len(header) == 3 and header[:2] == [fields[2], b'blob']
+                and re.fullmatch(rb'[0-9]+', header[2]), 'POLICY_CHANGED')
+            size = int(header[2])
+            _require(size == int(fields[3]), 'POLICY_CHANGED')
+            start, stop = end + 1, end + 1 + size
+            _require(raw[stop:stop+1] == b'\n', 'POLICY_CHANGED')
+            pending[path] = raw[start:stop]
+            offset = stop + 1
+        _require(offset == len(raw), 'POLICY_CHANGED')
+
+    def read(path, *, regular=False):
+        entry = entries.get(path.encode('ascii'))
+        if entry is None:
+            return None
+        object_id, expected_size = validate(entry, regular=regular)
+        if path.encode('ascii') not in pending:
+            try:
+                if batch_error:
+                    raise batch_error[0]
+                batch()
+                _require(path.encode('ascii') in pending, 'POLICY_CHANGED')
+            except ValidationError as exc:
+                pending.clear()
+                batch_error[:] = [exc]
+                if path != '.agentic/PROJECT_CONFIG.yaml':
+                    raise
+                # A secondary failure must not conceal readable enrollment.
+                # Observe config through the original bounded raw port, then
+                # retain the failure for every subsequent policy-file read.
+                raw = reader._git(root, 'cat-file', 'blob', object_id.decode('ascii'),
+                                  maximum=reader._settings.MAX_BYTES)
+            else:
+                raw = pending.pop(path.encode('ascii'))
+        else:
+            raw = pending.pop(path.encode('ascii'))
+        _require(len(raw) == expected_size, 'POLICY_CHANGED')
+        header = b'blob ' + str(len(raw)).encode('ascii') + b'\0'
+        digest = hashlib.new('sha1' if len(object_id) == 40 else 'sha256', header + raw).hexdigest()
+        _require(digest.encode('ascii') == object_id, 'POLICY_CHANGED')
+        return raw
+    return read
 
 
 def accepted_enabled(root, config, *, previously_enabled=False, repository_identity=None,
@@ -145,11 +305,22 @@ def accepted_enabled(root, config, *, previously_enabled=False, repository_ident
                 and _definitely_no_symbolic_origin_head(root)):
             return False
         with reader.independent_policy_read(root, *reader._enclosing_checkouts(root)):
-            ref, _ = reader._default_ref(root)
+            native_reader = _native_files_policy_reader(reader)
+            hint = repository_identity if repository_identity is not None else config.get('github')
+            expected_ref = ('refs/remotes/origin/' + hint['base_branch'] if isinstance(hint, dict)
+                and isinstance(hint.get('base_branch'), str) else None)
+            if native_reader:
+                ref, commit = _native_default_commit(reader, root, expected_ref)
+            else:
+                ref, _ = reader._default_ref(root)
             _require(ref is not None, 'UNOBSERVED')
-            commit = reader._git(root, 'rev-parse', '--verify', ref + '^{commit}').decode('ascii').strip()
-            raw = reader._blob(root, commit, '.agentic/PROJECT_CONFIG.yaml')
-            accepted = load_yaml(raw) if raw is not None else None
+            if not native_reader:
+                commit = reader._git(root, 'rev-parse', '--verify', ref + '^{commit}').decode('ascii').strip()
+            native_files = (_native_policy_files(reader, root, commit, include_policy=observation is not None)
+                if _native_files_policy_reader(reader) else None)
+            raw = (native_files('.agentic/PROJECT_CONFIG.yaml') if native_files is not None
+                else reader._blob(root, commit, '.agentic/PROJECT_CONFIG.yaml'))
+            accepted = _policy_config(raw) if raw is not None else None
             _require(isinstance(accepted, dict), 'UNOBSERVED')
             # Conflicting identity is a refusal regardless of the setting.
             # An unobservable, never-registered legacy project remains distinct
@@ -185,12 +356,16 @@ def accepted_enabled(root, config, *, previously_enabled=False, repository_ident
                     origin_sha256=sha256(origin.encode('utf-8')),
                     project_id=project['id'], repository_id=github['repository_id'],
                     config_sha256=sha256(raw),
-                    workflow_sha256=sha256(reader._policy_blob(
-                        root, commit, '.agentic/workflow.yaml') or b''),
-                    instructions_sha256=sha256(reader._policy_blob(
-                        root, commit, 'PROJECT_INSTRUCTIONS.md') or b''))
-            _require(reader._default_ref(root)[0] == ref
-                and reader._git(root, 'rev-parse', '--verify', ref + '^{commit}').decode('ascii').strip() == commit
+                    workflow_sha256=sha256((native_files('.agentic/workflow.yaml', regular=True)
+                        if native_files is not None else reader._policy_blob(
+                            root, commit, '.agentic/workflow.yaml')) or b''),
+                    instructions_sha256=sha256((native_files('PROJECT_INSTRUCTIONS.md', regular=True)
+                        if native_files is not None else reader._policy_blob(
+                            root, commit, 'PROJECT_INSTRUCTIONS.md')) or b''))
+            unchanged = (_native_default_commit(reader, root, ref) == (ref, commit) if native_reader else
+                reader._default_ref(root)[0] == ref and reader._git(
+                    root, 'rev-parse', '--verify', ref + '^{commit}').decode('ascii').strip() == commit)
+            _require(unchanged
                 and reader._origin_url(root) == origin,
                 'POLICY_CHANGED')
             observed = True

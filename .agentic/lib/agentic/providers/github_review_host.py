@@ -608,13 +608,23 @@ class HostDriver:
             observation, admission, role, run_id)
         return admission
 
+    def _disabled_observation_path(self, run_id):
+        """Keep legacy run identities out of the receipt's filesystem key."""
+        try:
+            key = self._controller_run_id(run_id)
+        except ValidationError:
+            # Disabled standards cannot impose the enabled receipt's UUID
+            # contract on callers. Preserve the identity in the record, using
+            # a separate bounded namespace for its storage path.
+            key = 'legacy-' + sha256(canonical(run_id))
+        return 'standards-admissions/' + key + '.json'
+
     def _retain_disabled_observation(self, run_id, role, observation):
         """Keep legacy receipts bound across host restarts, outside their bytes."""
-        self._controller_run_id(run_id)
+        path = self._disabled_observation_path(run_id)
         raw = canonical(dict(role=role, run_id=run_id,
             observation=json.loads(observation.evidence_json)))
         with Tree(self.state, create=True) as tree:
-            path = 'standards-admissions/' + run_id + '.json'
             if tree.entry_identity(path) is None:
                 tree.write_exclusive(path, raw)
             else:
@@ -629,8 +639,7 @@ class HostDriver:
         identity = dict(host='https://github.com', repository=self.c.get('repository'),
             repository_id=self.c.get('repository_id'), base_branch=self.c.get('base_branch'))
         if retained is None:
-            self._controller_run_id(run_id)
-            path = self.state / 'standards-admissions' / (run_id + '.json')
+            path = self.state / self._disabled_observation_path(run_id)
             if path.parent.is_dir():
                 with Tree(path.parent) as tree:
                     if tree.entry_identity(path.name) is not None:

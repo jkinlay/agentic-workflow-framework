@@ -20,6 +20,7 @@ from agentic import ValidationError, gates, review_loop
 from agentic.canonical import canonical, candidate_id, fingerprint, sha256
 from agentic.safeio import Tree
 from test_awf314_standards_review import fixture, unreadable_policy, RUN, TIME, PATHS
+from test_awf314_review_loop_schemas import CANDIDATE, record
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -1870,6 +1871,355 @@ class HostDeliveryTests(unittest.TestCase):
             value, native = measure(lambda: accepted_enabled(unsupported, disabled))
         self.assertFalse(value)
         self.assertGreater(native, 0)
+
+
+class DisabledRunIdTests(unittest.TestCase):
+    def setUp(self):
+        self.fixture = HostDeliveryTests(methodName='runTest')
+        self.fixture.setUp()
+        self.addCleanup(self.fixture.doCleanups)
+
+    def test_disabled_legacy_run_ids_preserve_result_prompt_and_input_bytes(self):
+        old = self.fixture.baseline('host')['HostDriver']
+        for role in ('amendment', 'critic', 'specialist'):
+            for run_id in ('critic-run', 'nested/run', 'spaced run', 'review-\u03bb',
+                           '00000000-0000-0000-0000-000000000000',
+                           '12345678-ABCD-4234-9234-123456789ABC'):
+                with self.subTest(role=role, run_id=run_id):
+                    driver, baseline = self.fixture.driver(), self.fixture.driver(old)
+                    baseline.state = driver.state
+                    captures, inputs, results = [], [], []
+                    kind = 'worker' if role == 'amendment' else 'critic'
+
+                    def launch(cli_role, run, args, prompt, **kwargs):
+                        captures.append(canonical(dict(role=cli_role, args=args,
+                            prompt=prompt, kwargs=kwargs)))
+                        inputs.append((run / 'input.json').read_bytes())
+                        value = record(kind)
+                        return 'session', {}, canonical(value), value
+
+                    for item in (baseline, driver):
+                        item._launch_agent = launch
+                        mkdir, exists = Path.mkdir, Path.exists
+                        run_root = driver.state / 'runs' / run_id
+                        with unreadable_policy(), patch.object(Path, 'mkdir',
+                                lambda path, *args, **kwargs: mkdir(path, parents=True, exist_ok=True)), \
+                                patch.object(Path, 'exists', lambda path:
+                                    False if path == run_root else exists(path)):
+                            results.append(item.agent('worker' if role == 'amendment' else role,
+                                    CANDIDATE, [], run_id, PATHS))
+                    self.assertEqual(canonical(results[0]), canonical(results[1]))
+                    self.assertEqual(captures[0], captures[1])
+                    self.assertEqual(inputs[0], inputs[1])
+                    restarted = self.fixture.driver()
+                    restarted.c = deepcopy(driver.c)
+                    restarted.state = driver.state
+                    with unreadable_policy():
+                        self.assertEqual(restarted.standards_evidence(run_id, role), {})
+
+    def test_disabled_legacy_run_id_restart_still_refuses_policy_drift(self):
+        driver = self.fixture.driver()
+        run_id = 'critic-run'
+        with unreadable_policy():
+            self.assertIsNone(driver._standards_admission('critic', run_id, CANDIDATE, PATHS))
+        restarted = self.fixture.driver()
+        restarted.c, restarted.state = deepcopy(driver.c), driver.state
+        with patch('agentic.coding_standards_host.accepted_enabled', return_value=True), \
+                self.assertRaisesRegex(ValidationError, 'CODING_STANDARDS_POLICY_CHANGED'):
+            restarted.standards_evidence(run_id, 'critic')
+
+    def test_enabled_legacy_run_id_is_named_refusal_before_launch(self):
+        driver = self.fixture.enabled_driver()
+        launches = []
+        driver._launch_agent = lambda *args, **kwargs: launches.append(args)
+        with self.fixture.resolved(), self.assertRaisesRegex(
+                ValidationError, 'CODING_STANDARDS_[A-Z_]+'):
+            driver.agent('critic', CANDIDATE, [], 'critic-run', PATHS)
+        self.assertEqual(launches, [])
+        self.assertEqual(self.fixture.events, [])
+
+
+class NativePolicyFilesTests(unittest.TestCase):
+    def test_native_policy_sizes_are_checked_before_reading_payload(self):
+        from agentic.coding_standards_host import _native_policy_files
+        from agentic import shared_owner_policy as reader
+        from test_awf314_coding_standards_policy import ReaderTests, WORKFLOW
+        repository = ReaderTests(methodName='runTest')
+        repository.setUp()
+        self.addCleanup(repository.doCleanups)
+        repository.write(WORKFLOW, b'x' * (reader._settings.MAX_BYTES + 1))
+        repository.commit()
+        commit = repository.run_git(repository.root, 'rev-parse', 'HEAD').decode()
+        with patch('agentic.coding_standards_host._native_blob_batch',
+                side_effect=AssertionError('payload read before size refusal')) as payload:
+            with self.assertRaisesRegex(ValidationError, 'CODING_STANDARDS_POLICY_CHANGED'):
+                _native_policy_files(reader, repository.root, commit)(WORKFLOW, regular=True)
+        self.assertEqual(payload.call_count, 0)
+
+    def test_unavailable_secondary_blob_cannot_hide_readable_enrollment(self):
+        from agentic.coding_standards_host import accepted_enabled
+        from agentic import shared_owner_policy as reader
+        from test_awf314_coding_standards_policy import ReaderTests, CONFIG, WORKFLOW, STANDARD
+        repository = ReaderTests(methodName='runTest')
+        repository.setUp()
+        self.addCleanup(repository.doCleanups)
+        repository.write(WORKFLOW, b'x' * (reader._settings.MAX_BYTES + 1))
+        for setting in (STANDARD, None):
+            repository.value['coding_standards_file'] = setting
+            repository.write(CONFIG, canonical(repository.value))
+            repository.commit()
+            identity = repository.value['github']
+            with self.subTest(setting=setting), unreadable_policy():
+                self.assertEqual(accepted_enabled(repository.root, {}, repository_identity=identity), setting is not None)
+                with self.assertRaisesRegex(ValidationError, 'CODING_STANDARDS_POLICY_CHANGED'):
+                    accepted_enabled(repository.root, {}, repository_identity=identity, observation={})
+
+    def absence_probe(self, changed):
+        from agentic.coding_standards_host import _definitely_no_symbolic_origin_head
+        root = ROOT / 'unobserved-probe-fixture'
+        config = root / '.git/config'
+        data = b'[core]\n bare = false\n'
+        values = dict(st_mode=0o100644, st_dev=1, st_ino=2, st_nlink=1,
+            st_uid=3, st_gid=4, st_size=len(data), st_mtime_ns=5, st_ctime_ns=6,
+            st_atime=7, st_atime_ns=7000000000, st_file_attributes=0, st_reparse_tag=0)
+        before, after = types.SimpleNamespace(**values), types.SimpleNamespace(**dict(values, **changed))
+        read = []
+        def info(path, *args, **kwargs):
+            if path == config:
+                return after if read else before
+            return types.SimpleNamespace(st_mode=0o40755, st_file_attributes=0)
+        def content(path):
+            self.assertEqual(path, config)
+            read.append(True)
+            return data
+        with patch.object(Path, 'lstat', info), patch.object(Path, 'stat', info), \
+                patch.object(Path, 'read_bytes', content), \
+                patch('os.path.lexists', side_effect=lambda path: Path(path) == config):
+            return _definitely_no_symbolic_origin_head(root)
+
+    def test_unobserved_probe_ignores_only_read_access_time(self):
+        self.assertTrue(self.absence_probe(dict(st_atime=9, st_atime_ns=9000000000)))
+
+    def test_unobserved_probe_retains_identity_and_nanosecond_mutation_checks(self):
+        for name, value in dict(st_dev=2, st_ino=3, st_mode=0o120644, st_nlink=2,
+                st_uid=4, st_gid=5, st_size=1, st_mtime_ns=6, st_ctime_ns=7,
+                st_file_attributes=0x400, st_reparse_tag=1).items():
+            with self.subTest(field=name):
+                self.assertFalse(self.absence_probe({name: value}))
+
+    def test_policy_config_json_subset_matches_strict_yaml(self):
+        from agentic.coding_standards_host import _policy_config
+        from agentic.canonical import load_yaml
+        values = [None, True, False, 0, -123, 2**53-1, 'quoted " slash /',
+            '\u03bb', '\U0001f680', '\x85', '\u2028', '\u2029', '\x7f', '\t']
+        documents = [json.dumps({'value': value}, ensure_ascii=ascii_only).encode('utf-8')
+            for value in values for ascii_only in (True, False)]
+        documents += [b'{"value":1e2}', b'{"value":1.5}', b'{"value":9007199254740992}',
+            b'{"a":1,"a":2}', b'{"a":1,\t"b":2}', b'{"value":"\\ud800"}',
+            b'value: yes\n', b'value: &alias [one]\nother: *alias\n', b'']
+        for raw in documents:
+            with self.subTest(raw=raw):
+                try:
+                    expected = load_yaml(raw)
+                except ValidationError:
+                    with self.assertRaises(ValidationError):
+                        _policy_config(raw)
+                else:
+                    self.assertEqual(canonical(_policy_config(raw)), canonical(expected))
+
+    def test_json_policy_config_uses_the_existing_strict_json_loader(self):
+        from agentic.coding_standards_host import _policy_config
+        value = {'project': {'id': 'fixture'}, 'coding_standards_file': None}
+        with patch('agentic.coding_standards_host.load_yaml', side_effect=AssertionError('YAML loader')):
+            self.assertEqual(_policy_config(canonical(value)), value)
+
+    def test_native_default_commit_matches_git_for_packed_indirect_and_tag_refs(self):
+        from agentic.coding_standards_host import _native_default_commit
+        from agentic import shared_owner_policy as reader
+        from test_awf314_coding_standards_policy import ReaderTests, REF
+        repository = ReaderTests(methodName='runTest')
+        repository.setUp()
+        self.addCleanup(repository.doCleanups)
+        root = repository.root
+        def compare(hint=REF):
+            with reader.independent_policy_read(root):
+                ref, _ = reader._default_ref(root)
+                commit = (reader._git(root, 'rev-parse', '--verify', ref + '^{commit}').decode().strip()
+                    if ref is not None else None)
+                self.assertEqual(_native_default_commit(reader, root, hint), (ref, commit))
+        compare()
+        repository.run_git(root, 'pack-refs', '--all')
+        compare()
+        alias = 'refs/remotes/origin/alias'
+        repository.run_git(root, 'symbolic-ref', alias, REF)
+        repository.run_git(root, 'symbolic-ref', 'refs/remotes/origin/HEAD', alias)
+        compare()
+        compare(alias)
+        repository.run_git(root, 'symbolic-ref', 'refs/remotes/origin/HEAD', REF)
+        repository.run_git(root, 'tag', '-am', 'Fixture', 'metadata-tag', 'HEAD')
+        tag = repository.run_git(root, 'rev-parse', 'metadata-tag').decode()
+        repository.run_git(root, 'update-ref', REF, tag)
+        compare()
+        commit = repository.run_git(root, 'rev-parse', 'HEAD').decode()
+        repository.run_git(root, 'update-ref', '--no-deref', 'refs/remotes/origin/HEAD', commit)
+        compare()
+
+    def test_native_tracking_ref_validation_matches_git_and_is_fresh(self):
+        from agentic.coding_standards_host import _native_default_ref
+        names = ('main', 'release/1.2', 'team@work', 'topic+ci', 'a./b', 'a.LOCK/b',
+            'review-\u03bb', '@', '-topic', 'a..b', 'a/.b', 'a.lock/b', 'a/b.lock',
+            'a/b.', 'a//b', 'a@{b', 'a~1', 'a^', 'a?b', 'a[b', 'a*b', 'a:b',
+            'a\\b', 'space name', 'a\tb', 'a\x7fb', 'a\rb', 'a\nb', 'a/')
+        value = [b'']
+        reader = types.SimpleNamespace(_git=lambda *args, **kwargs: value[0])
+        for name in names:
+            ref = 'refs/remotes/origin/' + name
+            expected = subprocess.run(['git', 'check-ref-format', ref],
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30).returncode == 0
+            value[0] = ref.encode('utf-8') + b'\n'
+            with self.subTest(ref=ref):
+                try:
+                    observed, _ = _native_default_ref(reader, ROOT)
+                except ValidationError:
+                    self.assertFalse(expected)
+                else:
+                    self.assertTrue(expected)
+                    self.assertEqual(observed, ref)
+        value[0] = b'refs/remotes/origin/another\n'
+        self.assertEqual(_native_default_ref(reader, ROOT)[0], 'refs/remotes/origin/another')
+
+    def reader(self, files, *, algorithm='sha1', modes=None):
+        objects, calls = {}, []
+        modes = modes or {}
+        def git(root, *args, **options):
+            calls.append(args)
+            if args[:2] == ('ls-tree', '-z'):
+                entries = []
+                for path, raw in files.items():
+                    header = b'blob ' + str(len(raw)).encode('ascii') + b'\0'
+                    object_id = hashlib.new(algorithm, header + raw).hexdigest()
+                    objects[object_id] = path
+                    entries.append((modes.get(path, '100644') + ' blob ' + object_id
+                        + ' ' + str(len(raw)) + '\t' + path).encode('ascii') + b'\0')
+                return b''.join(entries)
+            raise AssertionError('Unexpected policy read: ' + repr(args))
+        def batch(root, object_ids, maximum):
+            calls.append(('cat-file', '--batch'))
+            return b''.join(oid + b' blob ' + str(len(files[objects[oid.decode('ascii')]])).encode('ascii')
+                + b'\n' + files[objects[oid.decode('ascii')]] + b'\n' for oid in object_ids)
+        replacement = patch('agentic.coding_standards_host._native_blob_batch', side_effect=batch)
+        replacement.start()
+        self.addCleanup(replacement.stop)
+        return types.SimpleNamespace(_git=git,
+            _settings=types.SimpleNamespace(MAX_BYTES=64)), calls
+
+    def test_native_policy_snapshot_reads_each_file_without_size_subprocesses(self):
+        from agentic.coding_standards_host import _native_policy_files
+        files = {'.agentic/PROJECT_CONFIG.yaml': b'{"version":3}',
+                 '.agentic/workflow.yaml': b'version: 3\n',
+                 'PROJECT_INSTRUCTIONS.md': b'Review all changes.\n'}
+        reader, calls = self.reader(files)
+        read = _native_policy_files(reader, ROOT, 'a'*40)
+        self.assertEqual({path: read(path, regular=True) for path in files}, files)
+        self.assertEqual(sum(args[0] == 'ls-tree' for args in calls), 1)
+        self.assertEqual(sum(args == ('cat-file', '--batch') for args in calls), 1)
+        self.assertFalse(any(args[:2] == ('cat-file', '-s') for args in calls))
+
+    def test_native_blob_batch_rejects_malformed_frames(self):
+        from agentic.coding_standards_host import _native_policy_files
+        path = '.agentic/workflow.yaml'
+        reader, _ = self.reader({path: b'first'})
+        oid = hashlib.sha1(b'blob 5\0first').hexdigest().encode('ascii')
+        for raw in (oid+b' missing\n', oid+b' blob 5\nother\n',
+                oid+b' blob 0\n\n', oid+b' blob 65\n', oid+b' blob 5\nfirst',
+                oid+b' blob 5\nfirst\nextra', oid+b' tree 5\nfirst\n'):
+            with self.subTest(raw=raw), patch('agentic.coding_standards_host._native_blob_batch', return_value=raw):
+                with self.assertRaisesRegex(ValidationError, 'CODING_STANDARDS_POLICY_CHANGED'):
+                    _native_policy_files(reader, ROOT, 'a'*40)(path)
+
+    def test_batch_input_is_limited_to_three_raw_object_queries(self):
+        from agentic.coding_standards_host import _native_blob_batch
+        for identities in ([b'HEAD'], [b'a'*40]*4, [], [b'a'*40+b'\n'], ['a'*40]):
+            with self.subTest(identities=identities), patch('agentic.git_isolation.native_git_executable',
+                    side_effect=AssertionError('must refuse before lookup')):
+                with self.assertRaisesRegex(ValidationError, 'bounded raw blob identities'):
+                    _native_blob_batch(ROOT, identities, 64)
+
+    def test_native_raw_reads_resolve_each_executable_and_keep_fixed_isolation(self):
+        from agentic.coding_standards_host import _native_policy_read
+        from agentic.git_isolation import _POLICY_READ
+        def native(root):
+            self.assertIn(root, _POLICY_READ.get())
+            return 'native-git'
+        with patch('agentic.git_isolation.native_git_executable', side_effect=native) as resolve, \
+                patch('agentic.coding_standards_git.subprocess.run',
+                    return_value=types.SimpleNamespace(returncode=0, stdout=b'fixture')) as launch, \
+                patch('agentic.child_process.configured_child_env_strip_extra',
+                    side_effect=AssertionError('proposal environment policy')), \
+                patch.dict(os.environ, dict(GH_TOKEN='fixture-secret', GIT_CONFIG_COUNT='99')):
+            for _ in range(2):
+                self.assertEqual(_native_policy_read(ROOT, object_ids=[b'a'*40], maximum=64), b'fixture')
+        self.assertEqual(resolve.call_count, 2)
+        for call in launch.call_args_list:
+            args, options = call.args[0], call.kwargs
+            self.assertEqual(args[-2:], ['cat-file', '--batch'])
+            self.assertIn('--no-replace-objects', args)
+            self.assertIn('safe.directory=' + ROOT.resolve().as_posix(), args)
+            self.assertEqual(options['input'], b'a'*40+b'\n')
+            self.assertFalse(options['shell'])
+            self.assertEqual(options['timeout'], 30)
+            self.assertNotIn('GH_TOKEN', options['env'])
+            self.assertEqual(options['env']['GIT_CONFIG_COUNT'], '0')
+            self.assertEqual(options['env']['GIT_ALLOW_PROTOCOL'], '')
+            self.assertEqual(options['env']['GIT_NO_LAZY_FETCH'], '1')
+
+    def test_native_raw_read_bounds_and_process_errors_refuse(self):
+        from agentic.coding_standards_host import _native_policy_read
+        for result in (types.SimpleNamespace(returncode=1, stdout=b''),
+                types.SimpleNamespace(returncode=0, stdout=b'x'*65),
+                subprocess.TimeoutExpired('native-git', 30), OSError('unavailable')):
+            with self.subTest(result=result), patch('agentic.git_isolation.native_git_executable',
+                    return_value='native-git'), patch('agentic.coding_standards_git.subprocess.run') as launch:
+                if isinstance(result, Exception):
+                    launch.side_effect = result
+                else:
+                    launch.return_value = result
+                with self.assertRaisesRegex(ValidationError, 'CODING_STANDARDS_POLICY_CHANGED'):
+                    _native_policy_read(ROOT, object_ids=[b'a'*40], maximum=64)
+
+    def test_same_length_object_replacement_is_refused_and_new_observation_is_fresh(self):
+        from agentic.coding_standards_host import _native_policy_files
+        path = '.agentic/PROJECT_CONFIG.yaml'
+        files = {path: b'first'}
+        reader, _ = self.reader(files)
+        read = _native_policy_files(reader, ROOT, 'a'*40)
+        self.assertEqual(read(path), b'first')
+        files[path] = b'other'
+        with self.assertRaisesRegex(ValidationError, 'CODING_STANDARDS_POLICY_CHANGED'):
+            read(path)
+        self.assertEqual(_native_policy_files(reader, ROOT, 'b'*40)(path), b'other')
+
+    def test_native_policy_files_keep_regular_file_and_size_boundaries(self):
+        from agentic.coding_standards_host import _native_policy_files
+        path = '.agentic/workflow.yaml'
+        for raw, mode in ((b'workflow', '100755'), (b'', '100644'), (b'x'*65, '100644')):
+            with self.subTest(raw=raw, mode=mode):
+                reader, _ = self.reader({path: raw}, modes={path: mode})
+                read = _native_policy_files(reader, ROOT, 'a'*40)
+                self.assertIsNone(read('PROJECT_INSTRUCTIONS.md', regular=True))
+                with self.assertRaisesRegex(ValidationError, 'CODING_STANDARDS_POLICY_CHANGED'):
+                    read(path, regular=True)
+
+    def test_native_policy_snapshot_validates_sha256_object_identity(self):
+        from agentic.coding_standards_host import _native_policy_files
+        path = '.agentic/PROJECT_CONFIG.yaml'
+        files = {path: b'first'}
+        reader, _ = self.reader(files, algorithm='sha256')
+        read = _native_policy_files(reader, ROOT, 'a'*64)
+        self.assertEqual(read(path), b'first')
+        files[path] = b'other'
+        with self.assertRaisesRegex(ValidationError, 'CODING_STANDARDS_POLICY_CHANGED'):
+            read(path)
 
 
 if __name__ == '__main__':
