@@ -561,6 +561,19 @@ def generate(output_root, source_root=ROOT):
     state = {"ticket": "EX-1", "awf_state": "MERGED", "pr_number": 7, "head_sha": "b" * 40, "base_sha": "c" * 40, "tree_sha": "e" * 40, "risk_tier": 2}
     (output_root / ".agentic/examples/digest-jira.md").write_text(render(state, audience="jira", gate=gate, findings=[finding],
         validation=bundle["worker"]["validation"], ci=bundle["ci"]["checks"], reviewer={"engine": "codex", "run_id": "r-1"}), encoding="utf-8", newline="\n")
+    from agentic.references import evidence_digest
+    content = b"Illustrative evidence; no external test was executed.\n"
+    digest = evidence_digest(content)
+    citation = dict(system="evidence", identity={"uri": "urn:awf:evidence:example"},
+        revision={"sha256": digest}, digest_sha256=digest, retrieved_at=NOW,
+        observer="example-observer", provisional=False, execution_authority=False)
+    referenced_state = dict(state, references=[citation], execution_authority=False)
+    write(output_root / ".agentic/examples/comment-digest-input.json", referenced_state)
+    def example_reader(item):
+        return dict(identity=item["identity"], revision=item["revision"], content=content)
+    (output_root / ".agentic/examples/digest-jira-references.md").write_text(
+        render(referenced_state, audience="jira", reference_reader=example_reader),
+        encoding="utf-8", newline="\n")
     (output_root / ".agentic/examples/evidence.txt").write_text("Illustrative evidence; no external test was executed.\n", encoding="utf-8", newline="\n")
     for name, schema in schemas.items():
         # Dedicated configuration and operating surfaces own these forms;

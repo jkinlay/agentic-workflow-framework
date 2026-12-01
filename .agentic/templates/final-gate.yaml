@@ -226,6 +226,30 @@
       ],
       "execution_authority": false,
       "shared_owner_controller_actor_id": "UNFILLED"
-    }
+    },
+    "references": [
+      {
+        "system": "jira",
+        "identity": {
+          "namespace": "UNFILLED",
+          "key": "UNFILLED"
+        },
+        "revision": {
+          "id": "UNFILLED",
+          "field_set": [
+            "objective"
+          ]
+        },
+        "digest_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+        "retrieved_at": "1970-01-01T00:00:00Z",
+        "observer": "UNFILLED",
+        "provisional": false,
+        "execution_authority": false,
+        "adopted_key": {
+          "namespace": "UNFILLED",
+          "key": "UNFILLED"
+        }
+      }
+    ]
   }
 }

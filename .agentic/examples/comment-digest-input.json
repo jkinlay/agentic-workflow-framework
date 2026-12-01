@@ -1,0 +1,26 @@
+{
+  "ticket": "EX-1",
+  "awf_state": "MERGED",
+  "pr_number": 7,
+  "head_sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "base_sha": "cccccccccccccccccccccccccccccccccccccccc",
+  "tree_sha": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+  "risk_tier": 2,
+  "references": [
+    {
+      "system": "evidence",
+      "identity": {
+        "uri": "urn:awf:evidence:example"
+      },
+      "revision": {
+        "sha256": "9701f32841a7f0e2a6c9496384a68061f61e01478768582917df9c7612f53e21"
+      },
+      "digest_sha256": "9701f32841a7f0e2a6c9496384a68061f61e01478768582917df9c7612f53e21",
+      "retrieved_at": "2026-09-09T12:00:00Z",
+      "observer": "example-observer",
+      "provisional": false,
+      "execution_authority": false
+    }
+  ],
+  "execution_authority": false
+}

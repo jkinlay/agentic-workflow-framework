@@ -178,10 +178,12 @@ def validate_relationship(record, repository):
     return "rebase"
 
 
-def validate_closeout(record, repository, contracts=None):
+def validate_closeout(record, repository, contracts=None, *, reference_reader=None):
     """Resolve commit -> tree -> path/blob -> content digest; fail closed on any gap."""
     if contracts is not None:
         contracts.validate("closeout-record", record)
+    from .references import require_record_references
+    require_record_references("closeout-record", record, reference_reader)
     repository = Path(repository)
     report = {"record_id": record["record_id"], "pr_number": record["pr_number"], "checked": [], "working_tree_read": False}
     for field in ("reviewed_head_sha", "base_sha", "merge_commit_sha"):
@@ -222,8 +224,10 @@ def validate_closeout(record, repository, contracts=None):
     return report
 
 
-def render_markdown(record):
+def render_markdown(record, *, reference_reader=None):
     """Derived rendering for humans; never parsed back."""
+    from .references import citation_lines, require_record_references
+    require_record_references("closeout-record", record, reference_reader)
     lines = [f"# Closeout PR #{record['pr_number']}", "",
              f"Reviewed head: `{record['reviewed_head_sha']}`", f"Base: `{record['base_sha']}`",
              f"Merge commit: `{record['merge_commit_sha']}` (tree `{record['merge_tree_sha']}`)", "",
@@ -232,6 +236,8 @@ def render_markdown(record):
     lines += ["", f"Gate record: `{record['gate_record_id']}`; reviews: " + ", ".join(f"`{r}`" for r in record["review_record_ids"])
               + (f"; Jira transition: `{record['jira_transition_record_id']}`" if record["jira_transition_record_id"] else "; Jira transition: none"),
               "", "Derived from the validated closeout-record; this rendering is not an input to validation."]
+    if "references" in record:
+        lines += ["", *citation_lines(record)]
     return "\n".join(lines) + "\n"
 
 
@@ -504,7 +510,7 @@ def require_jira_reconciliation_before_counts(
         project_config_selector=None, project_config_observer_registry=None,
         closeout_selector=None, closeout_observer_registry=None,
         jira_reconciliation_selector=None, jira_observer_registry=None, now=None,
-        jira_owner_closure_scope=None):
+        jira_owner_closure_scope=None, reference_reader=None):
     """Gate post-merge counts on the controller's observed Jira reconciliation.
 
     This is deliberately a pure hook: it neither writes Jira nor increments a
@@ -532,6 +538,8 @@ def require_jira_reconciliation_before_counts(
     from .shared_owner_policy import _refuse_hidden_opt_out
     _refuse_hidden_opt_out(project_config, repository)
     contracts.validate("closeout-record", closeout_record)
+    from .references import require_record_references
+    require_record_references("closeout-record", closeout_record, reference_reader)
     if (not isinstance(closeout_selector, dict) or
             set(closeout_selector) != {"producer_id"} or
             closeout_selector["producer_id"] != closeout_record["producer_id"]):
@@ -577,7 +585,8 @@ def require_jira_reconciliation_before_counts(
     merge_observed_at = closeout_observed["merge_observed_at"]
     if timestamp(merge_observed_at) > timestamp(closeout_record["created_at"]):
         raise ValidationError("closeout record predates its authenticated merge observation")
-    closeout_validation = validate_closeout(closeout_record, repository, contracts)
+    closeout_validation = validate_closeout(closeout_record, repository, contracts,
+        **({"reference_reader": reference_reader} if "references" in closeout_record else {}))
     jira = project_config["jira"]
     jira_enabled = jira["enabled"]
     if not isinstance(jira_enabled, bool):
