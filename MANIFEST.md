@@ -187,7 +187,7 @@ The machine manifest excludes itself and this human-readable file to avoid recur
 | `.agentic/lib/agentic/reporting/usage_assignee.py` | `334c2bfd758feb70eaf8b7737c28aaa4473f9fd7ff0b29a10632ff311626e8fa` |
 | `.agentic/lib/agentic/reporting/usage_contracts.py` | `c105bb1dd41c897cda44acb4d3a80fd930cd42f2fca00ee45219ccae0f6b0f4c` |
 | `.agentic/lib/agentic/reporting/usage_creation.py` | `ad1d17c25abb79d50131c734b5cc70c436e2d9777fbec82935626aca238b2e94` |
-| `.agentic/lib/agentic/reporting/usage_entry.py` | `82975bdf08fd9848a13cdffdab842f26034ba1d877ac3d9292b068cb1b63a69c` |
+| `.agentic/lib/agentic/reporting/usage_entry.py` | `9725a226aa23d2e67d1b1dfdac61855efcf2360aadf9d641c87998af1beb6dbc` |
 | `.agentic/lib/agentic/reporting/usage_factory.py` | `bce0225e3bc5c66012b0ed06dffec88880a932cf2d36d567d5f3533a02e6bc4e` |
 | `.agentic/lib/agentic/reporting/usage_forecast.py` | `cd6bf4fefea1a30533b5ba3b3d0fdbac0dc66af92a6ad5873d6cc0e834a99f12` |
 | `.agentic/lib/agentic/reporting/usage_live.py` | `c61df1dc59a0e489f6bed55eacd3189292c5d7d055ef96a241f94e8928d10eeb` |
@@ -531,6 +531,7 @@ The machine manifest excludes itself and this human-readable file to avoid recur
 | `.agentic/tests/test_awf316_live_wiring.py` | `af0a078172a1b25ffb10b79aff4739fd2957d278b320eda5f0ee34d5f431c9d1` |
 | `.agentic/tests/test_awf316_on_demand.py` | `477f3f3ad80f192c3b53f755c2e32067d8d9d03d971a344f17653c37d45a07ff` |
 | `.agentic/tests/test_awf316_report_entry.py` | `8fd3587325ca689fdc6863527dfe96d7838d9eb53a467f43c73f4183265be98a` |
+| `.agentic/tests/test_awf316_token_report_wording.py` | `5952ed1b7a69d4772aeebde5627c4aa7f0abe08e65ce2baba141851bb52dd357` |
 | `.agentic/tests/test_awf316_usage_metadata.py` | `233f6c55dbc6dac85f8e040258a7c32228779c08f36274de97950be11aecaacf` |
 | `.agentic/tests/test_awf316_usage_reports.py` | `d9e2620bbc23092472202146861b4a6d70498badb3b1c20415e65c7667e8715d` |
 | `.agentic/tests/test_awf316_w8.py` | `c8b84b8af73e2f71e7351da459cf1c913fd0873310d87742158d3dbb92eb08fb` |
