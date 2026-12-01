@@ -32,6 +32,55 @@ def identity(family='synthetic-family', kind='MODEL'):
 
 
 class SpecificationReviewTests(unittest.TestCase):
+    def test_member_link_reproductions_and_controls_in_check_and_validate_review(self):
+        original = self.spec.decode()
+        before, rest = original.split('```awf-spec-json\n', 1)
+        payload, after = rest.split('\n```', 1)
+        doc = json.loads(payload)
+        doc['members'].append('notes.md')
+        linked = (before + '```awf-spec-json\n' + json.dumps(doc, indent=2) +
+                  '\n```' + after + '\n[notes](notes.md#notes)\n')
+        bad = '[details](missing.md) [details][undefined] see REQ-999'
+        cases = (
+            ('inline-broken', '[details](missing.md)', '', True),
+            ('reference-broken', '[details][missing]\n[missing]: missing.md', '', True),
+            ('identifier-undeclared', 'see REQ-999 for details', '', True),
+            ('member-valid', '[details](specification.md#section-2) see REQ-001', '', False),
+            ('member-code-span', f'`{bad}`', '', False),
+            ('member-code-fence', f'```text\n{bad}\n```', '', False),
+            ('prose-broken-control', '', '\n[details](missing.md)\n', True),
+        )
+        cli = [sys.executable, '-B', str(ROOT / '.agentic/scripts/check_specification.py')]
+        common = ['--root', str(self.root), '--spec', 'specification.md']
+        for name, content, suffix, broken in cases:
+            with self.subTest(probe=name):
+                (self.root / 'notes.md').write_text(
+                    '<a id="notes"></a>\n' + content + '\n', encoding='utf-8', newline='\n')
+                self.spec = (linked + suffix).encode('utf-8')
+                (self.root / 'specification.md').write_bytes(self.spec)
+                checked = subprocess.run(cli + ['check', *common], capture_output=True, timeout=30)
+                self.mechanical = json.loads(checked.stdout)
+                with self.subTest(command='check'):
+                    self.assertEqual(1 if broken else 0, checked.returncode, self.mechanical)
+                    self.assertFalse(self.mechanical['execution_authority'])
+                    check = next(c for c in self.mechanical['checks'] if c['id'] == 'SC-LINKS')
+                    self.assertEqual('FAIL' if broken else 'PASS', check['status'])
+                    self.assertEqual(broken, any(s['check_id'] == 'SC-LINKS'
+                                                for s in self.mechanical['finding_seeds']))
+                    if broken and not suffix:
+                        self.assertTrue(any(p.startswith('notes.md/') for p in check['locations']))
+                self.record = self.make_record()
+                self.run_review()
+                validated = subprocess.run(cli + ['validate-review', *common,
+                    '--mechanical', 'mechanical.json', '--review', 'review.json'],
+                    capture_output=True, timeout=30)
+                result = json.loads(validated.stdout)
+                self.assertEqual(2 if broken else 0, validated.returncode, result)
+                self.assertEqual('INVALID' if broken else 'PASS', result['status'])
+                self.assertFalse(result['execution_authority'])
+                if broken:
+                    self.assertIn('SR-MECHANICAL-SEEDS', result['errors'])
+
     def accepted_major(self):
         for mark in self.record['scorecard']:
             mark['mark'] = 9
