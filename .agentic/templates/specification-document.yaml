@@ -1,0 +1,82 @@
+{
+  "template_for": "specification-document",
+  "status": "UNFILLED",
+  "instructions": "Replace all draft values, extract record, then validate shape AND semantics. This wrapper cannot satisfy a runtime record schema.",
+  "record": {
+    "format": "awf-spec-1",
+    "id": "UNFILLED",
+    "version": "UNFILLED",
+    "members": [
+      "UNFILLED"
+    ],
+    "profile": {
+      "P-1": {
+        "enabled": false,
+        "reason": "UNFILLED"
+      },
+      "P-2": {
+        "enabled": false,
+        "reason": "UNFILLED"
+      },
+      "P-3": {
+        "enabled": false,
+        "reason": "UNFILLED"
+      },
+      "P-4": {
+        "enabled": false,
+        "reason": "UNFILLED"
+      },
+      "P-5": {
+        "enabled": false,
+        "reason": "UNFILLED"
+      }
+    },
+    "requirements": [
+      {
+        "anchor": "UNFILLED",
+        "id": "UNFILLED",
+        "statement": "UNFILLED",
+        "component": "UNFILLED",
+        "environment": "UNFILLED",
+        "technology": "UNFILLED"
+      }
+    ],
+    "components": [
+      {
+        "anchor": "UNFILLED",
+        "id": "UNFILLED",
+        "description": "UNFILLED"
+      }
+    ],
+    "tests": [
+      {
+        "anchor": "UNFILLED",
+        "id": "UNFILLED",
+        "environment": "UNFILLED",
+        "expectation": "UNFILLED"
+      }
+    ],
+    "work_items": [
+      {
+        "anchor": "UNFILLED",
+        "id": "UNFILLED",
+        "tier": 1,
+        "round_cap": 1,
+        "scope": [
+          "UNFILLED"
+        ],
+        "dependencies": [],
+        "estimate": "UNFILLED",
+        "uncertainty": null
+      }
+    ],
+    "traceability": [],
+    "glossary": [],
+    "schemas": [],
+    "examples": [],
+    "digests": [],
+    "external_versions": [],
+    "evidence": [],
+    "decisions": []
+  }
+}

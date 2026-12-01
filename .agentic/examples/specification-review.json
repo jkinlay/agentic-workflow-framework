@@ -1,0 +1,400 @@
+{
+  "format": "awf-spec-review-1",
+  "synthetic": true,
+  "document": {
+    "id": "SYNTHETIC-FORMATTER",
+    "version": "1",
+    "sha256": "985d9e64067f67edd4cca49d7c7bfefeedbaa64b3283c6777497f9ed45342fad"
+  },
+  "rubric_sha256": "1396c39e50dc4bce17f1a188a1afdcc9c719f22ffc9282da99bb0bc805b15132",
+  "policy_sha256": "a497418449f37f0e16fbfdcf2e9683fa6e0b6651c8d8c4005137ef9c9d44923b",
+  "declared_profile": {
+    "P-1": {
+      "enabled": false,
+      "reason": "inert synthetic text formatter"
+    },
+    "P-2": {
+      "enabled": false,
+      "reason": "inert synthetic text formatter"
+    },
+    "P-3": {
+      "enabled": false,
+      "reason": "inert synthetic text formatter"
+    },
+    "P-4": {
+      "enabled": false,
+      "reason": "inert synthetic text formatter"
+    },
+    "P-5": {
+      "enabled": false,
+      "reason": "inert synthetic text formatter"
+    }
+  },
+  "effective_profile": {
+    "P-1": {
+      "enabled": false,
+      "reason": "inert synthetic text formatter"
+    },
+    "P-2": {
+      "enabled": false,
+      "reason": "inert synthetic text formatter"
+    },
+    "P-3": {
+      "enabled": false,
+      "reason": "inert synthetic text formatter"
+    },
+    "P-4": {
+      "enabled": false,
+      "reason": "inert synthetic text formatter"
+    },
+    "P-5": {
+      "enabled": false,
+      "reason": "inert synthetic text formatter"
+    }
+  },
+  "overrides": [],
+  "mechanical": {
+    "format": "awf-spec-mechanical-1",
+    "status": "PASS",
+    "execution_authority": false,
+    "policy_identity": "CORE_CHECK_ONLY",
+    "checker": {
+      "id": "awf-spec-check-1",
+      "sha256": "5c702db95a9015e527d42b25c54b46640b48bb5c11440f8e5b37a810d8d1df67",
+      "document_schema_sha256": "a9c4b46d9713c13781b0d3ed571570b1fd19966a5a5fab446c09b28fcdc9dcbb",
+      "report_schema_sha256": "130bf55732b57d076a3aebac8b1d9d2fe85f0d53d552dc9316f19fe6e140c30e"
+    },
+    "inputs": [
+      {
+        "path": "specification.md",
+        "sha256": "985d9e64067f67edd4cca49d7c7bfefeedbaa64b3283c6777497f9ed45342fad",
+        "bytes": 4281
+      }
+    ],
+    "checks": [
+      {
+        "id": "SC-INPUT",
+        "status": "PASS",
+        "criterion": "C-04",
+        "locations": [],
+        "message": "mechanical invariant satisfied"
+      },
+      {
+        "id": "SC-FORMAT",
+        "status": "PASS",
+        "criterion": "C-04",
+        "locations": [],
+        "message": "mechanical invariant satisfied"
+      },
+      {
+        "id": "SC-IDS",
+        "status": "PASS",
+        "criterion": "C-11",
+        "locations": [],
+        "message": "mechanical invariant satisfied"
+      },
+      {
+        "id": "SC-TRACE",
+        "status": "PASS",
+        "criterion": "C-11",
+        "locations": [],
+        "message": "mechanical invariant satisfied"
+      },
+      {
+        "id": "SC-WORK",
+        "status": "PASS",
+        "criterion": "C-11",
+        "locations": [],
+        "message": "mechanical invariant satisfied"
+      },
+      {
+        "id": "SC-GLOSSARY",
+        "status": "PASS",
+        "criterion": "C-04",
+        "locations": [],
+        "message": "mechanical invariant satisfied"
+      },
+      {
+        "id": "SC-SCHEMAS",
+        "status": "PASS",
+        "criterion": "C-04",
+        "locations": [],
+        "message": "mechanical invariant satisfied"
+      },
+      {
+        "id": "SC-DIGESTS",
+        "status": "PASS",
+        "criterion": "C-04",
+        "locations": [],
+        "message": "mechanical invariant satisfied"
+      },
+      {
+        "id": "SC-LINKS",
+        "status": "PASS",
+        "criterion": "C-04",
+        "locations": [],
+        "message": "mechanical invariant satisfied"
+      },
+      {
+        "id": "SC-EXTERNAL",
+        "status": "PASS",
+        "criterion": "C-04",
+        "locations": [],
+        "message": "mechanical invariant satisfied"
+      }
+    ],
+    "finding_seeds": [],
+    "counts": {
+      "words": 458,
+      "longest_paragraph": 12,
+      "requirements": 1,
+      "tests": 1,
+      "work_items": 1,
+      "deferrals": {
+        "approved": 0,
+        "qualified": 0,
+        "applicable": 0,
+        "TBD": 0
+      }
+    },
+    "external_versions": []
+  },
+  "mechanical_sha256": "de6f20d16c068980a1b1b0d123f9ba58cc6009a0f88824a353718033b0a72aa0",
+  "author": {
+    "kind": "HUMAN",
+    "family": "UNKNOWN",
+    "model": "synthetic",
+    "session": "synthetic",
+    "run": "synthetic",
+    "effort": "UNKNOWN",
+    "tool_version": "UNKNOWN"
+  },
+  "round": 1,
+  "rounds": [
+    {
+      "round": 1,
+      "reviewer": {
+        "kind": "HUMAN",
+        "family": "UNKNOWN",
+        "model": "synthetic",
+        "session": "synthetic",
+        "run": "synthetic",
+        "effort": "UNKNOWN",
+        "tool_version": "UNKNOWN"
+      },
+      "evidence": [
+        "Synthetic illustration only; no review executed."
+      ]
+    }
+  ],
+  "coverage": [
+    {
+      "criterion": "C-01",
+      "status": "REVIEWED",
+      "reason": "Synthetic rubric coverage illustration."
+    },
+    {
+      "criterion": "C-02",
+      "status": "REVIEWED",
+      "reason": "Synthetic rubric coverage illustration."
+    },
+    {
+      "criterion": "C-03",
+      "status": "REVIEWED",
+      "reason": "Synthetic rubric coverage illustration."
+    },
+    {
+      "criterion": "C-04",
+      "status": "REVIEWED",
+      "reason": "Synthetic rubric coverage illustration."
+    },
+    {
+      "criterion": "C-05",
+      "status": "REVIEWED",
+      "reason": "Synthetic rubric coverage illustration."
+    },
+    {
+      "criterion": "C-06",
+      "status": "REVIEWED",
+      "reason": "Synthetic rubric coverage illustration."
+    },
+    {
+      "criterion": "C-07",
+      "status": "REVIEWED",
+      "reason": "Synthetic rubric coverage illustration."
+    },
+    {
+      "criterion": "C-08",
+      "status": "REVIEWED",
+      "reason": "Synthetic rubric coverage illustration."
+    },
+    {
+      "criterion": "C-09",
+      "status": "REVIEWED",
+      "reason": "Synthetic rubric coverage illustration."
+    },
+    {
+      "criterion": "C-10",
+      "status": "REVIEWED",
+      "reason": "Synthetic rubric coverage illustration."
+    },
+    {
+      "criterion": "C-11",
+      "status": "REVIEWED",
+      "reason": "Synthetic rubric coverage illustration."
+    },
+    {
+      "criterion": "C-12",
+      "status": "REVIEWED",
+      "reason": "Synthetic rubric coverage illustration."
+    },
+    {
+      "criterion": "A",
+      "status": "N/A",
+      "reason": "Declared profile is off."
+    },
+    {
+      "criterion": "B",
+      "status": "N/A",
+      "reason": "Declared profile is off."
+    },
+    {
+      "criterion": "C",
+      "status": "N/A",
+      "reason": "Declared profile is off."
+    },
+    {
+      "criterion": "D",
+      "status": "N/A",
+      "reason": "Declared profile is off."
+    },
+    {
+      "criterion": "E",
+      "status": "N/A",
+      "reason": "Declared profile is off."
+    }
+  ],
+  "findings": [
+    {
+      "id": "SF-001",
+      "criterion": "C-05",
+      "severity": "MINOR",
+      "status": "OPEN",
+      "location": "#scope",
+      "evidence": [
+        "Synthetic scope prose is terse."
+      ],
+      "raised": {
+        "document_sha256": "985d9e64067f67edd4cca49d7c7bfefeedbaa64b3283c6777497f9ed45342fad",
+        "location_sha256": "77f7faa25ac02cd19d8c8352827b8be5cb4a4589e9c72d18a9a0d23d77cf57a8"
+      },
+      "consequence": "A reader needs a local clarification.",
+      "closure_condition": "Expand the scope explanation.",
+      "resolution": null,
+      "seed_id": null,
+      "boundary_code": null
+    }
+  ],
+  "gate": "PASS",
+  "previous_record_sha256": null,
+  "scorecard": [
+    {
+      "criterion": "C-01",
+      "mark": 10,
+      "previous_mark": null,
+      "previous_reason": "FIRST_REVIEW",
+      "findings": [],
+      "rationale": "Synthetic coverage and clean checks."
+    },
+    {
+      "criterion": "C-02",
+      "mark": 10,
+      "previous_mark": null,
+      "previous_reason": "FIRST_REVIEW",
+      "findings": [],
+      "rationale": "Synthetic coverage and clean checks."
+    },
+    {
+      "criterion": "C-03",
+      "mark": 10,
+      "previous_mark": null,
+      "previous_reason": "FIRST_REVIEW",
+      "findings": [],
+      "rationale": "Synthetic coverage and clean checks."
+    },
+    {
+      "criterion": "C-04",
+      "mark": 10,
+      "previous_mark": null,
+      "previous_reason": "FIRST_REVIEW",
+      "findings": [],
+      "rationale": "Synthetic coverage and clean checks."
+    },
+    {
+      "criterion": "C-05",
+      "mark": 8,
+      "previous_mark": null,
+      "previous_reason": "FIRST_REVIEW",
+      "findings": [
+        "SF-001"
+      ],
+      "rationale": "Local clarification only."
+    },
+    {
+      "criterion": "C-06",
+      "mark": 10,
+      "previous_mark": null,
+      "previous_reason": "FIRST_REVIEW",
+      "findings": [],
+      "rationale": "Synthetic coverage and clean checks."
+    },
+    {
+      "criterion": "C-07",
+      "mark": 10,
+      "previous_mark": null,
+      "previous_reason": "FIRST_REVIEW",
+      "findings": [],
+      "rationale": "Synthetic coverage and clean checks."
+    },
+    {
+      "criterion": "C-08",
+      "mark": 10,
+      "previous_mark": null,
+      "previous_reason": "FIRST_REVIEW",
+      "findings": [],
+      "rationale": "Synthetic coverage and clean checks."
+    },
+    {
+      "criterion": "C-09",
+      "mark": 10,
+      "previous_mark": null,
+      "previous_reason": "FIRST_REVIEW",
+      "findings": [],
+      "rationale": "Synthetic coverage and clean checks."
+    },
+    {
+      "criterion": "C-10",
+      "mark": 10,
+      "previous_mark": null,
+      "previous_reason": "FIRST_REVIEW",
+      "findings": [],
+      "rationale": "Synthetic coverage and clean checks."
+    },
+    {
+      "criterion": "C-11",
+      "mark": 10,
+      "previous_mark": null,
+      "previous_reason": "FIRST_REVIEW",
+      "findings": [],
+      "rationale": "Synthetic coverage and clean checks."
+    },
+    {
+      "criterion": "C-12",
+      "mark": 10,
+      "previous_mark": null,
+      "previous_reason": "FIRST_REVIEW",
+      "findings": [],
+      "rationale": "Synthetic coverage and clean checks."
+    }
+  ]
+}

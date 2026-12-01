@@ -76,6 +76,9 @@ def verify_record(record, request, gate, config, contracts, now, *, accepted_pol
               if accepted_policy_root is not None else {})
     current_policy = validate_config(config, definition(), contracts,
                                      accepted_policy_root=accepted_policy_root)
+    if gate is None and isinstance(record, dict) and record.get('format') == 'awf-jira-plan-approval-2':
+        return _verify_plan_record(record, request, config, contracts, now,
+                                   accepted_policy_root, policy, current_policy)
     contracts.validate("owner-authorization", record)
     contracts.validate("authorization-request", request)
     contracts.validate("final-gate", gate)
@@ -101,17 +104,8 @@ def verify_record(record, request, gate, config, contracts, now, *, accepted_pol
         raise ValidationError("Expired or temporally invalid request")
     source = record["source"]
     evidence = _retained_authorization_policy(record, policy, source["actor_id"])
-    if source["actor_id"] not in config["merge_gate"]["trusted_owner_ids"]:
-        raise ValidationError("Untrusted numeric owner identity")
-    if source["repository_id"] != request["candidate"]["repository_id"] or source["pr_number"] != request["candidate"]["pr_number"]:
-        raise ValidationError("Comment came from a different repository or PR")
-    if source["created_at"] != source["updated_at"]:
-        raise ValidationError("Edited authorization comments are invalid; create a new request")
-    if timestamp(source["created_at"]) < timestamp(request["created_at"]):
-        raise ValidationError("Comment predates the single-use request")
-    fresh(source["updated_at"], now, config["merge_gate"]["authorization_ttl_seconds"])
-    if sha256(source["raw_body"].encode("utf-8")) != source["raw_body_sha256"]:
-        raise ValidationError("Authorization raw-body digest mismatch")
+    _verify_comment_source(source, config, request['candidate']['repository_id'],
+                           request['candidate']['pr_number'], request['created_at'], now)
     decision, fields = parse_text(source["raw_body"])
     if fields != request_fields(request) or decision != record["decision"]:
         raise ValidationError("Raw authorization and recorded fields disagree")
@@ -123,6 +117,72 @@ def verify_record(record, request, gate, config, contracts, now, *, accepted_pol
         raise ValidationError("Authorization uses a different project or superseded policy")
     return {"decision": decision, "record_consistent": True, "live_source_verified": False,
             "owner_quorum_verified": False, "execution_authority": False, **evidence}
+
+
+def _verify_comment_source(source, config, repository_id, number, requested_at, now):
+    """Shared immutable-comment identity, body and time checks for authorizations."""
+    if source["actor_id"] not in config["merge_gate"]["trusted_owner_ids"]:
+        raise ValidationError("Untrusted numeric owner identity")
+    if source["repository_id"] != repository_id or source["pr_number"] != number:
+        raise ValidationError("Comment came from a different repository or PR")
+    if source["created_at"] != source["updated_at"]:
+        raise ValidationError("Edited authorization comments are invalid; create a new request")
+    if timestamp(source["created_at"]) < timestamp(requested_at):
+        raise ValidationError("Comment predates the single-use request")
+    fresh(source["updated_at"], now, config["merge_gate"]["authorization_ttl_seconds"])
+    if sha256(source["raw_body"].encode("utf-8")) != source["raw_body_sha256"]:
+        raise ValidationError("Authorization raw-body digest mismatch")
+
+
+def render_plan_authorization(request):
+    unsigned = {key: value for key, value in request.items() if key != 'approval_text'}
+    return ('AWF1.2 AUTHORIZE_JIRA_PLAN action=' + request['action'] +
+            ' round=' + str(request['round']) + ' cap_reached=' + str(request['cap_reached']).lower() +
+            ' digest=' + fingerprint('jira-plan-authorization-request', unsigned))
+
+
+def _verify_plan_record(record, request, config, contracts, now, root, policy, current_policy):
+    """Plan-specific envelope; source checks are the merge verifier's own path."""
+    from jsonschema import Draft202012Validator
+    from .lifecycle import definition
+    from .policy import validate_config
+    from .shared_owner_policy import OWNER_EVIDENCE_FIELDS
+    if root is None:
+        raise ValidationError('Jira plan authorization requires accepted policy root')
+    required = {'format', 'request_sha256', 'source', 'execution_authority'} | OWNER_EVIDENCE_FIELDS.intersection(record)
+    if (set(record) != required or
+            record['execution_authority'] is not False or
+            record['request_sha256'] != fingerprint('jira-plan-authorization-request', request)):
+        raise ValidationError('Invalid Jira plan owner authorization envelope')
+    source = copy.deepcopy(record['source'])
+    channel = 'github_issue_comment' if request['target_kind'] == 'issue' else 'github_pr_comment'
+    if source.get('channel') != channel:
+        raise ValidationError('Wrong approval comment channel')
+    # GitHub issues and PRs share issue-comment numbering and immutable IDs.
+    source['channel'] = 'github_pr_comment'
+    validator = Draft202012Validator(contracts.schemas['owner-authorization']['properties']['source'],
+                                     format_checker=contracts.formats)
+    if not validator.is_valid(source):
+        raise ValidationError('Invalid provider source for Jira plan authorization')
+    _retained_authorization_policy(record, policy, source['actor_id'])
+    ttl = config['merge_gate']['authorization_ttl_seconds']
+    if (request['policy_sha256'] != current_policy or
+            request['configuration_sha256'] != fingerprint('jira-plan-configuration', config) or
+            request['repository_id'] != config['github']['repository_id'] or
+            source['actor_id'] != request['actor']):
+        raise ValidationError('Jira plan authorization policy or actor binding mismatch')
+    if (timestamp(request['expires_at']) - timestamp(request['issued_at'])).total_seconds() != ttl:
+        raise ValidationError('Jira plan authorization expiry differs from configured TTL')
+    if not timestamp(request['issued_at']) <= timestamp(now) < timestamp(request['expires_at']):
+        raise ValidationError('Jira plan authorization expired or not yet issued')
+    _verify_comment_source(source, config, request['repository_id'], request['number'], request['issued_at'], now)
+    if source['raw_body'] != request['approval_text'] or source['raw_body'] != render_plan_authorization(request):
+        raise ValidationError('Jira plan raw authorization text differs')
+    _recheck_authorization_policy(config, root, policy, identity_optional=True)
+    if validate_config(config, definition(), contracts, accepted_policy_root=root) != current_policy:
+        raise ValidationError('Jira plan authorization policy changed')
+    return dict(decision='AUTHORIZE', record_consistent=True, live_source_verified=False,
+                owner_quorum_verified=False, execution_authority=False)
 
 
 # Owner records other than merge authorization (1.9.3): finding and cap
