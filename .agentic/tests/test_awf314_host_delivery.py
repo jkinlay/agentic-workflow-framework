@@ -19,6 +19,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'lib'))
 from agentic import ValidationError, gates, review_loop
 from agentic.canonical import canonical, candidate_id, fingerprint, sha256
 from agentic.safeio import Tree
+from agentic.coding_standards_host import (
+    AdmissionDriver, RetainedAdmission, accepted_enabled, observe_admission,
+    require_current_admission,
+)
 from test_awf314_standards_review import fixture, unreadable_policy, RUN, TIME, PATHS
 from test_awf314_review_loop_schemas import CANDIDATE, record
 
@@ -2265,6 +2269,60 @@ class NativePolicyFilesTests(unittest.TestCase):
         files[path] = b'other'
         with self.assertRaisesRegex(ValidationError, 'CODING_STANDARDS_POLICY_CHANGED'):
             read(path)
+
+
+class UnobservedAdmissionTests(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(tempfile.gettempdir()) / ('awf314-unobserved-' + uuid.uuid4().hex)
+        self.root.mkdir()
+
+    def test_empty_checkout_admission_and_effect_do_not_launch_policy_children(self):
+        with patch.object(subprocess, 'Popen', side_effect=AssertionError('unexpected policy child')):
+            enabled, observation = observe_admission(None, self.root, {})
+            self.assertFalse(enabled)
+            self.assertNotIn('default_commit', json.loads(observation.evidence_json))
+            driver = AdmissionDriver(self.root, {})
+            driver._standards_observations['run'] = RetainedAdmission(
+                observation, None, 'critic', 'run')
+            effects = []
+            require_current_admission(None, driver, effect=lambda: effects.append('launch'))
+            self.assertEqual(effects, ['launch'])
+
+    def test_missing_checkout_is_not_an_absence_proof(self):
+        from agentic.coding_standards_host import _definitely_no_symbolic_origin_head
+        self.assertFalse(_definitely_no_symbolic_origin_head(self.root / 'missing'))
+
+    def test_proposed_or_previous_enrollment_cannot_use_absence_shortcut(self):
+        for options in ({'config': {'coding_standards_file': 'rules.md'}},
+                        {'config': {}, 'previously_enabled': True}):
+            with self.subTest(options=options), self.assertRaisesRegex(
+                    ValidationError, 'CODING_STANDARDS_UNOBSERVED'):
+                accepted_enabled(self.root, **options)
+
+    def test_effect_rechecks_new_repository_metadata(self):
+        enabled, observation = observe_admission(None, self.root, {})
+        self.assertFalse(enabled)
+        driver = AdmissionDriver(self.root, {})
+        driver._standards_observations['run'] = RetainedAdmission(
+            observation, None, 'critic', 'run')
+        # An ambiguous .git entry invalidates the filesystem absence proof.
+        # It must reach the independent reader afresh at the next effect.
+        (self.root / '.git').write_text('gitdir: unavailable\n', encoding='ascii')
+        effects = []
+        with patch('agentic.coding_standards_host._native_default_commit',
+                   side_effect=AssertionError('fresh native policy observation')) as read:
+            with self.assertRaisesRegex(AssertionError, 'fresh native policy observation'):
+                require_current_admission(None, driver, effect=lambda: effects.append('launch'))
+            read.assert_called_once()
+        self.assertEqual(effects, [])
+
+    def test_nested_checkout_still_refuses_scope_without_policy_children(self):
+        (self.root / '.git').mkdir()
+        nested = self.root / 'nested'
+        nested.mkdir()
+        with patch.object(subprocess, 'Popen', side_effect=AssertionError('unexpected policy child')):
+            with self.assertRaisesRegex(ValidationError, 'CODING_STANDARDS_SCOPE'):
+                accepted_enabled(nested, {}, previously_enabled=True)
 
 
 if __name__ == '__main__':

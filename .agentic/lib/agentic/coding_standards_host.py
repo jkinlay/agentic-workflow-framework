@@ -54,6 +54,7 @@ def _definitely_no_symbolic_origin_head(root):
 
     This cannot authenticate disabled policy. Ambiguous layouts still use the
     independent Git reader; no result or filesystem observation is cached.
+    The caller has already excluded enclosing and bare repositories.
     """
     def ordinary(path, directory=False):
         info = path.lstat()
@@ -72,7 +73,14 @@ def _definitely_no_symbolic_origin_head(root):
 
     try:
         git = Path(root) / '.git'
-        if not ordinary(git, directory=True):
+        try:
+            ordinary_git = ordinary(git, directory=True)
+        except FileNotFoundError:
+            # A real, unenrolled checkout directory without Git metadata has
+            # no accepted default to read. Recheck this absence at every effect
+            # rather than launching a policy child merely to rediscover it.
+            return ordinary(Path(root), directory=True)
+        if not ordinary_git:
             return False
         if any(os.path.lexists(git / name) for name in ('commondir', 'reftable')):
             return False
