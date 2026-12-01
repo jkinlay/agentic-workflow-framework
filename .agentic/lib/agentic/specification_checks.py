@@ -637,16 +637,34 @@ def link_errors(strings, prose, located, inputs, spec, ids):
         # suppress another field. Digest checking still consumes the raw walk.
         link_text = '\n'.join(rendered_regions(value) for _, value in strings)
         member_anchors = {spec: anchors(rendered_prose)}
-        for name, raw in inputs.items():
-            if name != spec and Path(name).suffix.lower() in ('.md', '.markdown'):
-                member_anchors[name] = anchors(rendered_regions(raw.decode('utf-8')))
     except (ValueError, UnicodeError):
         return ['unclassified-rendered-region']
+    member_sources = {}
+    for name, raw in inputs.items():
+        if name != spec and Path(name).suffix.lower() in ('.md', '.markdown'):
+            try:
+                rendered = rendered_regions(raw.decode('utf-8'))
+                member_anchors[name] = anchors(rendered)
+                member_sources[name] = rendered
+            except (ValueError, UnicodeError):
+                errors.append(name + '/unclassified-rendered-region')
     declared = member_anchors[spec]
     errors.extend(name for name, count in Counter(declared).items() if count != 1)
     errors.extend(row['anchor'] for row in located if row['anchor'] not in declared)
     if len({row['anchor'] for row in located}) != len(located):
         errors.append('row-anchor-alias')
+    errors.extend(link_source_errors(link_text, member_anchors, inputs, spec, ids))
+    # Every inventoried Markdown member is a source, even when no link points to
+    # it. Reference definitions stay document-local; only targets share inventory.
+    for name, rendered in member_sources.items():
+        errors.extend(name + '/' + error for error in
+                      link_source_errors(rendered, member_anchors, inputs, name, ids))
+    return errors
+
+
+def link_source_errors(link_text, member_anchors, inputs, source, ids):
+    """Apply the same rendered link/identifier grammar to one source document."""
+    errors = []
     errors.extend(value for value in re.findall(r'\b' + ID_PATTERN + r'\b', link_text) if value not in ids)
     # Reject unsupported link syntaxes rather than silently counting them clean.
     references = {}
@@ -688,11 +706,11 @@ def link_errors(strings, prose, located, inputs, spec, ids):
             path, _, fragment = target.partition('#')
             if path:
                 safe_path(path)
-                # Link paths are relative to the specification's parent.
-                parent = spec.rpartition('/')[0]
+                # Link paths are relative to the source document's parent.
+                parent = source.rpartition('/')[0]
                 path = parent + '/' + path if parent else path
             else:
-                path = spec
+                path = source
             if path not in inputs:
                 raise ValueError('unlisted member')
             if fragment and member_anchors.get(path, []).count(fragment) != 1:
