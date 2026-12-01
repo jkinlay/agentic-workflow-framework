@@ -1,10 +1,11 @@
 {
   "template_for": "comment-digest-input",
   "status": "UNFILLED",
-  "instructions": "Replace all draft values, extract record, then validate shape AND semantics. This wrapper cannot satisfy a runtime record schema.",
+  "instructions": "Replace all draft values, extract record, then validate shape AND semantics. This wrapper cannot satisfy a runtime record schema. Optional references: remove the references field when unused; otherwise replace every placeholder with a verified reference matching the record's existing bindings. Placeholder references cannot be submitted as runtime evidence.",
   "record": {
     "awf_state": "UNFILLED",
     "ticket": "UNFILLED",
+    "repository": "UNFILLED",
     "pr_number": 1,
     "head_sha": "0000000000000000000000000000000000000000",
     "base_sha": "0000000000000000000000000000000000000000",

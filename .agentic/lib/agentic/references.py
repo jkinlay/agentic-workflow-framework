@@ -168,6 +168,20 @@ def validate_record_references(name, record):
             if item["digest_sha256"] not in {
                     bound["result_sha256"] for bound in record["verified_critic_artifact_bindings"]}:
                 raise ValidationError("Reference differs from final-gate critic digest binding")
+        elif name == "comment-digest-input":
+            # This input has no document, artifact or state digest/revision
+            # fields. Such citations cannot acquire a binding from the reader.
+            identity = item.get("adopted_key", item["identity"])
+            if item["system"] == "git":
+                if item["revision"] != {"commit": record.get("head_sha"), "tree": record.get("tree_sha")}:
+                    raise ValidationError("Reference differs from comment-digest-input Git binding")
+                if "repository" in record and identity.get("repository") != record["repository"]:
+                    raise ValidationError("Reference differs from comment-digest-input repository binding")
+            elif item["system"] == "jira":
+                if identity.get("key") != record.get("ticket"):
+                    raise ValidationError("Reference differs from comment-digest-input ticket binding")
+            else:
+                raise ValidationError("Reference has no comment-digest-input binding")
     return record
 
 

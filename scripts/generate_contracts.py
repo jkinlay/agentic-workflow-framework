@@ -38,6 +38,9 @@ def capacity(minimum=0):
     return integer(minimum, maximum=1000)
 
 
+GIT_REPOSITORY = text(pattern=r"^(?!\.+/)(?![^/]+/\.+$)[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
+
+
 def reference_schemas():
     """Closed, portable references; target contents are never embedded."""
     atom = text(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")
@@ -53,7 +56,7 @@ def reference_schemas():
     native = {
         "jira": obj({"namespace": atom, "key": text(pattern=r"^[A-Z][A-Z0-9_]*-[1-9][0-9]*$")}),
         "document": obj({"namespace": atom, "id": atom}),
-        "git": obj({"repository": text(pattern=r"^(?!\.+/)(?![^/]+/\.+$)[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")}),
+        "git": obj({"repository": GIT_REPOSITORY}),
         "evidence": obj({"uri": text(pattern=evidence_uri)}),
         "awf_state": obj({"path": text(pattern=r"^records/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+\.json$")}),
     }
@@ -1138,6 +1141,7 @@ def catalog(*, include_ticket_plan=True):
         "gate_record_id": UUID, "review_record_ids": arr(UUID, 1, uniqueItems=True),
         "jira_transition_record_id": nullable(UUID), "evidence": EVIDENCE})
     schemas["comment-digest-input"] = obj({"awf_state": text(), "ticket": text(),
+        "repository": GIT_REPOSITORY,
         "pr_number": integer(1), "head_sha": SHA, "base_sha": SHA, "tree_sha": SHA,
         "risk_tier": enum(1, 2, 3), "authorities": arr(enum("merge", "release", "activation", "qualification", "Jira Done"), 1),
         "execution_authority": FALSE}, required=["awf_state", "ticket"])

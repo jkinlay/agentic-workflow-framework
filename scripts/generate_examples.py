@@ -561,13 +561,13 @@ def generate(output_root, source_root=ROOT):
     state = {"ticket": "EX-1", "awf_state": "MERGED", "pr_number": 7, "head_sha": "b" * 40, "base_sha": "c" * 40, "tree_sha": "e" * 40, "risk_tier": 2}
     (output_root / ".agentic/examples/digest-jira.md").write_text(render(state, audience="jira", gate=gate, findings=[finding],
         validation=bundle["worker"]["validation"], ci=bundle["ci"]["checks"], reviewer={"engine": "codex", "run_id": "r-1"}), encoding="utf-8", newline="\n")
-    from agentic.references import evidence_digest
-    content = b"Illustrative evidence; no external test was executed.\n"
-    digest = evidence_digest(content)
-    citation = dict(system="evidence", identity={"uri": "urn:awf:evidence:example"},
-        revision={"sha256": digest}, digest_sha256=digest, retrieved_at=NOW,
+    from agentic.references import git_digest
+    content = dict(commit=state["head_sha"], tree=state["tree_sha"])
+    citation = dict(system="git", identity={"repository": "example/project"},
+        revision=content, digest_sha256=git_digest(content), retrieved_at=NOW,
         observer="example-observer", provisional=False, execution_authority=False)
-    referenced_state = dict(state, references=[citation], execution_authority=False)
+    referenced_state = dict(state, repository=citation["identity"]["repository"],
+                            references=[citation], execution_authority=False)
     write(output_root / ".agentic/examples/comment-digest-input.json", referenced_state)
     def example_reader(item):
         return dict(identity=item["identity"], revision=item["revision"], content=content)
@@ -583,6 +583,11 @@ def generate(output_root, source_root=ROOT):
                     "operating-recommendation"}:
             continue
         draft = {"template_for": name, "status": "UNFILLED", "instructions": "Replace all draft values, extract record, then validate shape AND semantics. This wrapper cannot satisfy a runtime record schema.", "record": sample(schema, schemas)}
+        if "references" in schema.get("properties", {}):
+            draft["instructions"] += (
+                " Optional references: remove the references field when unused; otherwise replace"
+                " every placeholder with a verified reference matching the record's existing bindings."
+                " Placeholder references cannot be submitted as runtime evidence.")
         if name in {"ticket-estimate", "token-forecast", "ticket-attribution-observation", "run-attribution", "usage-report"}:
             draft["instructions"] += " Usage metadata grants no authority; authenticate sources independently."
         if name == "doctor-output":

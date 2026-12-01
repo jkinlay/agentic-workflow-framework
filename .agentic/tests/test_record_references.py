@@ -29,6 +29,14 @@ def reference(content):
                 provisional=False, execution_authority=False)
 
 
+def state_reference(state):
+    item = reference(b"unused")
+    revision = dict(commit=state["head_sha"], tree=state["tree_sha"])
+    item.update(system="git", identity={"repository": "example/project"},
+                revision=revision, digest_sha256=git_digest(revision))
+    return item
+
+
 class RecordReferenceTests(unittest.TestCase):
     setUpClass = classmethod(fixture.Fixture.setUpClass.__func__)
 
@@ -52,7 +60,8 @@ class RecordReferenceTests(unittest.TestCase):
         self.closeout.pop("references", None)
 
     def reader(self, item):
-        return dict(identity=item["identity"], revision=item["revision"], content=self.artifact)
+        return dict(identity=item["identity"], revision=item["revision"],
+                    content=item["revision"] if item["system"] == "git" else self.artifact)
 
     def validate_closeout(self, value, reader=None):
         def git(repository, *args, binary=False):
@@ -72,7 +81,7 @@ class RecordReferenceTests(unittest.TestCase):
     def test_matching_references_pass_and_never_grant_authority(self):
         self.closeout["references"] = [reference(self.artifact)]
         self.ready_gate["references"] = [reference(self.artifact)]
-        self.state["references"] = [reference(self.artifact)]
+        self.state["references"] = [state_reference(self.state)]
         self.contracts.validate("closeout-record", self.closeout)
         self.contracts.validate("final-gate", self.ready_gate)
         self.contracts.validate("comment-digest-input", self.state)
@@ -146,7 +155,7 @@ class RecordReferenceTests(unittest.TestCase):
     def test_unverified_and_missing_reader_block_every_consuming_step(self):
         self.closeout["references"] = [reference(self.artifact)]
         self.ready_gate["references"] = [reference(self.artifact)]
-        self.state["references"] = [reference(self.artifact)]
+        self.state["references"] = [state_reference(self.state)]
         for reader in (None, lambda item: None, lambda item: dict(self.reader(item), content=b"changed")):
             for consume in (lambda: self.validate_closeout(self.closeout, reader),
                             lambda: render_markdown(self.closeout, reference_reader=reader),
@@ -211,6 +220,123 @@ class RecordReferenceTests(unittest.TestCase):
                          sha256(canonical(self.validate_closeout(self.closeout))))
         self.assertEqual(validate_ready_gate_completion(self.ready_gate),
                          validate_ready_gate_completion(self.ready_gate, reference_reader=reader))
+
+
+class CommentReferenceBindingTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        from agentic.contracts import Contracts
+        cls.contracts = Contracts(ROOT / ".agentic/schemas")
+
+    def setUp(self):
+        self.state = dict(ticket="EX-1", awf_state="MERGED", pr_number=7,
+            head_sha="b" * 40, base_sha="c" * 40, tree_sha="e" * 40, risk_tier=2)
+        self.item = dict(system="git", identity={"repository": "example/project"},
+            revision=dict(commit=self.state["head_sha"], tree=self.state["tree_sha"]),
+            retrieved_at=fixture.NOW, observer="fixture-observer", provisional=False,
+            execution_authority=False)
+        self.item["digest_sha256"] = git_digest(self.item["revision"])
+        self.state["references"] = [self.item]
+
+    def reader(self, item):
+        return dict(identity=item.get("adopted_key", item["identity"]),
+                    revision=item["revision"], content=item["revision"])
+
+    def assert_refused(self):
+        with self.assertRaises(ValidationError):
+            self.contracts.validate("comment-digest-input", self.state)
+        with self.assertRaises(ValidationError):
+            render(self.state, audience="jira", reference_reader=self.reader)
+
+    def test_reviewer_reproduction_refuses_another_commit_and_repository(self):
+        self.item.update(identity={"repository": "other/repo"},
+                         revision={"commit": "a" * 40, "tree": "9" * 40})
+        self.item["digest_sha256"] = git_digest(self.item["revision"])
+        self.assert_refused()
+
+    def test_each_git_revision_component_must_match_and_be_present(self):
+        for key, field in (("commit", "head_sha"), ("tree", "tree_sha")):
+            with self.subTest(component=key):
+                original = self.item["revision"][key]
+                self.item["revision"][key] = "a" * 40
+                self.item["digest_sha256"] = git_digest(self.item["revision"])
+                self.assert_refused()
+                self.item["revision"][key] = original
+                self.item["digest_sha256"] = git_digest(self.item["revision"])
+                saved = self.state.pop(field)
+                self.assert_refused()
+                self.state[field] = saved
+
+    def test_matching_git_reference_passes_with_optional_repository_binding(self):
+        for bound in (False, True):
+            with self.subTest(repository_bound=bound):
+                if bound:
+                    self.state["repository"] = self.item["identity"]["repository"]
+                self.contracts.validate("comment-digest-input", self.state)
+                body = render(self.state, reference_reader=self.reader)
+                self.assertIn(self.item["digest_sha256"], body)
+                self.assertIs(False, self.item["execution_authority"])
+
+    def test_repository_binding_uses_adopted_native_identity(self):
+        self.state["repository"] = "example/project"
+        self.item["identity"] = {"repository": "other/repo"}
+        self.assert_refused()
+        self.item.update(provisional=True,
+            identity={"provisional_id": "urn:awf:provisional:git-example"},
+            adopted_key={"repository": self.state["repository"]})
+        self.contracts.validate("comment-digest-input", self.state)
+        self.assertIn(self.item["digest_sha256"], render(self.state, reference_reader=self.reader))
+        self.item["adopted_key"]["repository"] = "other/repo"
+        self.assert_refused()
+
+    def test_non_git_references_without_existing_input_bindings_refuse(self):
+        from test_revision_references import fixtures
+        records, _ = fixtures()
+        for system in ("document", "evidence", "awf_state"):
+            with self.subTest(system=system):
+                self.state["references"] = [records[system]]
+                self.assert_refused()
+
+    def test_jira_reference_binds_the_existing_ticket_key(self):
+        from test_revision_references import fixtures
+        records, content = fixtures()
+        item = records["jira"]
+        self.state["references"] = [item]
+        reader = lambda value: dict(identity=value.get("adopted_key", value["identity"]),
+            revision=value["revision"], content=content["jira"])
+        for adopted in (False, True):
+            with self.subTest(adopted=adopted):
+                if adopted:
+                    item.update(provisional=True,
+                        adopted_key=deepcopy(item["identity"]),
+                        identity={"provisional_id": "urn:awf:provisional:jira-example"})
+                self.contracts.validate("comment-digest-input", self.state)
+                self.assertIn(item["digest_sha256"], render(self.state, reference_reader=reader))
+                self.state["ticket"] = "EX-2"
+                self.assert_refused()
+                self.state["ticket"] = "EX-1"
+
+
+class ReferenceTemplateTests(unittest.TestCase):
+    def test_all_reference_drafts_explain_optional_placeholders_outside_record(self):
+        for name in ("closeout-record", "final-gate", "comment-digest-input"):
+            with self.subTest(template=name):
+                draft = load(ROOT / (".agentic/templates/" + name + ".yaml"))
+                self.assertIn("Optional references:", draft["instructions"])
+                self.assertIn("remove the references field", draft["instructions"])
+                self.assertIn("existing bindings", draft["instructions"])
+                self.assertNotIn("instructions", draft["record"])
+
+    def test_closeout_template_can_be_filled_without_stripping_references(self):
+        from agentic.contracts import Contracts
+        record = load(ROOT / ".agentic/templates/closeout-record.yaml")["record"]
+        revision = dict(commit=record["merge_commit_sha"], tree=record["merge_tree_sha"])
+        item = state_reference(dict(head_sha=revision["commit"], tree_sha=revision["tree"]))
+        record["references"] = [item]
+        Contracts(ROOT / ".agentic/schemas").validate("closeout-record", record)
+        reader = lambda value: dict(identity=value["identity"], revision=value["revision"],
+                                    content=value["revision"])
+        self.assertIn(item["digest_sha256"], render_markdown(record, reference_reader=reader))
 
 
 if __name__ == "__main__":
