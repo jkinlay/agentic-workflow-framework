@@ -167,7 +167,7 @@ The machine manifest excludes itself and this human-readable file to avoid recur
 | `.agentic/lib/agentic/providers/github.py` | `0228ed2d7c57617052ef97209c6ae357b893d3151dd97df267ab2a86d4e2f12d` |
 | `.agentic/lib/agentic/providers/github_review_host.py` | `fb087efc30ef8f6b3d30cd0d2b64abbcbf668e5265f63431f16c671a23836a6c` |
 | `.agentic/lib/agentic/providers/github_reviewer_removal.py` | `6bdbe9065e3ffe29561113e5c267b4cb033b9e01855b4597e09ec8056f3cbf8e` |
-| `.agentic/lib/agentic/providers/github_status.py` | `7822e3513c5254c4231f1186cf89849e35b229090c564b4fc65e1ea4c89bbcdc` |
+| `.agentic/lib/agentic/providers/github_status.py` | `4bda12a823ed5756679ddf398339a8e177d3ad4b5c261740064fe9e655e093f1` |
 | `.agentic/lib/agentic/publication.py` | `efee34da1076a136ebeea5a7baf2364dba533a3b727070c380689c2bfa65f9cb` |
 | `.agentic/lib/agentic/publication_readiness.py` | `cbc0a38cb74bc646bd77b81d914c088b7d2088ded6944c7d4a4cd631ca1e466e` |
 | `.agentic/lib/agentic/publication_sqlite_fixture.py` | `5d652443163f6ff2072b14eeb1c3ecf0b7b9a17cd81964cde66bb217261d4e0e` |
@@ -544,7 +544,7 @@ The machine manifest excludes itself and this human-readable file to avoid recur
 | `.agentic/tests/test_awf314_coding_standards_schema.py` | `09d83dcb9d243803e12ad4bf27bb73f72e8268361994710e14ce40cb8c936745` |
 | `.agentic/tests/test_awf314_coding_standards_snapshot.py` | `a0a7985c558b7e3532e3eb11f6e542b1507fb394100cc070c0067998ebf36d03` |
 | `.agentic/tests/test_awf314_configuration.py` | `64ad23dc37ca4968a6dab3e9a0c250a38e7f159591d7eb09a22216229000dc72` |
-| `.agentic/tests/test_awf314_host_delivery.py` | `5cab0177c268f32d391e29dddf83886573b0b4ee70452bf474b2df8a48a1a656` |
+| `.agentic/tests/test_awf314_host_delivery.py` | `866c5628afbf75ae5608d561d1178b8230a034d96ac3a7f62df3a3b54930d11e` |
 | `.agentic/tests/test_awf314_review_loop_schemas.py` | `9eba99ab16c66cd7f7b766f5ab7a73d91725c174933745a7b594553bab6b5d5f` |
 | `.agentic/tests/test_awf314_standards_review.py` | `06a5e6376c21f1a38063d430f97fdda624bb8a1706f981d3299a7a44446dece5` |
 | `.agentic/tests/test_awf315_defaults.py` | `b7b3f9b934d8914ccaebd50e54e5532103d2d0a55a115b0103138f7df4087450` |

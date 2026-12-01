@@ -2392,5 +2392,75 @@ class CrossRepositoryAdmissionTests(unittest.TestCase):
                 self.assertEqual(result.failures, [])
 
 
+class WindowsStatusInventoryTests(unittest.TestCase):
+    """The enlarged installed inventory must fit Windows CreateProcessW."""
+
+    def observation(self):
+        from agentic.providers import github_status as status
+        observation = status.Observation.__new__(status.Observation)
+        observation.root = ROOT
+        observation.git_exe = 'git.exe'
+        observation.deadline = status.time.monotonic() + 60
+        observation.total = 0
+        return observation
+
+    def test_large_status_path_reads_bound_every_launch_and_retain_every_path(self):
+        from agentic.providers import github_status as status
+        paths = tuple('.agentic/tests/standards 測U0001f600-' + str(index) + '.py'
+                      for index in range(1600))
+        for prefix in (('ls-tree', '-z', 'HEAD'), ('ls-files', '--stage', '-z'),
+                       ('ls-files', '--eol', '-z'), ('check-attr', '-z', 'filter')):
+            with self.subTest(prefix=prefix):
+                observation = self.observation()
+                seen = []
+                case = self
+
+                class Process:
+                    returncode = 0
+
+                    def __init__(self, command, *, stdin, stdout, stderr, env):
+                        units = len(subprocess.list2cmdline(command).encode('utf-16-le')) // 2 + 1
+                        case.assertLessEqual(units, 32767)
+                        split = command.index('--')
+                        case.assertEqual(tuple(command[split-len(prefix):split]), prefix)
+                        batch = command[split+1:]
+                        case.assertTrue(batch)
+                        seen.extend(batch)
+                        stdout.write(b''.join(path.encode('utf-8') + b'\0' for path in batch))
+
+                    def poll(self):
+                        return 0
+
+                with patch.object(status.subprocess, 'Popen', Process):
+                    raw = observation.git(*prefix, '--', *paths)
+                self.assertEqual(seen, list(paths))
+                self.assertEqual(raw, b''.join(path.encode('utf-8') + b'\0' for path in paths))
+                self.assertEqual(observation.total, len(raw))
+
+    def test_single_oversized_argument_is_refused_before_launch(self):
+        from agentic.providers import github_status as status
+        with patch.object(status.subprocess, 'Popen') as launch:
+            with self.assertRaisesRegex(ValidationError, 'command line'):
+                self.observation().git('ls-tree', '-z', 'HEAD', '--', 'x' * 32768)
+            launch.assert_not_called()
+
+    def test_split_status_read_retains_original_output_limit(self):
+        from agentic.providers import github_status as status
+
+        class Process:
+            returncode = 0
+
+            def __init__(self, command, *, stdin, stdout, stderr, env):
+                stdout.write(b'x' * (status.MAX_BYTES // 2 + 1))
+
+            def poll(self):
+                return 0
+
+        paths = tuple('standards/' + str(index) + '-' + 'x' * 100 for index in range(400))
+        with patch.object(status.subprocess, 'Popen', Process):
+            with self.assertRaisesRegex(ValidationError, 'output exceeds limit'):
+                self.observation().git('ls-tree', '-z', 'HEAD', '--', *paths)
+
+
 if __name__ == '__main__':
     unittest.main()
