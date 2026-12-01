@@ -135,7 +135,13 @@ def check_boundary(proposal, config, existing, *, require_observed=False):
 
 def _settings(proposal, config):
     try:
-        settings = config['jira']['planning']
+        # Compare label inventories canonically without changing the reviewed
+        # configuration identity that apply independently verifies.
+        settings = deepcopy(config['jira']['planning'])
+        labels = settings.get('labels')
+        _require(isinstance(labels, list) and all(isinstance(s, str) for s in labels)
+                 and len(labels) == len(set(labels)), 'J-12', 'unique planning labels required')
+        labels.sort()
         _require(isinstance(settings.get('team'), str) and settings['team'].strip()
                  and not settings['team'].strip().upper().startswith('CHANGE_ME')
                  and settings['team'].strip().upper() not in
@@ -199,14 +205,26 @@ def build_plan(proposal, specification, config):
                  for name, field in (('epics', 'relative_size'), ('tickets', 'story_points'),
                                      ('milestones', 'demo_story_points'))
                  for row in proposal[name]), 'J-12', 'Relative sizes and story points require integers')
-    # Set-like inventories have one canonical ordering before sealing or output.
+    # Schema validation above refuses duplicates in every scalar set before
+    # sorting; identifier inventories are checked by _unique below. Never
+    # deduplicate here: repeated declarations must be refused, not repaired.
     proposal, config = deepcopy(proposal), deepcopy(config)
     for name in ('epics', 'tickets', 'milestones'):
         proposal[name].sort(key=lambda row: row['id'])
+    proposal['planning_defaults']['labels'].sort()
+    for epic in proposal['epics']:
+        epic['labels'].sort()
     for ticket in proposal['tickets']:
-        ticket['dependencies'].sort()
+        for name in ('dependencies', 'files', 'components', 'labels'):
+            ticket[name].sort()
+        ticket['estimate']['assumptions'].sort()
+        # Criteria retain their author/display order; citations within each
+        # criterion are a set. Assumptions/pass checks are schema-declared sets.
+        for criterion in ticket['acceptance_criteria']:
+            criterion['requirements'].sort()
     for milestone in proposal['milestones']:
         milestone['required_ticket_ids'].sort()
+        milestone['pass_checks'].sort()
     _require(isinstance(config, dict) and isinstance(config.get('operating_calendar'), dict),
              'J-12', 'operating calendar required')
     for name in ('working_weekdays', 'holidays'):

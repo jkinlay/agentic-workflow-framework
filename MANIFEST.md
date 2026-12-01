@@ -140,7 +140,7 @@ The machine manifest excludes itself and this human-readable file to avoid recur
 | `.agentic/lib/agentic/jira_lifecycle.py` | `0faddbfe956688f636b4ab49a72f4c4659cec3bb4b2c2c2ffee076f6aaf89f5f` |
 | `.agentic/lib/agentic/jira_owner_policy.py` | `50092109a48ca6bbe7b1fa4411082a98a5e5e57039ee3f4e87741bd37b84441b` |
 | `.agentic/lib/agentic/jira_owner_visibility.py` | `5f5c18c162c8e9fa2c5be7971caffb5e7a64aa1511707a37eb1622385fbbe233` |
-| `.agentic/lib/agentic/jira_plan.py` | `21f969035a71fba056253971ce3b3be1d58763c7c0587a23b92bd0a6530c5ad2` |
+| `.agentic/lib/agentic/jira_plan.py` | `a3e871ceb1f88af0e8966e471b7d23bbbb25e6591d57d00637abe2b936635f9a` |
 | `.agentic/lib/agentic/jira_plan_apply.py` | `74f228258efa3d02810a1cad4bc5c202e54306c28e9575157af5634e3a78275a` |
 | `.agentic/lib/agentic/jira_plan_commands.py` | `c8fab9575828a12d0bb8ebfb06ca9fe63a28237c42bb3b5f1815c436112872bc` |
 | `.agentic/lib/agentic/jira_plan_review.py` | `b7feae96a2ab261aed74e40c315777dcae1489e63a40161fca8f4ea0d1fd404d` |
@@ -617,6 +617,7 @@ The machine manifest excludes itself and this human-readable file to avoid recur
 | `.agentic/tests/test_jira_lifecycle_195_assignment.py` | `d34637fa391a7a8f47d0523b590e9d25f4a476164d75cc756a56418d0b22d994` |
 | `.agentic/tests/test_jira_mutation_scope.py` | `c87dd1799c945fd8ab33bb4cdc0e61db0689c7e9b44ad752b1fca1862fbe599a` |
 | `.agentic/tests/test_jira_plan.py` | `d06bfa833b0a29d5e7b76e4aef6ea73133c315fd83a43be63b933bab90144fce` |
+| `.agentic/tests/test_jira_plan_canonical_sets.py` | `133843b121807c3399b68b8c95785187719695cbb51313330dbf655b18faee0a` |
 | `.agentic/tests/test_jira_plan_commands.py` | `b0e39f06a6126bcb720775706416d86403e7afe1897cb05d16dfc55b6346a1c0` |
 | `.agentic/tests/test_jira_plan_review.py` | `1705ee3a7ee96d7bcef696c38b86d00cb00bdb73097e148c24ab4d0ea081d0ba` |
 | `.agentic/tests/test_launch_surfaces.py` | `f2a55f94cce12704a472883e016a64be4a3ab6c316f0a4a8bdef1d73ef90383f` |
