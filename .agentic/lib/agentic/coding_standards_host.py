@@ -49,6 +49,26 @@ def _invoked_enrollment(reader, roots):
     return False
 
 
+def _definitely_no_git_metadata(root):
+    """Observe this root afresh, independently of process-wide reader ports.
+
+    Only the caller's scope-checked, never-enrolled root may use this refusal
+    proof. It authenticates no disabled policy and retains no repository state.
+    """
+    try:
+        info = Path(root).lstat()
+        if (not stat.S_ISDIR(info.st_mode) or stat.S_ISLNK(info.st_mode)
+                or getattr(info, 'st_file_attributes', 0) & 0x400):
+            return False
+        try:
+            (Path(root) / '.git').lstat()
+        except FileNotFoundError:
+            return True
+    except (OSError, ValueError):
+        pass
+    return False
+
+
 def _definitely_no_symbolic_origin_head(root):
     """Fresh, refusal-only shortcut for an ordinary unobserved files backend.
 
@@ -303,8 +323,9 @@ def accepted_enabled(root, config, *, previously_enabled=False, repository_ident
         except ValidationError:
             failure = 'SCOPE'
             raise
-        if (not needed and _native_files_policy_reader(reader)
-                and _definitely_no_symbolic_origin_head(root)):
+        if not needed and (_definitely_no_git_metadata(root)
+                or (_native_files_policy_reader(reader)
+                    and _definitely_no_symbolic_origin_head(root))):
             return False
         with reader.independent_policy_read(root, *reader._enclosing_checkouts(root)):
             native_reader = _native_files_policy_reader(reader)

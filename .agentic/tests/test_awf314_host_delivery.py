@@ -2325,5 +2325,72 @@ class UnobservedAdmissionTests(unittest.TestCase):
                 accepted_enabled(nested, {}, previously_enabled=True)
 
 
+class CrossRepositoryAdmissionTests(unittest.TestCase):
+    setUp = UnobservedAdmissionTests.setUp
+
+    def test_foreign_reader_state_cannot_skip_fresh_metadata_absence(self):
+        from agentic import shared_owner_policy as reader
+        foreign = self.root / 'foreign'
+        worker = self.root / 'worker'
+        foreign.mkdir()
+        worker.mkdir()
+        original_ref = reader._default_ref
+
+        def ref(root):
+            if Path(root) == foreign:
+                return 'refs/remotes/origin/main', 'fixture'
+            return original_ref(root)
+
+        # A root-scoped backend can outlive an unrelated dispatch. Its presence
+        # must not turn this worker's absent metadata into a Git policy read.
+        with patch.object(reader, '_default_ref', side_effect=ref), \
+                patch.object(reader, '_git', return_value=b'a' * 40), \
+                patch.object(reader, '_blob', return_value=None):
+            with self.assertRaisesRegex(ValidationError, 'CODING_STANDARDS_UNOBSERVED'):
+                accepted_enabled(foreign, {}, previously_enabled=True)
+            with patch.object(subprocess, 'Popen', side_effect=AssertionError('foreign policy state')):
+                for root in (worker, self.root):
+                    enabled, observation = observe_admission(None, root, {})
+                    self.assertFalse(enabled)
+                    driver = AdmissionDriver(root, {})
+                    driver._standards_observations['run'] = RetainedAdmission(
+                        observation, None, 'critic', 'run')
+                    effects = []
+                    require_current_admission(None, driver, effect=lambda: effects.append('launch'))
+                    self.assertEqual(effects, ['launch'])
+                # Absence is never retained as policy: even with the foreign
+                # ports still present, new metadata reaches the reader afresh.
+                (worker / '.git').write_text('gitdir: unavailable\n', encoding='ascii')
+                with patch.object(reader, '_default_ref',
+                        side_effect=AssertionError('fresh metadata read')) as current:
+                    with self.assertRaisesRegex(AssertionError, 'fresh metadata read'):
+                        observe_admission(None, worker, {})
+                    current.assert_called_once()
+
+    def test_excluded_owner_fixture_then_stream_completion(self):
+        from contextlib import ExitStack
+        from agentic import shared_owner_policy as reader
+        from test_awf307_excluded_refusal_proofs import MergeTrainIdentitySourceTests
+        from test_awf315_stream_completion import ReviewHostStreamCompletionTests
+        # The upstream fixture intentionally remains byte-for-byte unchanged.
+        # Contain its leaked patches so this regression cannot pollute its suite.
+        ports = ((reader, ('_default_ref', '_git', '_blob')),
+                 (reader._settings, ('_git',)))
+        with ExitStack() as stack:
+            for module, names in ports:
+                for name in names:
+                    stack.enter_context(patch.object(module, name, getattr(module, name)))
+            for case in (MergeTrainIdentitySourceTests(
+                    'test_owner_review_requires_accepted_automation_identity'),
+                    ReviewHostStreamCompletionTests(
+                    'test_real_host_runner_keeps_faulted_prefix_unknown_and_reserved')):
+                result = unittest.TestResult()
+                case.run(result)
+                self.assertEqual(result.testsRun, 1)
+                self.assertEqual(result.skipped, [])
+                self.assertEqual(result.errors, [])
+                self.assertEqual(result.failures, [])
+
+
 if __name__ == '__main__':
     unittest.main()
