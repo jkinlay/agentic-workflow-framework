@@ -37,6 +37,7 @@ from ..provenance import (format_writer_trailer, parse_critic_run_carrier,
 from ..review_loop import ValidationError, require
 from .. import review_qualification
 from ..safeio import Tree, require_record_bytes, retain_codex_log, run_bounded
+from .codex_token_limiter import codex_usage_complete
 
 
 _OWNER_AUTHORITY_DEFAULT = object()
@@ -536,10 +537,13 @@ class HostDriver:
             contexts.append(dict(context_id=context, run_id=run.name))
         return contexts
 
-    def _observe_usage_tail(self, log, raw, *, stream_complete=True):
+    def _observe_usage_tail(self, log, raw, *, stream_complete=True, transport=None):
         """Keep rejected stdout's counters in memory, never its raw contents."""
         from ..budgeting import codex_jsonl_usage
         usage = codex_jsonl_usage(raw, stream_complete=stream_complete)
+        if transport is not None and not codex_usage_complete(transport,
+                usage_complete=usage['actual_tokens'] is not None):
+            usage['actual_tokens'] = None
         if usage['actual_tokens'] is None:
             if not hasattr(self, '_incomplete_codex_usage'):
                 self._incomplete_codex_usage = {}
@@ -988,11 +992,10 @@ class HostDriver:
                         if not accounting and raw and not raw.endswith(b'\n'):
                             raw = raw[:raw.rfind(b'\n') + 1]
                         with Tree(Path(log).parent) as tree:
-                            stream_complete = isinstance(exc, ValidationError) and str(exc).startswith(
-                                ('SUBPROCESS_CANCELLED:', 'SUBPROCESS_TIMEOUT:'))
+                            stream_complete = codex_usage_complete(exc, usage_complete=True)
                             if accounting:
                                 usage = self._observe_usage_tail(log, raw,
-                                    stream_complete=stream_complete)
+                                    stream_complete=stream_complete, transport=exc)
                             if accounting and not stream_complete:
                                 _retain_usage_tail(tree, Path(log).name, usage)
                             else:
@@ -1042,6 +1045,11 @@ class HostDriver:
                     ) from exc
             result = subprocess.CompletedProcess(
                 command, result.returncode, stdout, stderr)
+            # Synchronous communicate captured both streams through EOF. This
+            # historical seam is used only by direct subprocess.run fixtures.
+            result.stdout_eof = True
+            result.stdout_read_error = False
+            result.completion_error = False
         if log:
             log_path = Path(os.path.abspath(log))
             with Tree(log_path.parent) as tree:
@@ -1051,6 +1059,10 @@ class HostDriver:
                         maximum=CODEX_LOG_LIMIT, credentials=credential_values,
                         paths=(self.root, self.worker, self.critic, self.state),
                     )
+                    if accounting:
+                        usage = self._observe_usage_tail(log_path, result.stdout,
+                            transport=result)
+                        _retain_usage_tail(tree, log_path.name, usage)
                 except ValidationError:
                     if accounting:
                         self._observe_usage_tail(log_path, result.stdout, stream_complete=False)

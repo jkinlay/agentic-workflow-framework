@@ -85,7 +85,8 @@ def build_usage_services(usage, operating, *, clock, worktree_roots, identity,
         rows = _read_database(usage['ledger'], roots, 'SELECT * FROM model_runs WHERE project_id=? LIMIT 100001', (scope['project_id'],))
         bindings = _read_database(usage['enrollments'], roots, 'SELECT run_id,binding FROM budget_enrollments LIMIT 100001')
         _enrollments(rows, bindings, project_id=scope['project_id'])
-        totals = usage_report(rows, coverage['tickets'], project_id=scope['project_id'])
+        totals = usage_report(rows, coverage['tickets'], project_id=scope['project_id'],
+            coverage_start=coverage['coverage_start'], coverage_gaps=coverage['coverage_gaps'])
         totals = {t['id']: t for t in totals['tickets']}
         completed = {t['ticket_id'] for t in coverage['tickets'] if t['completed'] is True}
         result = []
@@ -98,8 +99,13 @@ def build_usage_services(usage, operating, *, clock, worktree_roots, identity,
                     and estimate['difficulty'] == item['difficulty'] and estimate['comparison_key'] == item['comparison_key'],
                     'USAGE_COHORT_EFFORT_EVIDENCE')
             key = item['scope']['ticket_id']
-            require(key in completed and totals[key]['usage']['actual_tokens'] is not None
-                    and totals[key]['usage']['actual_tokens'] == item['actual_tokens'], 'USAGE_COHORT_ACTUAL_EVIDENCE')
+            require(key in completed, 'USAGE_COHORT_ACTUAL_EVIDENCE')
+            actual = totals[key]['usage']['actual_tokens']
+            # Gaps and unknown actuals cannot train a rate. Retain the source
+            # evidence, but let too few complete samples remain labelled ROUGH.
+            if actual is None:
+                continue
+            require(actual == item['actual_tokens'], 'USAGE_COHORT_ACTUAL_EVIDENCE')
             result.append(item)
         return result
 

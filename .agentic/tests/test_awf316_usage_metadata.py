@@ -262,7 +262,7 @@ class AttributionReportsTests(unittest.TestCase):
         self.assertEqual(100000, epics['E-1']['baseline_forecast']['first']['tokens'])
         self.assertIsNone(epics['E-2']['baseline_forecast']['first']['tokens'])
 
-    def test_unknown_original_membership_with_known_runs_withholds_all_entity_means(self):
+    def test_unknown_forecast_membership_preserves_known_actual_entity_means(self):
         unknown = member(assignee=dict(status='UNKNOWN', person_id=None, display_name=None),
                          epic_id=None, sprint_status='UNKNOWN', sprint_id=None, sprint_plan_digest=None)
         for forecasts in ([], [prediction(membership=unknown)]):
@@ -270,10 +270,10 @@ class AttributionReportsTests(unittest.TestCase):
                 value = report(forecasts=forecasts)
                 for level in ('epics', 'persons', 'sprints'):
                     average = value['entity_averages'][level]
-                    self.assertIsNone(average['mean_tokens'])
+                    self.assertEqual(fraction(100), average['mean_tokens'])
                     self.assertEqual(1, average['entity_denominator'])
                     self.assertEqual(fraction(100), average['known_entity_mean_tokens'])
-                    self.assertEqual('MEMBERSHIP_UNKNOWN', average['reason'])
+                    self.assertIsNone(average['reason'])
                 self.assertEqual(100, value['projects'][0]['usage']['actual_tokens'])
 
     def test_known_and_unknown_run_membership_keep_separate_usage_and_denominators(self):

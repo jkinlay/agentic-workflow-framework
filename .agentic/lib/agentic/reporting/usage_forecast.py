@@ -1,10 +1,11 @@
 """Dormant v1 forecast method; generic assumptions, then comparable history.
 
-Default ROUGH tokens/hour are illustrative generic numbers, not project data,
-calibration evidence, confidence intervals or admission estimates. Ten distinct
-finished comparable tickets switch future forecasts to a weighted measured
-rate. Zero/unknown effort and unknown actuals cannot train it. Only supplied
-history strictly before the forecast is eligible. Callers authenticate evidence;
+Default ROUGH tokens/hour apply only with no comparable history. The first
+finished comparable ticket supplies a weighted measured rate, labelled ROUGH
+until the measured threshold. Generic rates are not calibration evidence,
+confidence intervals or admission estimates. Zero/unknown effort and unknown
+actuals cannot train it. Only supplied history strictly before the forecast is
+eligible. Callers authenticate evidence;
 these pure builders only check consistency and retain reproducible sample IDs.
 """
 from copy import deepcopy
@@ -109,11 +110,13 @@ def token_forecast(*, record_id, estimate, made_at, membership, settings, sample
     method, rate, selected = 'UNAVAILABLE', None, []
     basis = 'Time estimate or difficulty unavailable; unknown is not zero'
     if seconds is not None and item['difficulty'] is not None:
-        if len(eligible) >= policy['measured_threshold']:
-            method, selected = 'MEASURED', eligible
+        if eligible:
+            method = 'MEASURED' if len(eligible) >= policy['measured_threshold'] else 'ROUGH'
+            selected = eligible
             rate = Fraction(sum(s['actual_tokens'] for s in selected) * 3600,
                             sum(s['effort_seconds'] for s in selected))
-            basis = 'Finished comparable tickets; sum actual tokens / sum effort hours; before cutoff'
+            basis = ('History from ' if method == 'MEASURED' else 'Labelled rough figure from ')
+            basis += str(len(selected)) + ' finished comparable measured tickets; sum tokens / sum effort hours; before cutoff'
         else:
             method = 'ROUGH'
             rate = Fraction(policy['rough_rates'][item['difficulty']])
