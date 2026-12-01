@@ -73,7 +73,7 @@
             "repository": {
               "type": "string",
               "minLength": 1,
-              "pattern": "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"
+              "pattern": "^(?!\\.+/)(?![^/]+/\\.+$)[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"
             }
           }
         },
@@ -87,7 +87,7 @@
             "uri": {
               "type": "string",
               "minLength": 1,
-              "pattern": "^(?:https://[A-Za-z0-9.-]+(?::[0-9]+)?/|urn:[a-z][a-z0-9-]*:)[A-Za-z0-9_./:-]+$"
+              "pattern": "^(?:https://[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)+(?::[0-9]+)?/[A-Za-z0-9_-][A-Za-z0-9_.-]*(?:/[A-Za-z0-9_-][A-Za-z0-9_.-]*)*|urn:awf:evidence:[A-Za-z0-9_-][A-Za-z0-9_.-]*|urn:sha256:[0-9a-f]{64})$"
             }
           }
         },
@@ -275,7 +275,7 @@
             "repository": {
               "type": "string",
               "minLength": 1,
-              "pattern": "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"
+              "pattern": "^(?!\\.+/)(?![^/]+/\\.+$)[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"
             }
           }
         },
@@ -289,7 +289,7 @@
             "uri": {
               "type": "string",
               "minLength": 1,
-              "pattern": "^(?:https://[A-Za-z0-9.-]+(?::[0-9]+)?/|urn:[a-z][a-z0-9-]*:)[A-Za-z0-9_./:-]+$"
+              "pattern": "^(?:https://[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)+(?::[0-9]+)?/[A-Za-z0-9_-][A-Za-z0-9_.-]*(?:/[A-Za-z0-9_-][A-Za-z0-9_.-]*)*|urn:awf:evidence:[A-Za-z0-9_-][A-Za-z0-9_.-]*|urn:sha256:[0-9a-f]{64})$"
             }
           }
         },
@@ -585,7 +585,7 @@
               "repository": {
                 "type": "string",
                 "minLength": 1,
-                "pattern": "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"
+                "pattern": "^(?!\\.+/)(?![^/]+/\\.+$)[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"
               }
             }
           }
@@ -629,7 +629,7 @@
                     "repository": {
                       "type": "string",
                       "minLength": 1,
-                      "pattern": "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"
+                      "pattern": "^(?!\\.+/)(?![^/]+/\\.+$)[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"
                     }
                   }
                 }
@@ -681,7 +681,7 @@
               "uri": {
                 "type": "string",
                 "minLength": 1,
-                "pattern": "^(?:https://[A-Za-z0-9.-]+(?::[0-9]+)?/|urn:[a-z][a-z0-9-]*:)[A-Za-z0-9_./:-]+$"
+                "pattern": "^(?:https://[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)+(?::[0-9]+)?/[A-Za-z0-9_-][A-Za-z0-9_.-]*(?:/[A-Za-z0-9_-][A-Za-z0-9_.-]*)*|urn:awf:evidence:[A-Za-z0-9_-][A-Za-z0-9_.-]*|urn:sha256:[0-9a-f]{64})$"
               }
             }
           }
@@ -725,7 +725,7 @@
                     "uri": {
                       "type": "string",
                       "minLength": 1,
-                      "pattern": "^(?:https://[A-Za-z0-9.-]+(?::[0-9]+)?/|urn:[a-z][a-z0-9-]*:)[A-Za-z0-9_./:-]+$"
+                      "pattern": "^(?:https://[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)+(?::[0-9]+)?/[A-Za-z0-9_-][A-Za-z0-9_.-]*(?:/[A-Za-z0-9_-][A-Za-z0-9_.-]*)*|urn:awf:evidence:[A-Za-z0-9_-][A-Za-z0-9_.-]*|urn:sha256:[0-9a-f]{64})$"
                     }
                   }
                 }

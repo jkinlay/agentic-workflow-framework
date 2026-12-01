@@ -124,6 +124,101 @@ class ReferenceTests(unittest.TestCase):
                 with self.assertRaises(ValidationError):
                     self.contracts.validate("reference-record", bad)
 
+    def test_evidence_unsafe_locators_are_refused_in_native_and_adopted_keys(self):
+        # Assemble unsafe inputs so publication never contains a real locator.
+        slash = "/"
+        colon = ":"
+        urn = colon.join(("urn", "awf", "evidence")) + colon
+        drive = "C" + colon + slash + slash.join(("Users", "example", "run.log"))
+        home = slash + slash.join(("home", "example", ".ssh", "id_rsa"))
+        unc = slash * 2 + slash.join(("server", "share", "artifact"))
+        https = "https" + colon + slash * 2 + "evidence.example.invalid" + slash
+        bodies = (drive, home, unc, "x/" + drive, "x/" + home, "x/" + unc)
+        values = [urn + body for body in bodies]
+        values.extend(colon.join(("urn", namespace, body))
+                      for namespace, body in (("file", drive), ("x", home), ("x", unc)))
+        values.append(colon.join(("urn", "aws", "secretsmanager", "us-east-1", "1",
+                                  "secret", "prod-db-password")))
+        for name in ("password", "secret", "token", "key", "PASSWORD", "Secret", "TOKEN", "Key"):
+            for separator in (colon, "="):
+                segment = name + separator + "example-value"
+                values.extend((urn + segment, urn + "run/" + segment,
+                               https + segment, https + "run/" + segment))
+        values.extend((https + slash.join(("a", "..", "..", "etc")),
+                       https + "x%2Fy", https + "x?" + "token" + "=" + "example",
+                       https + "x#frag", https.replace("https", "HTTPS") + "x",
+                       "https" + colon + slash * 2 + "localhost/x",
+                       "https" + colon + slash * 2 + "user" + colon + "pw@h/x",
+                       "file" + colon + slash * 3 + drive,
+                       urn + "opaque" + colon + "nested", urn + "..",
+                       colon.join(("urn", "unknown", "artifact"))))
+        for uri in values:
+            for field in ("identity", "adopted_key"):
+                record = deepcopy(self.records["evidence"])
+                if field == "adopted_key":
+                    record.update(identity={"provisional_id": "urn:awf:provisional:example-7"},
+                                  provisional=True)
+                record[field] = {"uri": uri}
+                for check in (validate, lambda r: self.contracts.validate("reference-record", r)):
+                    with self.subTest(uri=uri, field=field, check=check), self.assertRaises(ValidationError):
+                        check(record)
+
+    def test_git_dot_only_segments_are_refused_in_native_and_adopted_keys(self):
+        for count in (1, 2, 3, 8):
+            dots = "." * count
+            for repository in (dots + "/repo", "owner/" + dots, dots + "/" + dots):
+                for field in ("identity", "adopted_key"):
+                    record = deepcopy(self.records["git"])
+                    if field == "adopted_key":
+                        record.update(identity={"provisional_id": "urn:awf:provisional:example-7"},
+                                      provisional=True)
+                    record[field] = {"repository": repository}
+                    for check in (validate, lambda r: self.contracts.validate("reference-record", r)):
+                        with self.subTest(repository=repository, field=field), self.assertRaises(ValidationError):
+                            check(record)
+
+    def test_acceptance_refuses_unadopted_references_and_duplicate_evidence(self):
+        decision = dict(build=self.records["git"], environment={"id": "test", "revision": "image-7"},
+                        scenario=self.records["document"], evidence=[self.records["evidence"]],
+                        decision="ACCEPT", decider="example-owner", decided_at=NOW, execution_authority=False)
+        for binding, system in (("build", "git"), ("build", "evidence"),
+                                ("scenario", "document"), ("evidence", "evidence")):
+            provisional = deepcopy(self.records[system])
+            provisional.update(identity={"provisional_id": "urn:awf:provisional:example-7"},
+                               provisional=True)
+            bad = dict(decision, **{binding: [provisional] if binding == "evidence" else provisional})
+            for check in (validate_acceptance, lambda r: self.contracts.validate("acceptance-decision", r)):
+                with self.subTest(binding=binding, system=system), self.assertRaises(ValidationError):
+                    check(bad)
+            adopted = adopt(provisional, self.records[system]["identity"], self.records[system])
+            good = dict(decision, **{binding: [adopted] if binding == "evidence" else adopted})
+            self.assertEqual(good, validate_acceptance(good))
+        for outcome in ("ACCEPT", "REJECT"):
+            bad = dict(decision, decision=outcome,
+                       evidence=[self.records["evidence"], deepcopy(self.records["evidence"])])
+            for check in (validate_acceptance, lambda r: self.contracts.validate("acceptance-decision", r)):
+                with self.subTest(outcome=outcome), self.assertRaises(ValidationError):
+                    check(bad)
+
+    def test_closed_evidence_forms_and_non_dot_repository_segments_validate(self):
+        for uri in ("https://evidence.example.invalid/runs/7",
+                    "https://evidence.example.invalid:443/runs/result-7.json",
+                    "urn:awf:evidence:result-7.json", "urn:sha256:" + "a" * 64):
+            native = deepcopy(self.records["evidence"])
+            native["identity"] = {"uri": uri}
+            provisional = deepcopy(native)
+            provisional.update(identity={"provisional_id": "urn:awf:provisional:example-7"},
+                               provisional=True)
+            adopted = adopt(provisional, native["identity"], native)
+            for record in (native, adopted):
+                with self.subTest(uri=uri):
+                    self.assertEqual(record, validate(record))
+                    self.contracts.validate("reference-record", record)
+        for repository in ("example/project", ".owner/repo.git", "owner/.repo", "a../b.."):
+            record = deepcopy(self.records["git"])
+            record["identity"] = {"repository": repository}
+            self.assertEqual(record, validate(record))
+
     def test_unverified_reasons_and_authority(self):
         for system, record in self.records.items():
             observations = [("TARGET_MISSING", lambda r: None),

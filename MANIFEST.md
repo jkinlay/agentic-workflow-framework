@@ -69,7 +69,7 @@ The machine manifest excludes itself and this human-readable file to avoid recur
 | `.agentic/docs/48-AWF50-DESIGN-PLAN.md` | `49c23fa721a1bc41708f583b9bca9613c79f39963a670726e6a8b140a45ec84c` |
 | `.agentic/docs/49-AWF54-R2-W1-W2-INTERFACE.md` | `68442e9468d629752ffee05da17eb2393a36b28504db646b0a94c04153b6e3dd` |
 | `.agentic/docs/52-ADOPTION-REPAIRS.md` | `15bf4d36f6b2b64b32dc2bdd7f4c969e3a501e52e07dab46bcc85122bab60d91` |
-| `.agentic/docs/56-REVISION-PINNED-REFERENCES.md` | `a78e8ad975f4d304803ffd781617a20938e2bb3874d20e1862babdf9678d85cd` |
+| `.agentic/docs/56-REVISION-PINNED-REFERENCES.md` | `1a15a53e5395786e72f101aab142c152cb64b6ddc4ec50b094efd6f984b53b68` |
 | `.agentic/docs/JIRA-WRITE-SCOPE.md` | `0e613dab6288b420210b87d088d38dbebc9a5d43faaa4640d703952a045193f9` |
 | `.agentic/docs/REFERENCE-JIRA-ADAPTER.md` | `6f26fd81e5525178084e22995863f61579a0ed4d960ca5ef28d488e2bca70e9a` |
 | `.agentic/docs/REPORTING-196.md` | `5f6f2f2ee0751e2efa5c49c5c781e28eb60e4f4283e8fb33786cb115832f2696` |
@@ -172,7 +172,7 @@ The machine manifest excludes itself and this human-readable file to avoid recur
 | `.agentic/lib/agentic/publication.py` | `efee34da1076a136ebeea5a7baf2364dba533a3b727070c380689c2bfa65f9cb` |
 | `.agentic/lib/agentic/publication_readiness.py` | `cbc0a38cb74bc646bd77b81d914c088b7d2088ded6944c7d4a4cd631ca1e466e` |
 | `.agentic/lib/agentic/publication_sqlite_fixture.py` | `5d652443163f6ff2072b14eeb1c3ecf0b7b9a17cd81964cde66bb217261d4e0e` |
-| `.agentic/lib/agentic/references.py` | `2f969fc6de32c93176d74567b728616d7e648ffbbe7c417a4209b6d17b2bff2a` |
+| `.agentic/lib/agentic/references.py` | `ab4689246490462c6231863992d9b7c972b82d7cfdaaaca7b8045566a988ae56` |
 | `.agentic/lib/agentic/release_trust.py` | `a8d468759d1c974b5a06ae3855b7bf17ea2e1a937edf4d0c1c76a7bef8988896` |
 | `.agentic/lib/agentic/reporting/__init__.py` | `723e4874b32aaae6b5cd307a53c6d62b78af2524dbb8c2eb5ec1f54dd9df7aae` |
 | `.agentic/lib/agentic/reporting/analysis.py` | `906617702da477fbd1aa9b3fa644acdef86d99dd1001ae4d36d34384c93b2c68` |
@@ -241,7 +241,7 @@ The machine manifest excludes itself and this human-readable file to avoid recur
 | `.agentic/review-loop/worker-prompt.md` | `41fdc2f23c7ba34063afe7482146618d75aa9e277f1e0f803e4214d4992241e7` |
 | `.agentic/review-loop/worker-result.schema.json` | `cb6f0e3c2a57810b62a627492216a3d5a0739f0d159cb389b36007f8fcaffe9a` |
 | `.agentic/routing.yaml` | `df98a354f1617c94f4c2d211b84f1b8c432e6058f2cdc9010d9a942dcb0f08f4` |
-| `.agentic/schemas/acceptance-decision.schema.json` | `9b3c73c11493f0b9957557fc2bcf8ef31ed0a6120eed2ce090b24bc3a3a30ffa` |
+| `.agentic/schemas/acceptance-decision.schema.json` | `2d906c3791494ad01882716d81fb411d252ee52d5bfa7fb1da246e0e0d8b221b` |
 | `.agentic/schemas/activation-status.schema.json` | `0d3bab062bd2f1176afadd0cd4f2cdff40fe07c33eb308c0bba80725cbb598ad` |
 | `.agentic/schemas/amendment-result.schema.json` | `ee5344a659b5544ce368cb6beee945a61fdb46dcc7dcf6d3e2c2da92926bd669` |
 | `.agentic/schemas/authorization-request.schema.json` | `e757c82d6f0909230fe0c4c1a24924f48c686724ce208db5f9b98676c2dae7a0` |
@@ -286,7 +286,7 @@ The machine manifest excludes itself and this human-readable file to avoid recur
 | `.agentic/schemas/publication-scan.schema.json` | `710595e572ab37354d4e54e15d067abc8f67bdbdeee98091db0213b060857585` |
 | `.agentic/schemas/reconciliation.schema.json` | `37a89eb37109fa811a7736d164eb442fc6c11cbae7595b0dbd20a827724dbd7c` |
 | `.agentic/schemas/recovery.schema.json` | `99f476e67b6944b6871a0fb656e02d86cd02613ae4caa65bc83b38c71e85a375` |
-| `.agentic/schemas/reference-record.schema.json` | `d993aa3ff434d581521ced73e6496a4c7978f0319854745c02b09c4742b22596` |
+| `.agentic/schemas/reference-record.schema.json` | `a6d7fcbc5cf067c0ce8b31b112a4ed6e4b97d1db213017d4dd42e0c74149795e` |
 | `.agentic/schemas/review-cap-disposition.schema.json` | `3b21a5804abb9af3d70d7319646fb87f577582514508672630a610c3c8838c87` |
 | `.agentic/schemas/review-completion.schema.json` | `ef71cb56285af40b08a45c966604689cfa781fdcd1dbbe6f29d11623d7ca0633` |
 | `.agentic/schemas/review-submission.schema.json` | `d5e831e2eab94f34bb403c09a9c993a7c7b8bd1acb2d437a5d8c47bce28474e1` |
@@ -681,7 +681,7 @@ The machine manifest excludes itself and this human-readable file to avoid recur
 | `.agentic/tests/test_review_tiers_195_gates.py` | `c8fcb55aa1a2ee54a1a2fdb9de32d8d2da711f478da2bc8448b8114aa8d06b6d` |
 | `.agentic/tests/test_review_tiers_195_overcap.py` | `a61714da852e0851211b107fa60da213db4e3cf6f2003c7acbdeb0f19aa337a9` |
 | `.agentic/tests/test_review_tiers_195_record.py` | `278dce62051453deedca690f8beace3cc25987f45e1a79021b591dde641913b0` |
-| `.agentic/tests/test_revision_references.py` | `e64f6f91269119f125c7d55c30097f27f29481053061a4108bc65638596d4f6d` |
+| `.agentic/tests/test_revision_references.py` | `6bdc50b17b4092ca011124351d8bdb59f527b83d4dd06e62d8a3039a80522904` |
 | `.agentic/tests/test_rollback_refusal_expectations.py` | `68128d90caa6ff132ae0b46492d5866e10b339106213a1fa232270a669aac5d8` |
 | `.agentic/tests/test_routine_publication.py` | `49a27d2afd91c4c5283ef9b55671bd74633fe4a5420505e0479fbcd19cb5fd3d` |
 | `.agentic/tests/test_routing_cli.py` | `b35ef80596be581f491856bda3fbd018cd2198c03ff083a8d11df380df2b2bae` |
@@ -871,7 +871,7 @@ The machine manifest excludes itself and this human-readable file to avoid recur
 | `scripts/build_release.py` | `a3e2265cfc66506305fca098c8148db0e9297e458fa9f05602d2b76da5fa6ce6` |
 | `scripts/build_skill_distribution.py` | `4deacc432d525694fcd2f1c17956c6053b9b15e5665af292702477a127439a46` |
 | `scripts/check_installed_self_test_shards.py` | `3eff232f5ae37ddf6aba008bcfaaa58d7bd09349135eca4b54ddf4e58af930dc` |
-| `scripts/generate_contracts.py` | `71bcec7cbe843ca4dde7af1f67a84d6f5b9794650734a5173fddfb27a1fe61b7` |
+| `scripts/generate_contracts.py` | `9bf2cca291e8c3e9285a5f65fdb45244e98d9c1860ca57da4fefe7a19d9c5544` |
 | `scripts/generate_examples.py` | `2805abbccefa81a51e245c2af37a856d9cfbb7c98cbbfc606a54a111d0718617` |
 | `scripts/generate_interaction.py` | `5067de4cd3cbc313122739db16ee43374a5e5fbea65787303ded251716d379cb` |
 | `scripts/generate_prompts.py` | `27f7023e321b441bf267d26e6521d110b7efe60b0b0541b2917d6d4533116c1f` |

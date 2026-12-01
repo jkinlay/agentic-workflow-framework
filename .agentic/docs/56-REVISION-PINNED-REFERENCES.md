@@ -38,7 +38,16 @@ newline or encoding normalization. State JSON rejects duplicate keys.
 
 Closed schemas refuse extra fields, including raw logs. Identifiers refuse local
 absolute paths, credentials, URI user information, query strings, fragments and
-percent escapes. Keep source contents in their homes; upstream records contain
+percent escapes. Evidence accepts only lowercase `https://` with a dotted DNS
+host, optional numeric port and nonempty artifact path; `urn:awf:evidence:`
+followed by one artifact ID; or `urn:sha256:` followed by 64 lowercase hex digits.
+Path components and artifact IDs start with an ASCII letter, digit, underscore
+or hyphen, then contain only those characters and dots. Colons and equals signs
+cannot occur in them, excluding drive forms and credential assignments.
+Leading or repeated slashes and dot-only components refuse. Other URN namespaces
+refuse; extending this closed set requires a reviewed schema change. Git
+repository identities contain two slash-separated segments; neither may consist
+only of dots. Keep source contents in their homes; upstream records contain
 only references. Do not paste logs, credentials or ticket-specific copies into
 reference records. See the [generated Jira example](../examples/reference-jira.json).
 
@@ -71,7 +80,8 @@ itself performs no write to any external system.
 [acceptance-decision](../schemas/acceptance-decision.schema.json) binds a Git
 commit/tree or artifact build reference, environment identity and revision,
 scenario revision reference, at least one evidence artifact reference, decision,
-decider and decision time. Any missing binding refuses. Validate embedded
+decider and decision time. Missing bindings, unadopted provisional references
+and duplicate evidence entries refuse. Validate embedded
 references and verify them before relying on the decision. An acceptance record
 grants no execution authority. This offline core adds no adapters or CLI commands;
 existing contracts, reviews and Jira digest bindings retain their checks.

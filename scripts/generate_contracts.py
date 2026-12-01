@@ -43,11 +43,18 @@ def reference_schemas():
     atom = text(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")
     digest = text(pattern=r"^[0-9a-f]{64}$")
     git_sha = text(pattern=r"^[0-9a-f]{40}$")
+    # Closed artifact forms: DNS HTTPS paths, AWF evidence IDs and SHA-256 URNs.
+    # Components exclude colons/equality, escapes and dot-only path segments.
+    label = r"[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?"
+    component = r"[A-Za-z0-9_-][A-Za-z0-9_.-]*"
+    evidence_uri = (rf"^(?:https://{label}(?:\.{label})+(?::[0-9]+)?/"
+                    rf"{component}(?:/{component})*|urn:awf:evidence:{component}|"
+                    r"urn:sha256:[0-9a-f]{64})$")
     native = {
         "jira": obj({"namespace": atom, "key": text(pattern=r"^[A-Z][A-Z0-9_]*-[1-9][0-9]*$")}),
         "document": obj({"namespace": atom, "id": atom}),
-        "git": obj({"repository": text(pattern=r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")}),
-        "evidence": obj({"uri": text(pattern=r"^(?:https://[A-Za-z0-9.-]+(?::[0-9]+)?/|urn:[a-z][a-z0-9-]*:)[A-Za-z0-9_./:-]+$")}),
+        "git": obj({"repository": text(pattern=r"^(?!\.+/)(?![^/]+/\.+$)[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")}),
+        "evidence": obj({"uri": text(pattern=evidence_uri)}),
         "awf_state": obj({"path": text(pattern=r"^records/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+\.json$")}),
     }
     provisional = obj({"provisional_id": text(pattern=r"^urn:awf:provisional:[A-Za-z0-9_-]+$")})
@@ -71,10 +78,12 @@ def reference_schemas():
             "allOf": [{"if": {"properties": {"provisional": const(True)}},
                        "then": {"properties": {"identity": provisional}},
                        "else": {"properties": {"identity": native[system]}, "not": {"required": ["adopted_key"]}}}]}))
-    reference = ref("reference-record")
+    reference = {**ref("reference-record"), "allOf": [
+        {"if": {"properties": {"provisional": const(True)}},
+         "then": {"required": ["adopted_key"]}}]}
     decision = obj({"build": {**reference, "properties": {"system": enum("git", "evidence")}},
                     "environment": obj({"id": atom, "revision": atom}), "scenario": reference,
-                    "evidence": arr({**reference, "properties": {"system": const("evidence")}}, 1),
+                    "evidence": arr({**reference, "properties": {"system": const("evidence")}}, 1, uniqueItems=True),
                     "decision": enum("ACCEPT", "REJECT"), "decider": atom,
                     "decided_at": text(format="date-time"), "execution_authority": const(False)})
     return {"reference-record": record, "acceptance-decision": decision}

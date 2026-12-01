@@ -44,7 +44,7 @@ def validate(record):
 
 
 def validate_acceptance(record):
-    """Require all decision bindings; confer no merge/sign-off authority."""
+    """Require adopted bindings and distinct evidence; confer no authority."""
     _shape("acceptance-decision", record)
     for reference in [record["build"], record["scenario"], *record["evidence"]]:
         validate(reference)
