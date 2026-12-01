@@ -100,7 +100,7 @@ def usage_section(kind, data, snapshot, binding):
         from .usage_entry import _text
         require(all(snapshot['report']['scope'].get(k) == v for k, v in scope.items()),
                 'REPORT_USAGE_SCOPE_MISMATCH')
-        text = _text(snapshot['report']).rstrip()
+        text = _text(snapshot['report'], live_metadata=True).rstrip()
     else:
         require(snapshot.get('status') == 'UNAVAILABLE', 'REPORT_USAGE_SNAPSHOT_INVALID')
         text = 'Unknown: ' + snapshot['reason']

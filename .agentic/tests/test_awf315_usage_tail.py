@@ -2,8 +2,11 @@
 import json
 import os
 from pathlib import Path
+import runpy
+import subprocess
 import sys
 import tempfile
+import time
 from types import SimpleNamespace
 import unittest
 from unittest import mock
@@ -14,9 +17,89 @@ from agentic import ValidationError, operating as op
 from agentic.budgeting import codex_jsonl_usage, codex_usage, fresh_settings
 from agentic.canonical import sha256
 from agentic.providers.github_review_host import HostDriver
+from agentic.providers.codex_token_limiter import _CodexEvents
 from agentic.safeio import run_bounded
 from test_operating import governance
 import test_awf242_pre_a3 as fixtures
+
+
+class ParserCompletionParityTests(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(tempfile.gettempdir()) / ('awf315-parsers-' + uuid.uuid4().hex)
+        self.root.mkdir()
+        adapter = Path(__file__).resolve().parents[1] / 'adapters/reference_controller_adapter.py'
+        self.watcher = runpy.run_path(str(adapter))['_SubprocessRunner']._WATCHER
+        events = [dict(type='thread.started', thread_id='synthetic-thread'),
+                  dict(type='turn.started'),
+                  dict(type='turn.completed', usage=dict(input_tokens=70, output_tokens=30)),
+                  dict(type='turn.started'),
+                  dict(type='turn.completed', usage=dict(input_tokens=11, output_tokens=9))]
+        self.raw = b'\n'.join(json.dumps(event).encode() for event in events)
+
+    def watcher_usage(self, raw, *, exited, enforced):
+        directory = self.root / uuid.uuid4().hex
+        directory.mkdir()
+        release, emitted = directory / 'release', directory / 'emitted'
+        program = ('import sys,time\nfrom pathlib import Path\n'
+            'sys.stdout.buffer.write(' + repr(raw) + ')\nsys.stdout.buffer.flush()\n'
+            'Path(' + repr(str(emitted)) + ').write_text("emitted")\n')
+        if not exited:
+            program += ('while not Path(' + repr(str(release)) + ').exists():\n'
+                        ' time.sleep(0.01)\n')
+        spec = dict(argv=[sys.executable, '-B', '-c', program], cwd=str(directory),
+            env=dict(os.environ), stdin='', timeout=10, max_output_bytes=1024*1024,
+            max_stderr_bytes=1024*1024, config_source='synthetic', launch_nonce='synthetic',
+            handoff_path=str(directory / 'handoff.json'),
+            startup_proof_path=str(directory / 'startup.json'),
+            terminal_proof_path=str(directory / 'terminal.json'),
+            budget_accounting=True, budget_enforcement=enforced)
+        path = directory / 'spec.json'
+        path.write_text(json.dumps(spec))
+        process = subprocess.Popen([sys.executable, '-B', '-c', self.watcher, str(path)],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        try:
+            if not exited:
+                deadline = time.monotonic() + 10
+                while not emitted.exists() and process.poll() is None and time.monotonic() < deadline:
+                    time.sleep(0.01)
+                self.assertTrue(emitted.exists(), 'Synthetic child did not emit telemetry')
+                self.assertIsNone(process.poll())
+                self.assertFalse(Path(spec['terminal_proof_path']).exists(),
+                                 'A running child cannot supply terminal usage')
+                return None
+            stdout, stderr = process.communicate(timeout=15)
+            self.assertEqual(0, process.returncode, (stdout, stderr))
+            return json.loads(Path(spec['terminal_proof_path']).read_text())['actual_tokens']
+        finally:
+            release.write_text('release')
+            # Reap only this owned watcher; its child exits when released.
+            process.communicate(timeout=15)
+
+    def test_same_final_record_through_every_parser(self):
+        cases = (('terminated', self.raw + b'\n', True, 120),
+                 ('unterminated-exited', self.raw, True, 120),
+                 ('unterminated-running', self.raw, False, None),
+                 ('unterminated-truncated', self.raw[:-1], True, None))
+        for name, raw, exited, expected in cases:
+            with self.subTest(case=name, parser='shared'):
+                self.assertEqual(expected, codex_jsonl_usage(raw, stream_complete=exited)['actual_tokens'])
+            with self.subTest(case=name, parser='review-host'):
+                driver = HostDriver.__new__(HostDriver)
+                self.assertEqual(expected, driver._observe_usage_tail(self.root / name, raw,
+                    stream_complete=exited)['actual_tokens'])
+            with self.subTest(case=name, parser='standalone'):
+                limiter = mock.Mock()
+                limiter.journal.read.return_value = dict(plan=dict(reservation_tokens=1000))
+                decoder = _CodexEvents(limiter, 'synthetic-attempt')
+                decoder.feed('stdout', raw)
+                if exited:
+                    decoder.end()
+                observed = limiter.observe.call_args.args[1]
+                actual = observed['counter_tokens'] if observed['complete'] and not observed['unknown'] else None
+                self.assertEqual(expected, actual)
+            for enforced in (False, True):
+                with self.subTest(case=name, parser='watcher', enforced=enforced):
+                    self.assertEqual(expected, self.watcher_usage(raw, exited=exited, enforced=enforced))
 
 
 class UsageTailTests(unittest.TestCase):

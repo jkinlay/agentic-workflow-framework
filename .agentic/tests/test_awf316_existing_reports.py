@@ -167,7 +167,7 @@ class ExistingUsageReportsTests(unittest.TestCase):
         unknown = next(p for p in report['persons'] if p['status'] == 'UNKNOWN')
         self.assertEqual(unknown['usage']['actual_tokens'], 100)
         self.assertIsNone(report['entity_averages']['persons']['mean_tokens'])
-        self.assertEqual(report['entity_averages']['persons']['entity_denominator'], 1)
+        self.assertEqual(report['entity_averages']['persons']['entity_denominator'], 0)
         body = compose.compose_report('eod', self.supplied(), BINDING, usage_snapshot=snapshot,
                                       verify_sources=lambda value, binding: value)
         self.assertIn('Unknown', body['data']['sections']['Usage (tokens)'])
