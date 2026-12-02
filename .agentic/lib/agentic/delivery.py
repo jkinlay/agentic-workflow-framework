@@ -34,6 +34,41 @@ def require_accepted_contract(contract, accepted_contract_hash):
         raise ValidationError("UNVERIFIED: contract differs from accepted intake digest")
 
 
+def intake_delivery(config, ticket_key=None):
+    """Read a sealed intake path binding; a supplied digest cannot create one."""
+    from .review_tiers import runtime_assignment
+    runtime = (config or {}).get('_awf_runtime', {}) or {}
+    if not isinstance(runtime, dict):
+        raise ValidationError('AWF runtime configuration context must be an object')
+    assignments = runtime.get('intake_assignments', {})
+    if ticket_key is not None and isinstance(assignments, dict) and ticket_key not in assignments:
+        return None
+    assignment = runtime_assignment(config, ticket_key=ticket_key)
+    if assignment is None or 'delivery' not in assignment:
+        return None
+    value = assignment['delivery']
+    import re
+    if (not isinstance(value, dict) or set(value) != {'delivery_path', 'contract_hash'}
+            or value['delivery_path'] not in PATHS
+            or not isinstance(value['contract_hash'], str)
+            or re.fullmatch(r'[0-9a-f]{64}', value['contract_hash']) is None):
+        raise ValidationError('UNVERIFIED: malformed accepted intake delivery record')
+    return deepcopy(value)
+
+
+def resolved_delivery_path(config, contract, *, ticket_key=None):
+    """A reduced lifecycle contract cannot hide an accepted non-software path."""
+    intake = intake_delivery(config, ticket_key or contract.get('ticket') or contract.get('issue_id'))
+    path = delivery_path(contract)
+    if intake is None:
+        return path
+    if 'delivery_path' in contract and path != intake['delivery_path']:
+        raise ValidationError('UNVERIFIED: delivery path differs from accepted intake')
+    if 'contract_id' in contract:
+        require_accepted_contract(contract, intake['contract_hash'])
+    return intake['delivery_path']
+
+
 def _authorize(reference, role, identity, terminal, contract, contracts, authorization):
     from .authorization import verify_record
     if not isinstance(authorization, dict):

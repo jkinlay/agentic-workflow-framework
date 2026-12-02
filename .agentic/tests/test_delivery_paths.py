@@ -81,6 +81,18 @@ class DeliveryTests(unittest.TestCase):
                        acceptance_criteria=[{"id": ac["id"], "verdict": "PASS"} for ac in c["acceptance_criteria"]])
             r["human_run"] = self.reference(run)
         self.accepted_contract_hash = fingerprint("contract", c)
+        # Terminal gate fixtures carry the controller's sealed intake binding.
+        from agentic.cli import _ReviewedConfigWithRuntime
+        from agentic.intake_assignment import assign_intake
+        intake_config, state = deepcopy(dict(self.config)), {}
+        intake_config['jira']['enabled'] = False
+        assignment = assign_intake(intake_config, {
+            'key': c['ticket'], 'contract': c, 'summary': 'Routine work',
+            'description': '', 'risk_flags': [],
+            'write_paths': [(Path('docs') / 'procedure.md').as_posix()]},
+            state, None, now=NOW, controller_actor_id='fixture-controller')
+        self.config = _ReviewedConfigWithRuntime(dict(self.config), {
+            'intake_assignments': {c['ticket']: assignment}})
         self.authority = DeliveryAuthority(self.config, NOW)
         if path == "design_procedure":
             for name, ref in zip(c["responsible_reviewers"], r["agreements"]):

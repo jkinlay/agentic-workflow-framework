@@ -216,6 +216,8 @@ def main(argv=None, default_root=None):
     closeout_parser = sub.add_parser("validate-closeout", help="Bind a closeout record to recorded Git objects; never reads the working tree")
     closeout_parser.add_argument("record", type=Path)
     closeout_parser.add_argument("--contract", type=Path, help="Accepted ticket contract; required for non-software delivery closeout")
+    closeout_parser.add_argument("--assignment-state", type=Path, help="Controller-owned persisted intake-assignment state")
+    closeout_parser.add_argument("--config", type=Path)
     closeout_parser.add_argument("--repository", type=Path, help="Git repository whose object store holds the recorded commits (default: project root)")
     closeout_parser.add_argument("--render", action="store_true", help="Also print the derived Markdown rendering (output only)")
     digest_parser = sub.add_parser("digest", help="Render a fixed-shape evidence digest from validated records")
@@ -602,7 +604,20 @@ def main(argv=None, default_root=None):
                     contract = load(args.contract) if args.contract is not None else None
                     if contract is None and record.get("delivery_path", "software_change") != "software_change":
                         raise ValidationError("Non-software delivery closeout requires --contract")
-                    output = validate_closeout(record, args.repository or root, contracts, contract=contract)
+                    from .delivery import intake_delivery, resolved_delivery_path
+                    config = load(args.config or root / ".agentic/PROJECT_CONFIG.yaml")
+                    ticket = (contract or {}).get("ticket") or record.get("binding", {}).get("issue_id")
+                    if args.assignment_state is not None:
+                        if ticket is None:
+                            raise ValidationError("Closeout needs a ticket binding to select its intake record")
+                        config, _ = _load_cli_intake_assignment(config, args.assignment_state, ticket)
+                    intake = intake_delivery(config, ticket) if ticket is not None else None
+                    if contract is None and intake is not None and intake["delivery_path"] != "software_change":
+                        raise ValidationError("Non-software delivery closeout requires --contract")
+                    if contract is not None:
+                        resolved_delivery_path(config, contract, ticket_key=ticket)
+                    output = validate_closeout(record, args.repository or root, contracts, contract=contract,
+                        **({"accepted_contract_hash": intake["contract_hash"]} if intake is not None else {}))
                     if args.render:
                         output["markdown"] = render_markdown(record)
                 elif args.command == "cap-plan":

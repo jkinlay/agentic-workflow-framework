@@ -720,7 +720,7 @@ def cap_disposition_record_id(record):
 
 def _delivery_contract_checks(config, workflow, contract, snapshot, contracts, *,
                               accepted_policy_root=None, accepted_contract_hash=None):
-    from .delivery import delivery_path, require_accepted_contract
+    from .delivery import delivery_path, intake_delivery, require_accepted_contract
     from .policy import policy_hash
     from .jira_lifecycle import owner_closure_required
     validate_config(config, workflow, contracts, accepted_policy_root=accepted_policy_root)
@@ -730,12 +730,9 @@ def _delivery_contract_checks(config, workflow, contract, snapshot, contracts, *
         raise ValidationError("Configure actual trusted owner IDs before merge authorization")
     contracts.validate("ticket-contract", contract)
     contracts.validate("jira-snapshot", snapshot)
-    from .review_tiers import runtime_assignment
-    assignment = runtime_assignment(config, ticket_key=contract["ticket"])
-    if assignment is not None and "delivery" in assignment:
-        intake = assignment["delivery"]
-        if (not isinstance(intake, dict) or set(intake) != {"delivery_path", "contract_hash"}
-                or intake["delivery_path"] != delivery_path(contract)
+    intake = intake_delivery(config, contract["ticket"])
+    if intake is not None:
+        if (intake["delivery_path"] != delivery_path(contract)
                 or accepted_contract_hash is not None and accepted_contract_hash != intake["contract_hash"]):
             raise ValidationError("UNVERIFIED: delivery path or digest differs from accepted intake")
         accepted_contract_hash = intake["contract_hash"]
@@ -751,7 +748,9 @@ def _delivery_contract_checks(config, workflow, contract, snapshot, contracts, *
         raise ValidationError("Contract omitted or altered snapshot requirements/dependencies")
     if owner_closure_required(config, snapshot) and not contract["owner_closure_required"]:
         raise ValidationError("Snapshot summary/labels match jira.owner_closure_keywords; the contract must set owner_closure_required")
-    if "delivery_path" in contract or accepted_contract_hash is not None:
+    if delivery_path(contract) != "software_change" and intake is None:
+        raise ValidationError("UNVERIFIED: accepted intake delivery record required")
+    if accepted_contract_hash is not None:
         require_accepted_contract(contract, accepted_contract_hash)
     return accepted_contract_hash
 

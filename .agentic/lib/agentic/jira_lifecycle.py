@@ -53,8 +53,8 @@ def planned_write(config, contract, event, facts, *, issue_type="LEAF", current_
     if not config["jira"].get("lifecycle_writes", {"in_progress": True, "in_review": True, "done": True}).get(key, True):
         return None, f"jira.lifecycle_writes.{key} is false"
     guards = EVENT_GUARDS[event]
-    from .delivery import delivery_path
-    if delivery_path(contract) != "software_change":
+    from .delivery import resolved_delivery_path
+    if resolved_delivery_path(config, contract) != "software_change":
         if event == "PR_READY":
             guards = ["review_ready"]
         elif event == "JIRA_RECONCILED":

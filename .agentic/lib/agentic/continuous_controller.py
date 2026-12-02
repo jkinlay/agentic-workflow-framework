@@ -2176,9 +2176,9 @@ def production_batch_closeout(store, *, config, request, coordinator,
 			latest = observe_issue_policy(key)
 			if isinstance(latest, dict):
 				_require(latest.get('contract') == policy_context[key].get('contract'), 'Batch delivery contract changed before write')
-				if 'contract' in latest:
-					from .jira_lifecycle import planned_write
-					planned_write(config, latest['contract'], 'JIRA_RECONCILED', {'merge_confirmed': True, 'closeout_valid': True})
+				from .jira_lifecycle import planned_write
+				contract = _batch_closure_contract(store, config, record['binding'], latest.get('contract'))
+				planned_write(config, contract, 'JIRA_RECONCILED', {'merge_confirmed': True, 'closeout_valid': True})
 				latest = {key: value for key, value in latest.items() if key != 'contract'}
 			return latest
 		policy = _observe_jira_write_policy(config, record['binding']['issue_id'], observe_contract_policy, now, store=store)
@@ -2194,6 +2194,29 @@ def production_batch_closeout(store, *, config, request, coordinator,
 	return {'batch_id': candidate['batch_id'], 'generation': candidate['generation'],
 		'constituents': deepcopy(batch['constituents']), 'jira': result,
 		'count_allowed': False, 'execution_authority': False}
+
+
+def _batch_closure_contract(store, config, binding, supplied=None):
+	"""Resolve protected intake independently of the Jira policy observer."""
+	from .delivery import intake_delivery, resolved_delivery_path
+	issue = binding['issue_id']
+	contract = deepcopy(supplied or {})
+	_require(contract.get('ticket', issue) == issue, 'Batch delivery contract names another ticket')
+	contract['ticket'] = issue
+	accepted = intake_delivery(config, issue)
+	state = jira_assignment_state(store)
+	if issue in state.get('tier_assignments', {}):
+		from .intake_assignment import load_runtime_assignments
+		working = dict(config)
+		working.pop('_awf_runtime', None)
+		load_runtime_assignments(working, state, ticket_key=issue)
+		retained = intake_delivery(working, issue)
+		_require(accepted is None or accepted == retained, 'Batch accepted intake delivery changed')
+		config, accepted = working, retained
+	if accepted is not None and 'contract_hash' in binding:
+		_require(binding['contract_hash'] == accepted['contract_hash'], 'Batch contract differs from accepted intake digest')
+	contract['delivery_path'] = resolved_delivery_path(config, contract, ticket_key=issue)
+	return contract
 
 
 def _batch_jira_inputs(config, batch, observed_merge, policy_context, now):
@@ -3347,7 +3370,7 @@ def _production_batch_jira_reconciliation(store, *, config, role, batch, observe
 				if facts.get('issue_type') == 'EPIC':
 					key, reason = None, 'Epics are never transitioned'
 				else:
-					closure_contract = deepcopy(facts.get('contract', {}))
+					closure_contract = _batch_closure_contract(store, config, record['binding'], facts.get('contract'))
 					closure_contract['owner_closure_required'] = owner_hold or closure_contract.get('owner_closure_required', False)
 					key, reason = planned_write(config, closure_contract, 'JIRA_RECONCILED',
 						{'merge_confirmed': True, 'closeout_valid': True})

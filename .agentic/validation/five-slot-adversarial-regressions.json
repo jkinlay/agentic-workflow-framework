@@ -1765,6 +1765,60 @@
       "regression_id": "AWF322-S2-MINOR-3",
       "source_finding_id": "AWF322-SECOND-LOOK-MINOR-3",
       "test_id": "DeliveryFindingTests.test_legacy_golden_has_fixed_outputs_without_head_lookup"
+    },
+    {
+      "category": "receipt-replay",
+      "evidence_path": ".agentic/tests/test_delivery_path_findings.py",
+      "name": "Software delivery final gate needs no intake record",
+      "permanent": true,
+      "regression_id": "AWF322-S4-MAJOR",
+      "source_finding_id": "AWF322-SECOND-ADVISORY-MAJOR",
+      "test_id": "DeliveryFindingTests.test_schema4_software_gate_needs_no_intake_but_refuses_mismatch"
+    },
+    {
+      "category": "receipt-replay",
+      "evidence_path": ".agentic/tests/test_delivery_path_findings.py",
+      "name": "Caller digest cannot replace nonsoftware intake delivery",
+      "permanent": true,
+      "regression_id": "AWF322-S4-HASH",
+      "source_finding_id": "AWF322-SECOND-ADVISORY-HASH",
+      "test_id": "DeliveryFindingTests.test_nonsoftware_gate_hash_never_replaces_intake_delivery_record"
+    },
+    {
+      "category": "receipt-replay",
+      "evidence_path": ".agentic/tests/test_delivery_path_findings.py",
+      "name": "Batch resolves sealed delivery without observer contract",
+      "permanent": true,
+      "regression_id": "AWF322-S4-BATCH",
+      "source_finding_id": "AWF322-SECOND-ADVISORY-BATCH",
+      "test_id": "DeliveryFindingTests.test_batch_resolves_intake_without_policy_contract"
+    },
+    {
+      "category": "receipt-replay",
+      "evidence_path": ".agentic/tests/test_delivery_path_findings.py",
+      "name": "Contractless merge closeout consults persisted intake",
+      "permanent": true,
+      "regression_id": "AWF322-S4-CLI",
+      "source_finding_id": "AWF322-SECOND-ADVISORY-CLI",
+      "test_id": "DeliveryFindingTests.test_cli_persisted_intake_refuses_contractless_merge"
+    },
+    {
+      "category": "receipt-replay",
+      "evidence_path": ".agentic/tests/test_delivery_path_findings.py",
+      "name": "Successors inherit delivery path and path fields",
+      "permanent": true,
+      "regression_id": "AWF322-S4-SUCCESSOR",
+      "source_finding_id": "AWF322-SECOND-ADVISORY-SUCCESSOR",
+      "test_id": "DeliveryFindingTests.test_successor_inherits_delivery_path_and_fields"
+    },
+    {
+      "category": "receipt-replay",
+      "evidence_path": ".agentic/tests/test_delivery_path_findings.py",
+      "name": "Every main controller rule sentence remains within budget",
+      "permanent": true,
+      "regression_id": "AWF322-S4-PROMPT",
+      "source_finding_id": "AWF322-SECOND-ADVISORY-PROMPT",
+      "test_id": "DeliveryFindingTests.test_every_main_controller_rule_sentence_survives"
     }
   ]
 }
