@@ -64,7 +64,7 @@ class ReleaseHygieneTests(unittest.TestCase):
             (self.root / name).write_text('# Current instructions\n', encoding='utf-8')
 
     def test_current_generated_prompts_accepted(self):
-        self.assertEqual(5, check_release(self.root)['prompts'])
+        self.assertEqual(7, check_release(self.root)['prompts'])
 
     def test_historical_pilot_exemption_does_not_hide_operational_files(self):
         parent = self.root / '.agentic/benchmarks/native'

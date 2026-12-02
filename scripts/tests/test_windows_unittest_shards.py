@@ -116,11 +116,11 @@ class ShardTests(unittest.TestCase):
         expected = {
             '.agentic/tests/test_awf238_migration_identity.py': 7,
             '.agentic/tests/test_awf238_same_version_identity.py': 9,
-            '.agentic/tests/test_awf243_review_regressions.py': 4,
+            '.agentic/tests/test_awf243_review_regressions.py': 1,
             '.agentic/tests/test_awf307_combined_visibility.py': 10,
             '.agentic/tests/test_awf307_excluded_refusal_proofs.py': 4,
             '.agentic/tests/test_awf307_jira_owner_policy.py': 10,
-            '.agentic/tests/test_awf307_jira_whole_repository.py': 8,
+            '.agentic/tests/test_awf307_jira_whole_repository.py': 3,
             '.agentic/tests/test_awf307_queue_owner_policy.py': 2,
             '.agentic/tests/test_bootstrap_configuration.py': 9,
             '.agentic/tests/test_continuous_controller_planning.py': 3,
@@ -138,8 +138,27 @@ class ShardTests(unittest.TestCase):
         allocation = self.allocation()
         for path, shard in expected.items():
             suite = path.rsplit("/", 1)[0]
-            self.assertEqual([shard], [index for index, paths in allocation[suite].items()
+            expected_shards = ([8, 9] if path == 'scripts/tests/test_installed_adopter_configuration.py'
+                               else [shard])
+            self.assertEqual(expected_shards, [index for index, paths in allocation[suite].items()
                                        if path in paths], path)
+        path = 'scripts/tests/test_installed_adopter_configuration.py'
+        self.assertEqual((9, 8), runner.WINDOWS_CASE_SPLITS[path][0])
+        real = Path(__file__).resolve().parents[2] / path
+        tree = ast.parse(real.read_text(encoding='utf-8'))
+        names = [item.name for node in tree.body if isinstance(node, ast.ClassDef)
+                 for item in node.body
+                 if isinstance(item, ast.FunctionDef) and item.name.startswith('test')]
+        fake = type('InstalledAdopterConfigurationTests', (unittest.TestCase,),
+                    {name: (lambda self: None) for name in names})
+        halves = []
+        for shard in (9, 8):
+            tests = unittest.defaultTestLoader.loadTestsFromTestCase(fake)
+            halves.append([case._testMethodName for case in runner.split_cases(path, tests, shard)])
+        self.assertEqual(['test_installed_tests_pass_with_non_default_adopter_configuration'], halves[0])
+        self.assertEqual(['test_installed_tests_isolate_accepted_shared_owner_policy'], halves[1])
+        self.assertEqual(set(), set(halves[0]) & set(halves[1]))
+        self.assertCountEqual(names, halves[0] + halves[1])
         runner.guard(self.root, allocation)
 
     def test_production_jira_count_regression_keeps_measured_whole_module_pin(self):
@@ -153,9 +172,9 @@ class ShardTests(unittest.TestCase):
         expected = {
             '.agentic/tests/test_awf238_pre_f3.py': 9,
             '.agentic/tests/test_awf238_second_look.py': 1,
-            '.agentic/tests/test_awf244_controller_wiring.py': 8,
+            '.agentic/tests/test_awf244_controller_wiring.py': 7,
             '.agentic/tests/test_reporting_e13_regressions.py': 1,
-            'scripts/tests/test_ac42_e2e.py': 10,
+            'scripts/tests/test_ac42_e2e.py': 8,
         }
         for path in expected:
             suite, name = path.rsplit('/', 1)
