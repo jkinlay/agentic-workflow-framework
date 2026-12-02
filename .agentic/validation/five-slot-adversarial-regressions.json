@@ -1720,6 +1720,51 @@
       "regression_id": "AWF307-R315r2-F01-HISTORICAL-DONE",
       "source_finding_id": "R315r2-F01",
       "test_id": "HistoricalDoneTests.test_retained_closure_count_gate_refuses_old_done_attempts"
+    },
+    {
+      "category": "provider-identity",
+      "evidence_path": ".agentic/tests/test_delivery_path_findings.py",
+      "name": "Contract context and accepted intake bind every delivery path",
+      "permanent": true,
+      "regression_id": "AWF322-S2-MAJOR-1",
+      "source_finding_id": "AWF322-SECOND-LOOK-MAJOR-1",
+      "test_id": "DeliveryFindingTests.test_untrusted_contract_context_is_refused"
+    },
+    {
+      "category": "receipt-replay",
+      "evidence_path": ".agentic/tests/test_delivery_path_findings.py",
+      "name": "Delivery signoffs require exact verified owner authorization",
+      "permanent": true,
+      "regression_id": "AWF322-S2-MAJOR-2",
+      "source_finding_id": "AWF322-SECOND-LOOK-MAJOR-2",
+      "test_id": "DeliveryFindingTests.test_each_signoff_needs_its_own_authorization"
+    },
+    {
+      "category": "receipt-replay",
+      "evidence_path": ".agentic/tests/test_delivery_path_findings.py",
+      "name": "Batch merge cannot close a nonsoftware delivery contract",
+      "permanent": true,
+      "regression_id": "AWF322-S2-MINOR-1",
+      "source_finding_id": "AWF322-SECOND-LOOK-MINOR-1",
+      "test_id": "DeliveryFindingTests.test_batch_merge_never_closes_nonsoftware_contract"
+    },
+    {
+      "category": "receipt-replay",
+      "evidence_path": ".agentic/tests/test_delivery_path_findings.py",
+      "name": "New schema three contracts cannot omit the delivery path at intake",
+      "permanent": true,
+      "regression_id": "AWF322-S2-MINOR-2",
+      "source_finding_id": "AWF322-SECOND-LOOK-MINOR-2",
+      "test_id": "DeliveryFindingTests.test_controller_intake_validates_before_any_mutation"
+    },
+    {
+      "category": "receipt-replay",
+      "evidence_path": ".agentic/tests/test_delivery_path_findings.py",
+      "name": "Legacy delivery golden outputs cannot depend on current HEAD",
+      "permanent": true,
+      "regression_id": "AWF322-S2-MINOR-3",
+      "source_finding_id": "AWF322-SECOND-LOOK-MINOR-3",
+      "test_id": "DeliveryFindingTests.test_legacy_golden_has_fixed_outputs_without_head_lookup"
     }
   ]
 }

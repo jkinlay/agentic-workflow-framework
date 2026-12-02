@@ -1,4 +1,4 @@
-"""Offline delivery terminals. Injected ports only read; none grants execution.
+"""Offline delivery terminals. Readers and replay bindings grant no execution.
 
 Revision 4 contracts are new intake. Absent delivery_path in revision 3 means
 software_change, without mutating or rehashing the legacy contract.
@@ -27,6 +27,35 @@ def validate_intake_contract(contract, contracts):
     if "delivery_path" not in contract:
         raise ValidationError("New contract requires delivery_path at intake")
     return delivery_path(contract)
+
+
+def require_accepted_contract(contract, accepted_contract_hash):
+    if accepted_contract_hash != fingerprint("contract", contract):
+        raise ValidationError("UNVERIFIED: contract differs from accepted intake digest")
+
+
+def _authorize(reference, role, identity, terminal, contract, contracts, authorization):
+    from .authorization import verify_record
+    if not isinstance(authorization, dict):
+        raise ValidationError("UNVERIFIED: delivery owner authorization required")
+    subject = {"contract_hash": fingerprint("contract", contract), "delivery_path": delivery_path(contract),
+               "role": role, "identity": identity, "record": deepcopy(reference), "terminal": deepcopy(terminal)}
+    key = fingerprint("delivery_subject", subject)
+    records = authorization.get("records")
+    if not isinstance(records, dict):
+        raise ValidationError("UNVERIFIED: delivery authorization records unavailable")
+    record = records.get(key)
+    if not isinstance(record, dict):
+        raise ValidationError("UNVERIFIED: exact delivery sign-off lacks owner authorization")
+    try:
+        result = verify_record(record, record.get("request"), None, authorization["config"], contracts,
+            authorization["now"], delivery_subject=subject, verify_source=authorization.get("verify_source"),
+            replay_ledger=authorization.get("replay_ledger"),
+            accepted_policy_root=authorization.get("accepted_policy_root"))
+    except (KeyError, TypeError):
+        raise ValidationError("UNVERIFIED: delivery authorization context unavailable") from None
+    if result.get("live_source_verified") is not True or result.get("decision") != "AUTHORIZE":
+        raise ValidationError("UNVERIFIED: delivery authorization not verified")
 
 
 def _same(left, right, reason):
@@ -65,7 +94,8 @@ def _current_document(document, observer):
     return current
 
 
-def validate_delivery_closeout(record, contract, contracts, reader, current_document=None):
+def validate_delivery_closeout(record, contract, contracts, reader, current_document=None, *,
+                               accepted_contract_hash=None, authorization=None):
     """Verify a published approval or human acceptance; never execute a scenario.
 
     current_document is a host-injected read-only latest-revision observer. A
@@ -74,6 +104,7 @@ def validate_delivery_closeout(record, contract, contracts, reader, current_docu
     if contracts is None or not callable(reader) or not isinstance(contract, dict):
         raise ValidationError("Delivery closeout requires contract, schemas and read-only reader")
     contract, record = deepcopy(contract), deepcopy(record)
+    require_accepted_contract(contract, accepted_contract_hash)
     contracts.validate("ticket-contract", contract)
     contracts.validate("delivery-closeout", record)
     path = delivery_path(contract)
@@ -100,6 +131,7 @@ def validate_delivery_closeout(record, contract, contracts, reader, current_docu
             agreement = _retained(ref, reader, contracts, "document-agreement")
             _same(agreement["contract_hash"], contract_hash, "Agreement contract mismatch")
             _same(agreement["document"], document, "Document edit voids agreement")
+            _authorize(ref, "reviewer", agreement["reviewer"], document, contract, contracts, authorization)
             reviewers.append(agreement["reviewer"])
             agreements.append(agreement)
         if sorted(reviewers) != sorted(contract["responsible_reviewers"]):
@@ -107,6 +139,7 @@ def validate_delivery_closeout(record, contract, contracts, reader, current_docu
         publication = _retained(record["publication"], reader, contracts, "document-publication")
         _same(publication["contract_hash"], contract_hash, "Publication contract mismatch")
         _same(publication["document"], document, "Published revision differs from agreed revision")
+        _authorize(record["publication"], "publisher", publication["publisher"], document, contract, contracts, authorization)
         for agreement in agreements:
             if timestamp(agreement["agreed_at"]) > timestamp(publication["published_at"]):
                 raise ValidationError("Publication precedes responsible agreement")
@@ -121,6 +154,8 @@ def validate_delivery_closeout(record, contract, contracts, reader, current_docu
         for key in ("build", "environment", "scenario", "decider"):
             _same(acceptance[key], contract["acceptance_scope"][key], "Acceptance scope mismatch")
         run = _retained(record["human_run"], reader, contracts, "human-run")
+        _authorize(record["human_run"], "operator", run["operator"], record["acceptance"], contract, contracts, authorization)
+        _authorize(record["acceptance"], "decider", acceptance["decider"], record["acceptance"], contract, contracts, authorization)
         _same(run["contract_hash"], contract_hash, "Human run contract mismatch")
         for key in ("build", "environment", "scenario", "evidence"):
             _same(run[key], acceptance[key], "Human run acceptance binding mismatch")

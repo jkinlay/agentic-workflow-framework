@@ -352,6 +352,14 @@ def assign_intake(config, ticket, state, jira_client, *, now, controller_actor_i
     """Assign once, verify the Jira receipt, then make the record current in state."""
     if not isinstance(state, dict):
         raise ValidationError("AWF state must be an object")
+    contract = copy.deepcopy(ticket.get("contract"))
+    if contract is not None:
+        from pathlib import Path
+        from .contracts import Contracts
+        from .delivery import validate_intake_contract
+        validate_intake_contract(contract, Contracts(Path(__file__).resolve().parents[2] / "schemas"))
+        if contract["ticket"] != ticket.get("key"):
+            raise ValidationError("Intake contract belongs to a different ticket")
     if not isinstance(controller_actor_id, (str, int)) or controller_actor_id == "":
         raise ValidationError("Review assignment requires the controller actor identity")
     store = store if store is not None else getattr(jira_client, 'controller_store', None)
@@ -361,6 +369,9 @@ def assign_intake(config, ticket, state, jira_client, *, now, controller_actor_i
     classification = classify_ticket(config, ticket)
     record = _record(ticket["key"], classification, source=source,
                      assigned_by=controller_actor_id, now=now)
+    if contract is not None:
+        record["delivery"] = {"contract_hash": fingerprint("contract", contract),
+                              "delivery_path": contract["delivery_path"]}
     record["jira"] = _jira_receipt(config, jira_client, record, controller_actor_id, state, store)
     sealed = _seal(record)
     _store(state, sealed)
@@ -580,6 +591,8 @@ def change_assignment(config, ticket_key, state, jira_client, *, requested_tier,
     record = _record(ticket_key, classification, source="owner_change",
                      assigned_by=controller_actor_id, now=now,
                      previous_assignment_id=current["assignment_id"], change_audit=audit)
+    if "delivery" in current:
+        record["delivery"] = copy.deepcopy(current["delivery"])
     record["jira"] = _jira_receipt(config, jira_client, record, controller_actor_id, state, store)
     sealed = _seal(record)
     _store(state, sealed)

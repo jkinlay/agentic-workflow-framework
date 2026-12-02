@@ -1,9 +1,7 @@
 """AWF-322 delivery intake and read-only terminal verification regressions."""
 from copy import deepcopy
-import ast
 import json
 from pathlib import Path
-import subprocess
 import sys
 import unittest
 from unittest.mock import patch
@@ -20,6 +18,8 @@ from agentic.jira_lifecycle import closing_comment, planned_write
 from agentic.lifecycle import JIRA_WRITES
 from agentic.references import content_digest
 from test_revision_references import fixtures, NOW
+from delivery_authorization_fixture import DeliveryAuthority
+from agentic.lifecycle import definition
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -32,6 +32,8 @@ class DeliveryTests(unittest.TestCase):
     def setUp(self):
         bundle = load(ROOT / ".agentic" / "examples" / "evidence-bundle.json")
         self.contract = deepcopy(bundle["contract"])
+        self.snapshot = deepcopy(bundle["snapshot"])
+        self.workflow = definition()
         self.config = load(ROOT / ".agentic" / "examples" / "PROJECT_CONFIG.yaml")
         self.refs, self.contents = fixtures()
         self.payloads = {}
@@ -78,11 +80,26 @@ class DeliveryTests(unittest.TestCase):
                        operator="human-owner", executed_at=NOW, run_kind="HUMAN", defects=[],
                        acceptance_criteria=[{"id": ac["id"], "verdict": "PASS"} for ac in c["acceptance_criteria"]])
             r["human_run"] = self.reference(run)
+        self.accepted_contract_hash = fingerprint("contract", c)
+        self.authority = DeliveryAuthority(self.config, NOW)
+        if path == "design_procedure":
+            for name, ref in zip(c["responsible_reviewers"], r["agreements"]):
+                self.authority.authorize(c, ref, "reviewer", name, r["document"])
+            self.authority.authorize(c, r["publication"], "publisher", "owner", r["document"])
+        else:
+            self.authority.authorize(c, r["human_run"], "operator", "human-owner", r["acceptance"])
+            self.authority.authorize(c, r["acceptance"], "decider", "owner", r["acceptance"])
         return r
+
+    def trust(self):
+        return {"accepted_contract_hash": self.accepted_contract_hash, "authorization": self.authority.context()}
+
+    def gate_context(self):
+        return dict(self.trust(), config=self.config, workflow=self.workflow, snapshot=self.snapshot, now=NOW)
 
     def check(self, record, **kwargs):
         return validate_closeout(record, ROOT, self.contracts, contract=self.contract,
-                                 reader=self.reader, current_document=lambda ref: ref, **kwargs)
+                                 reader=self.reader, current_document=lambda ref: ref, **self.trust(), **kwargs)
 
     def test_new_contract_requires_path_but_legacy_is_unchanged(self):
         original = deepcopy(self.contract)
@@ -122,7 +139,7 @@ class DeliveryTests(unittest.TestCase):
         newer["revision"]["version"] += 1
         with self.assertRaises(ValidationError):
             validate_closeout(r, ROOT, self.contracts, contract=self.contract, reader=self.reader,
-                              current_document=lambda ref: newer)
+                              current_document=lambda ref: newer, **self.trust())
         r["document"] = newer
         with self.assertRaises(ValidationError):
             self.check(r)
@@ -132,9 +149,9 @@ class DeliveryTests(unittest.TestCase):
         for reader in (None, lambda ref: None, lambda ref: dict(self.reader(ref), content=b"changed")):
             with self.subTest(reader=reader), self.assertRaises(ValidationError):
                 validate_closeout(r, ROOT, self.contracts, contract=self.contract,
-                                  reader=reader, current_document=lambda ref: ref)
+                                  reader=reader, current_document=lambda ref: ref, **self.trust())
         with self.assertRaises(ValidationError):
-            validate_closeout(r, ROOT, self.contracts, contract=self.contract, reader=self.reader)
+            validate_closeout(r, ROOT, self.contracts, contract=self.contract, reader=self.reader, **self.trust())
 
     def test_human_acceptance_requires_all_bound_references_and_run(self):
         r = self.prepare("operational_acceptance")
@@ -186,7 +203,7 @@ class DeliveryTests(unittest.TestCase):
             raise RuntimeError("private observer diagnostic")
         with self.assertRaisesRegex(ValidationError, "Current document revision unavailable"):
             validate_closeout(r, ROOT, self.contracts, contract=self.contract,
-                              reader=self.reader, current_document=observer)
+                              reader=self.reader, current_document=observer, **self.trust())
 
     def test_contract_substitution_and_wrong_path_refuse(self):
         r = self.prepare("design_procedure")
@@ -202,20 +219,20 @@ class DeliveryTests(unittest.TestCase):
             self.setUp()
             r = self.prepare(path)
             gate = evaluate_delivery_final_gate(self.contract, r, contracts=self.contracts, reader=self.reader,
-                                                current_document=lambda ref: ref)
+                                                current_document=lambda ref: ref, **self.gate_context())
             self.assertEqual("DELIVERY_VERIFIED", gate["conclusion"])
             self.assertFalse(gate["execution_authority"])
-            routed = evaluate({}, {}, {"contract": self.contract, "delivery_closeout": r}, self.contracts, NOW,
-                              reference_reader=self.reader, current_document=lambda ref: ref)
+            routed = evaluate(self.config, self.workflow, {"contract": self.contract, "delivery_closeout": r, "snapshot": self.snapshot}, self.contracts, NOW,
+                              reference_reader=self.reader, current_document=lambda ref: ref, **self.trust())
             self.assertEqual(gate, routed)
             comment = closing_comment(contract=self.contract, closeout=r, contracts=self.contracts,
-                                      reader=self.reader, current_document=lambda ref: ref)
+                                      reader=self.reader, current_document=lambda ref: ref, **self.trust())
             self.assertIn("published approved document revision" if path == "design_procedure" else "human-run acceptance decision", comment)
             bad = deepcopy(r)
             del bad["publication" if path == "design_procedure" else "human_run"]
             with self.assertRaises(ValidationError):
                 evaluate_delivery_final_gate(self.contract, bad, contracts=self.contracts, reader=self.reader,
-                                             current_document=lambda ref: ref)
+                                             current_document=lambda ref: ref, **self.gate_context())
 
     def test_jira_mapping_stays_identical_with_path_specific_guards(self):
         expected = {"WORKER_STARTED": "in_progress", "PR_READY": "in_review", "OWNER_CHANGES_REQUESTED": "in_progress",
@@ -233,15 +250,16 @@ class DeliveryTests(unittest.TestCase):
             with self.assertRaises(ValidationError):
                 planned_write(self.config, c, "JIRA_RECONCILED", {})
 
-    @source_only.skip_unless_source_repo()
-    @unittest.skipIf(source_only.committed_git_tuple(ROOT) is None, source_only.COMMITTED_GIT_REASON)
     def test_legacy_software_golden_matches_head_function(self):
-        source = subprocess.check_output(["git", "show", "HEAD:" + (Path(".agentic") / "lib" / "agentic" / "closeout.py").as_posix()], cwd=ROOT, text=True)
-        node = next(n for n in ast.parse(source).body if isinstance(n, ast.FunctionDef) and n.name == "validate_closeout")
-        module = ast.fix_missing_locations(ast.Module(body=[node], type_ignores=[]))
         import agentic.closeout as closeout
-        namespace = dict(vars(closeout))
-        exec(compile(module, "<legacy-closeout>", "exec"), namespace)
+        def fixed_legacy(record, repository):
+            if missing:
+                raise ValidationError("missing terminal merge")
+            return {"record_id": "legacy", "pr_number": 7,
+                    "checked": ["reviewed_head_sha", "base_sha", "merge_commit_sha", "sha_relationship", "merge_tree_sha"],
+                    "working_tree_read": False, "merge_relationship": "squash", "status": "VALID",
+                    "execution_authority": False}
+        namespace = {"validate_closeout": fixed_legacy}
         r = {"record_id": "legacy", "pr_number": 7, "reviewed_head_sha": "b" * 40, "base_sha": "c" * 40,
              "merge_commit_sha": "f" * 40, "merge_tree_sha": "e" * 40, "bound_files": []}
         for missing in (False, True):

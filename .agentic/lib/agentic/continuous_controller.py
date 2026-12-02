@@ -2158,10 +2158,13 @@ def production_batch_closeout(store, *, config, request, coordinator,
 			issue = member['binding']['issue_id']
 			_require_canonical_issue(issue, observe_issue_identity=observe_issue_identity, now=now)
 			policy = observe_issue_policy(issue)
-			_require(isinstance(policy, dict) and set(policy) == {'issue_key', 'issue_type', 'snapshot', 'observed_at'} and
+			_require(isinstance(policy, dict) and {'issue_key', 'issue_type', 'snapshot', 'observed_at'} <= set(policy)
+				and set(policy) <= {'issue_key', 'issue_type', 'snapshot', 'observed_at', 'contract'} and
 				policy['issue_key'] == issue, 'Batch Jira policy observation differs from canonical issue')
 			fresh(policy['observed_at'], now, _evidence_max_age(config))
 			policy_context[issue] = deepcopy({key: policy[key] for key in ('issue_type', 'snapshot')})
+			if 'contract' in policy:
+				policy_context[issue]['contract'] = deepcopy(policy['contract'])
 	# Check retained identity again after external observations, before T11 can
 	# prepare any intents; W1 remains the sole authority for retained bytes.
 	_require(production_batch_operation(config=config, request=request, coordinator=coordinator) == candidate,
@@ -2169,7 +2172,16 @@ def production_batch_closeout(store, *, config, request, coordinator,
 	def guarded_write(record):
 		require_jira_write_identity(config, observe_provider_identity())
 		_require_canonical_issue(record['binding']['issue_id'], observe_issue_identity=observe_issue_identity, now=now)
-		policy = _observe_jira_write_policy(config, record['binding']['issue_id'], observe_issue_policy, now, store=store)
+		def observe_contract_policy(key):
+			latest = observe_issue_policy(key)
+			if isinstance(latest, dict):
+				_require(latest.get('contract') == policy_context[key].get('contract'), 'Batch delivery contract changed before write')
+				if 'contract' in latest:
+					from .jira_lifecycle import planned_write
+					planned_write(config, latest['contract'], 'JIRA_RECONCILED', {'merge_confirmed': True, 'closeout_valid': True})
+				latest = {key: value for key, value in latest.items() if key != 'contract'}
+			return latest
+		policy = _observe_jira_write_policy(config, record['binding']['issue_id'], observe_contract_policy, now, store=store)
 		_require(policy['issue_type'] == 'LEAF', 'Epics are never transitioned')
 		from .jira_lifecycle import owner_closure_required
 		_require(not owner_closure_required(config, policy['snapshot']), 'Owner closure is required before the Done write')
@@ -2225,7 +2237,11 @@ def _batch_jira_inputs(config, batch, observed_merge, policy_context, now):
 			_require(_owned_path(path) == path and not path.endswith(('/*', '/**')), 'Constituent path is not canonical')
 	_require(isinstance(policy_context, dict) and set(policy_context) <= issues, 'Batch policy context names a foreign issue')
 	for facts in policy_context.values():
-		_require(isinstance(facts, dict) and set(facts) <= {'issue_type', 'owner_closure_required', 'snapshot'}, 'Malformed constituent policy context')
+		_require(isinstance(facts, dict) and set(facts) <= {'issue_type', 'owner_closure_required', 'snapshot', 'contract'}, 'Malformed constituent policy context')
+		if 'contract' in facts:
+			from .delivery import delivery_path
+			_require(isinstance(facts['contract'], dict), 'Missing constituent contract')
+			delivery_path(facts['contract'])
 		_require(facts.get('issue_type', 'LEAF') in {'LEAF', 'EPIC'} and type(facts.get('owner_closure_required', False)) is bool, 'Invalid constituent policy facts')
 		if 'snapshot' in facts:
 			snapshot = facts['snapshot']
@@ -3331,7 +3347,9 @@ def _production_batch_jira_reconciliation(store, *, config, role, batch, observe
 				if facts.get('issue_type') == 'EPIC':
 					key, reason = None, 'Epics are never transitioned'
 				else:
-					key, reason = planned_write(config, {'owner_closure_required': owner_hold}, 'JIRA_RECONCILED',
+					closure_contract = deepcopy(facts.get('contract', {}))
+					closure_contract['owner_closure_required'] = owner_hold or closure_contract.get('owner_closure_required', False)
+					key, reason = planned_write(config, closure_contract, 'JIRA_RECONCILED',
 						{'merge_confirmed': True, 'closeout_valid': True})
 				if key is None:
 					with store.transaction() as db:

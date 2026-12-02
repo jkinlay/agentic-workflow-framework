@@ -30,6 +30,11 @@ def local_semantics(name, value):
             for child in item:
                 recurse(child)
     recurse(value)
+    if name == "ticket-contract":
+        # Record validation also serves already accepted legacy contracts.
+        # Newly authored contracts are checked by assign_intake before mutation.
+        from .delivery import delivery_path
+        delivery_path(value)
     if name == "owner-authorization":
         decision, fields = parse_text(value["source"]["raw_body"])
         if decision != value["decision"] or fields != request_fields(value):
@@ -210,6 +215,7 @@ def main(argv=None, default_root=None):
     sub.add_parser("capabilities")
     closeout_parser = sub.add_parser("validate-closeout", help="Bind a closeout record to recorded Git objects; never reads the working tree")
     closeout_parser.add_argument("record", type=Path)
+    closeout_parser.add_argument("--contract", type=Path, help="Accepted ticket contract; required for non-software delivery closeout")
     closeout_parser.add_argument("--repository", type=Path, help="Git repository whose object store holds the recorded commits (default: project root)")
     closeout_parser.add_argument("--render", action="store_true", help="Also print the derived Markdown rendering (output only)")
     digest_parser = sub.add_parser("digest", help="Render a fixed-shape evidence digest from validated records")
@@ -567,6 +573,9 @@ def main(argv=None, default_root=None):
                     local_semantics(args.type, value)
                     output = {"record_shape_and_local_semantics_valid": True, "cross_record_validation_required": True, "live_source_verified": False, "execution_authority": False}
                     if args.type == "ticket-contract":
+                        from .canonical import fingerprint
+                        from .delivery import delivery_path
+                        output["intake"] = {"contract_hash": fingerprint("contract", value), "delivery_path": delivery_path(value)}
                         from .review_policy import check_tier_declaration
                         config = load(root / ".agentic/PROJECT_CONFIG.yaml")
                         paths = value["scope"]["expected_paths"] + value["scope"]["allowed_adjacent_paths"]
@@ -590,7 +599,10 @@ def main(argv=None, default_root=None):
                 elif args.command == "validate-closeout":
                     from .closeout import render_markdown, validate_closeout
                     record = load(args.record)
-                    output = validate_closeout(record, args.repository or root, contracts)
+                    contract = load(args.contract) if args.contract is not None else None
+                    if contract is None and record.get("delivery_path", "software_change") != "software_change":
+                        raise ValidationError("Non-software delivery closeout requires --contract")
+                    output = validate_closeout(record, args.repository or root, contracts, contract=contract)
                     if args.render:
                         output["markdown"] = render_markdown(record)
                 elif args.command == "cap-plan":

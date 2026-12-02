@@ -114,12 +114,14 @@ def apply_read_back(record, observed_status, observed_actor=None, observed_at=No
 
 
 def closing_comment(pr_number=None, reviewed_head_sha=None, merge_commit_sha=None, *,
-                    contract=None, closeout=None, contracts=None, reader=None, current_document=None):
+                    contract=None, closeout=None, contracts=None, reader=None, current_document=None,
+                    accepted_contract_hash=None, authorization=None):
     if contract is not None and contract.get("delivery_path", "software_change") != "software_change":
         from .closeout import validate_closeout
         from .canonical import canonical
         report = validate_closeout(closeout, None, contracts, contract=contract, reader=reader,
-                                   current_document=current_document)
+                                   current_document=current_document, accepted_contract_hash=accepted_contract_hash,
+                                   authorization=authorization)
         terminal = report["terminal_event"]
         identity = canonical(terminal.get("adopted_key", terminal["identity"])).decode("utf-8")
         if report["delivery_path"] == "design_procedure":
