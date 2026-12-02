@@ -34,6 +34,7 @@ The machine manifest excludes itself and this human-readable file to avoid recur
 | `.agentic/defaults/OPERATING_CONFIG.yaml` | `bf0bec942d708a7ce3cdbdacd5328d7f0afee8b5a519a15c277e499ee2fc5893` |
 | `.agentic/defaults/PROJECT_CONFIG.yaml` | `9388c6e028ef1726f83fce22860f9b9a11eb4a8464b4bd4dadabfa26ee4938e9` |
 | `.agentic/defaults/routing.yaml` | `df98a354f1617c94f4c2d211b84f1b8c432e6058f2cdc9010d9a942dcb0f08f4` |
+| `.agentic/defaults/specification-review-policy.json` | `a497418449f37f0e16fbfdcf2e9683fa6e0b6651c8d8c4005137ef9c9d44923b` |
 | `.agentic/docs/20-NEW-PROJECT-SETUP.md` | `de2c608fecc36320e31f8210a73f301619b1bbc7a6b35f2d0879d1da49d59869` |
 | `.agentic/docs/22-AUTOMATED-REVIEW-LOOP.md` | `6a73c87729ff8489c8f9fe6c125e5ba31fcc31566ef78c205d3566c726c61d76` |
 | `.agentic/docs/23-TICKET-LIFECYCLE.md` | `4b55b7a6da6164e2480bcd81f7f03639caac2bcaefc3477ba89888020701b3ef` |
@@ -69,6 +70,8 @@ The machine manifest excludes itself and this human-readable file to avoid recur
 | `.agentic/docs/48-AWF50-DESIGN-PLAN.md` | `49c23fa721a1bc41708f583b9bca9613c79f39963a670726e6a8b140a45ec84c` |
 | `.agentic/docs/49-AWF54-R2-W1-W2-INTERFACE.md` | `68442e9468d629752ffee05da17eb2393a36b28504db646b0a94c04153b6e3dd` |
 | `.agentic/docs/52-ADOPTION-REPAIRS.md` | `15bf4d36f6b2b64b32dc2bdd7f4c969e3a501e52e07dab46bcc85122bab60d91` |
+| `.agentic/docs/53-SPECIFICATION-REVIEW.md` | `1396c39e50dc4bce17f1a188a1afdcc9c719f22ffc9282da99bb0bc805b15132` |
+| `.agentic/docs/54-SPECIFICATION-FORMAT.md` | `aa8d8635540024ec30a843101a3a90be52b39201677c8e2cd8d2636cca5796fc` |
 | `.agentic/docs/JIRA-WRITE-SCOPE.md` | `0e613dab6288b420210b87d088d38dbebc9a5d43faaa4640d703952a045193f9` |
 | `.agentic/docs/REFERENCE-JIRA-ADAPTER.md` | `6f26fd81e5525178084e22995863f61579a0ed4d960ca5ef28d488e2bca70e9a` |
 | `.agentic/docs/REPORTING-196.md` | `5f6f2f2ee0751e2efa5c49c5c781e28eb60e4f4283e8fb33786cb115832f2696` |
@@ -92,6 +95,9 @@ The machine manifest excludes itself and this human-readable file to avoid recur
 | `.agentic/examples/routine-action.json` | `00c033591b9928c565d6a419cf882219fad0d3ada1c0091a78759e3924dd6336` |
 | `.agentic/examples/routing-capabilities.json` | `bc0aa58bfbadfaf709eb98914232cbe36467308f85635abf0ac8e76e999efade` |
 | `.agentic/examples/routing-request.json` | `961cd9c8a0850d69bd75e38343d3962f511b6f135f35e83aa0e3d44dd6323a0e` |
+| `.agentic/examples/specification-mechanical.json` | `10202a5db1b9afa627bf179fc2bb8f509d5d7f165f6b9db230a661b9a423bfe4` |
+| `.agentic/examples/specification-review.json` | `4de6812885a5e63e99f0ba82a9882d985783af51039e41ff62394b668a69e721` |
+| `.agentic/examples/specification.md` | `985d9e64067f67edd4cca49d7c7bfefeedbaa64b3283c6777497f9ed45342fad` |
 | `.agentic/examples/status-report.json` | `f29307d27985e040a9d4dc017cba0789a35199d4dfcf424844c9e78c83149b8c` |
 | `.agentic/examples/stream-input.json` | `37097f3c73d5de9941dbd049fa29c7e9f659b7fb02b882b2978916f7d3c9cc33` |
 | `.agentic/examples/unconfigured-project.yaml` | `69b50df647d980e4de85ef87cd2517ed220c81d557e1508415576cd3238b6b23` |
@@ -210,6 +216,8 @@ The machine manifest excludes itself and this human-readable file to avoid recur
 | `.agentic/lib/agentic/safeio.py` | `8782ac7be60f17d80d5f070389d2b4cc13e1b7d8c1df177e946ea14e5d157292` |
 | `.agentic/lib/agentic/self_test_shards.py` | `87c3976c4ff0619a169960dc600ae3de2c7ad2c3d48cef527afba88e6b51bd3b` |
 | `.agentic/lib/agentic/shared_owner_policy.py` | `836edfd5c4f0f2adf2fa013fcc4b54a041a1b5be547a74f077450b495776a417` |
+| `.agentic/lib/agentic/specification_checks.py` | `9487fe3bfb3162214e66e4e264d29a84edf38587cd127407e9a93b78b310215d` |
+| `.agentic/lib/agentic/specification_review.py` | `bf0a78a32d980dfc25197840fd8948ba4996e03c8d069e6e822f412a4148071d` |
 | `.agentic/lib/agentic/status_report.py` | `e1125f60932ecfbcec14417c10b89049c480f97b8d5d70b3b1902db4f2a08b22` |
 | `.agentic/lib/agentic/status_report_store.py` | `5d34fa6d9dc356650dd6c16753edccf05018e87b2c78efd99984563f4861c7f4` |
 | `.agentic/lib/agentic/store.py` | `9b2af868fa3bad2b8b45118dff58b200b406d59fa07f6b6e91aee0a2db71f6d7` |
@@ -220,6 +228,8 @@ The machine manifest excludes itself and this human-readable file to avoid recur
 | `.agentic/prompts/controller.md` | `8a39dce209d0446a16fd1874ea8480be5fd3daf87e43e5d5ab1b857ba961816f` |
 | `.agentic/prompts/critic.md` | `bb7069683bd79bc8ec53fc7ef5b5759a986b8ff2cac4c16936a6ecd3663653e1` |
 | `.agentic/prompts/specialist-reviewer.md` | `3b26d9247428da66a8e826ad50f71ff34b48bee477289a1af15c22b8fbfe834b` |
+| `.agentic/prompts/specification-create.md` | `25ee38faaa89f54228fb39661cd5637d6be1fea87830ba7e03cbace87083cf58` |
+| `.agentic/prompts/specification-critic.md` | `2be68b81c4f5e65e6bf8fd746e8e3e7ab0c540c5eade3492d5f2a4270b88b362` |
 | `.agentic/prompts/worker.md` | `78f933e8a8ba52380817e4d0b2b8ef542a45d00500d625f128706772831a7ec3` |
 | `.agentic/requirements.lock` | `1caa688fcdcf47143b0a9e2e1b06652ac109383c405bd42a9d13ac9e8c14a253` |
 | `.agentic/review-loop/critic-prompt.md` | `29f7168d4a9b53e66ffd5b1949920a4a45a8c415f43e5e68d9a87c30385abef4` |
@@ -288,6 +298,9 @@ The machine manifest excludes itself and this human-readable file to avoid recur
 | `.agentic/schemas/scope-change.schema.json` | `af2df697979aa407f35db915703101e581cf0287831ced2f2284bf0f81a44182` |
 | `.agentic/schemas/specialist-dispatch.schema.json` | `9d8eabcf63f60700a32ea5745aafd63b8a03e6372093e4bca334829348c36899` |
 | `.agentic/schemas/specialist-review.schema.json` | `874c2996c1253c1d2aaf017aa6865b9e54abb3e5eeb128be60f5c43f6780e65e` |
+| `.agentic/schemas/specification-document.schema.json` | `a9c4b46d9713c13781b0d3ed571570b1fd19966a5a5fab446c09b28fcdc9dcbb` |
+| `.agentic/schemas/specification-mechanical.schema.json` | `130bf55732b57d076a3aebac8b1d9d2fe85f0d53d552dc9316f19fe6e140c30e` |
+| `.agentic/schemas/specification-review.schema.json` | `a3cad25546d4db24b2a5ea5bb22e1d7750731fb9c21efc7ff8d6bff51c03a405` |
 | `.agentic/schemas/status-report-input.schema.json` | `ea93dd0929e516522ea38b085af24f8bea8e2b3e430efe628aff0b4939d2d83b` |
 | `.agentic/schemas/status-report.schema.json` | `3ee8fc3689169080eacded874c4164845f200dec918e74da41ad8b9ae0f15c3b` |
 | `.agentic/schemas/ticket-attribution-observation.schema.json` | `566e5df19594ec7810959cadc7ae6c12c76f4b354125f1aebecf0457cf3d5c59` |
@@ -300,6 +313,7 @@ The machine manifest excludes itself and this human-readable file to avoid recur
 | `.agentic/schemas/work-dispatch.schema.json` | `b940a50a8a6ae1106ed4acf6893bdf4477c2c056d1f843cb7835043ae2c708a4` |
 | `.agentic/schemas/worker-result.schema.json` | `9f4b5c212459ba9fc90e1c83fadf8961eed89fe53e11ec24e72b3c70acb1e013` |
 | `.agentic/scripts/benchmark_native.py` | `27e423c7459c202e404156d78bfba95af554ef6a6e438896d2afca844ed018d2` |
+| `.agentic/scripts/check_specification.py` | `cf356c157813710fb10d7475a2ab13b5141b74daf98318f2dbb19e23ea3f0f83` |
 | `.agentic/scripts/continuous_controller.py` | `ede96178988a950404a1acaf77de7514f4b4b45cafa71277f2dc237b7f91ab9e` |
 | `.agentic/scripts/evaluate_native.py` | `bf5bacc4cc19e8a39c672d91174c310fda48d477dce3af490b3f0bdcea2a9fa3` |
 | `.agentic/scripts/external_resources.py` | `10c20b51ed8bacf667a7f02b88e8b7177fa80feed307f04af5110987c9fcd810` |
@@ -385,6 +399,10 @@ The machine manifest excludes itself and this human-readable file to avoid recur
 | `.agentic/templates/scope-change.yaml` | `e5078451787b84a33782bd4da9c1c188df8a00746e2cdbcf798b833ed13fefd6` |
 | `.agentic/templates/specialist-dispatch.yaml` | `70918627a68c663bcc93917958a40bd936c403fd2cc16da065eab2b73016fe04` |
 | `.agentic/templates/specialist-review.yaml` | `2f4e41cdc7810f827299147f59bc7666319bbe1666c8b198636de7269f5a8aac` |
+| `.agentic/templates/specification-document.yaml` | `374bb24c77cf8c93c77645e1a9f7123dc01109cc4e92c1ce34cd81f558539fe8` |
+| `.agentic/templates/specification-mechanical.yaml` | `ab4d564731c05ed3a89ea96cc038b2152669bf4de69f33c827d0fa0405c701df` |
+| `.agentic/templates/specification-review.yaml` | `d81ef572a3f89ac1e90021fd367f6a5cbf72946294079dfa7406e105e272fe37` |
+| `.agentic/templates/specification.md` | `d575c16be3d208b2fa4ad83e1e725f3ba001bf89b7ab9573c0890218f694db30` |
 | `.agentic/templates/status-report-input.yaml` | `0cd6b0dbc0231dd87a490f2a02adbeab3a342252b9a11abf17a1ea9a36be7fa4` |
 | `.agentic/templates/status-report.yaml` | `8384f10a448f1200ab36339c7a143d0539e9185271c18c2332d7ea7ac781d417` |
 | `.agentic/templates/ticket-attribution-observation.yaml` | `aaa18fe5e9638d103cbb2b09bd42a449468e8c3b95c48cd9af993471989f42f0` |
@@ -396,6 +414,7 @@ The machine manifest excludes itself and this human-readable file to avoid recur
 | `.agentic/templates/work-dispatch.yaml` | `b5f2fc50348d04c7c1b217f3d842941df02833f8c9398bdfee3a23ae3f92cfdc` |
 | `.agentic/templates/worker-result.yaml` | `d770c07863bcd51bbb3dd1d913251e07e13099fd41580b2c8597c1f799bda569` |
 | `.agentic/tests/accepted_owner_fixture.py` | `e642fb85e83730730661925f510d6a4e90e1fc9aabb04e317b9c0d63b655c8f0` |
+| `.agentic/tests/accepted_policy_fixture.py` | `7bec28488c840c0c7825ea21636e0432c25825c00f816e468646b6459389ecd0` |
 | `.agentic/tests/awf316_fixtures.py` | `c36671a04ac295d29d4ce95768de763b4a660521f8ac57f2da74aa6b627eda2c` |
 | `.agentic/tests/fixtures/fake_host_process.py` | `951bcc4f2702277b58d709083415e5f365fece7713122675830763032c1a9897` |
 | `.agentic/tests/fixtures/history/blobs/01a922aa81ad494fb15553929c1291023e8ae33fb17bb6d63d16412065153507` | `01a922aa81ad494fb15553929c1291023e8ae33fb17bb6d63d16412065153507` |
@@ -471,9 +490,9 @@ The machine manifest excludes itself and this human-readable file to avoid recur
 | `.agentic/tests/test_awf242_settings_pr.py` | `c3b39fc8e53b5b606c7d4a4b7989ab4d8091363bcba72f5c9ff61f87a7011738` |
 | `.agentic/tests/test_awf242_settings_second_look.py` | `c9ff25cb9e539a688841bd1ebaddc866ec749e75f46c43de831621186875a180` |
 | `.agentic/tests/test_awf243_jira_protocol.py` | `9971b366f0a0d19bd63ada508c81ecd2dcd4c37fb18eecdf162bfba5990dc6a7` |
-| `.agentic/tests/test_awf243_operator_recovery.py` | `a62004b944b58b5220472924c969a3d45a7928d2185d8ea5a815a19563834205` |
+| `.agentic/tests/test_awf243_operator_recovery.py` | `fbae5e9bb4057df422e08ed7e4c727e668427a3424456defb287b2fb1db859fb` |
 | `.agentic/tests/test_awf243_owner_closure_http.py` | `6b88f6ec69cde50082e603f2b317f28c912b7326e744f12ccf04f7b7b10812e5` |
-| `.agentic/tests/test_awf243_review_regressions.py` | `86564f783b7967cc563a2b8cf798ce047c23058d7bfcb8c5a3e2e41198e35258` |
+| `.agentic/tests/test_awf243_review_regressions.py` | `8db4e8746f2f01863df0424e500bfecae592123fe29797ce82994c367564d5db` |
 | `.agentic/tests/test_awf244_calendar.py` | `56bbede3fa9c45c8cc1e55810afe6830f1a02d7261f753d20227d98f74e563d3` |
 | `.agentic/tests/test_awf244_collapsed_windows.py` | `dc65fe88516c8cd6f23f45c05aaebb5fa24f9a53daccb7c6f892c6d2e8ad77c1` |
 | `.agentic/tests/test_awf244_controller_wiring.py` | `3b5da7fc45bdd6cc330ea4eb74d22306952ef09b2c22367a8ae62de04a27b38f` |
@@ -496,7 +515,7 @@ The machine manifest excludes itself and this human-readable file to avoid recur
 | `.agentic/tests/test_awf307_authorization_owner_policy.py` | `caf440a5a1af7189b621b53b214b3d606d505afa610dd6a2527ee5cfc9bd7153` |
 | `.agentic/tests/test_awf307_combined_visibility.py` | `d572b7f387b427849aa4ead5a7a042d32065542d9e16b9e5b7659517186fba8b` |
 | `.agentic/tests/test_awf307_controller_owner_policy.py` | `0002ef60a8e3f72248af77fe861f0bd843d1b3fd89c025bb89bbb18403e613a1` |
-| `.agentic/tests/test_awf307_excluded_refusal_proofs.py` | `1eca3a145011cf33c97471c378f71eceee4506b38fec42a25b0a6858fece25e7` |
+| `.agentic/tests/test_awf307_excluded_refusal_proofs.py` | `8f5632501cd90dd2944e693cf45ca61d210ef1ec9d9d0612e7b64b0f867e122b` |
 | `.agentic/tests/test_awf307_gates_owner_policy.py` | `38fda6c5a23a52ee01ccb410ea2ef2bd7e4f7f6e4c9b959cd810989a557faad4` |
 | `.agentic/tests/test_awf307_historical_done.py` | `b6c0601e313ef47409267d5fc3a0a686a815e98aae411b397e65d3e8e513adc3` |
 | `.agentic/tests/test_awf307_intake_owner_policy.py` | `f7e02a4d04ecd3aaef8d0e4078a85fd6324fd578c1871e4ae301f90f77e7b326` |
@@ -545,7 +564,7 @@ The machine manifest excludes itself and this human-readable file to avoid recur
 | `.agentic/tests/test_bootstrap_configuration.py` | `a9ffcef270f77d9b6fe68e5e1c3fcb28412264983bb171ed3031b642c97b45d6` |
 | `.agentic/tests/test_candidate_id.py` | `5c70856fe665ec4b2bcbba4c267db24dd7c99d3b9eb27a18ae0e76ed2f8de884` |
 | `.agentic/tests/test_child_process.py` | `cab333710f518357574722230dbf47583b15198f30b4d4cc5958bbbd3cadc665` |
-| `.agentic/tests/test_cli_awf98.py` | `3afbc4bf2d8eb9995d026d5cf8b35c0ee147da8b1b68694d071f46a24c0ff86e` |
+| `.agentic/tests/test_cli_awf98.py` | `a0c6fd95c7c92ae50891b3bf6bbeb47dc994eff37cf15186886d69a4fceb0240` |
 | `.agentic/tests/test_cli_intake_assignment.py` | `d5552002b565f2bcf21a51e1d2830110137ce5fa52c6362162c7b2d619a3ecc9` |
 | `.agentic/tests/test_cli_workflow_sha_root.py` | `bcaab937b1e5df59b6636d3a9273442b4e11eb5cec38f29daadb0afb7b4aca09` |
 | `.agentic/tests/test_codeowners.py` | `12c0b86ed561d24d4d3c6cbe2c713be9820e62ed862455658a9b792e0fac5184` |
@@ -567,7 +586,7 @@ The machine manifest excludes itself and this human-readable file to avoid recur
 | `.agentic/tests/test_github_review_host_provenance.py` | `93547b8b24762384e39f53f984bca4befcac77bdbfc86ebd05d5fbb351a98d98` |
 | `.agentic/tests/test_gittree.py` | `0e0ad6e18da3cc1638f66df688c87f8be729f041ad51d6f59824be1990e3da95` |
 | `.agentic/tests/test_handoff.py` | `215757c1acc347ce0a458ee1b915591115255d8a1aec673abf712ef6084eac9f` |
-| `.agentic/tests/test_heavy_validation.py` | `fc718eb7e95689b8548e19e756e8ba63c51025e4621fa585eb7d05463fc4f496` |
+| `.agentic/tests/test_heavy_validation.py` | `e7c467eb3c6b7cadee76a074e53201c2b52aba45ed37fb6460158db3bb29c0c0` |
 | `.agentic/tests/test_host_preflight_split_root.py` | `9712a824776650d57f32f07e6aeee656d700c60acaaf3583663d34b47f0fe2e7` |
 | `.agentic/tests/test_host_process.py` | `46091cc447313bade12513cc3990a3cdf4fc29abfb8b1367eafdbd17ec7cbe78` |
 | `.agentic/tests/test_installation_hygiene_awf206.py` | `3ff91748d614c9ce72216662c52bcdf5a21cad9418d95414c23a8c40551595a1` |
@@ -609,7 +628,7 @@ The machine manifest excludes itself and this human-readable file to avoid recur
 | `.agentic/tests/test_provenance.py` | `20f721016071bd10ac1c3348202caaa3a817ad91b8333b678fb34412c4c16c8c` |
 | `.agentic/tests/test_provenance_awf94.py` | `88286473aa73ad8681a8a4cfd552d519b36cd14eb2cf4fab242549c53341059c` |
 | `.agentic/tests/test_provenance_range_bytes.py` | `c9454ca4a4f6dd43aac78347565d3f1c4e4d70aa15378161dc1557884f6695fb` |
-| `.agentic/tests/test_provider_identity.py` | `3bac4cf9c00e55f708eec0167147ef38411a2476de79fc4d1e4f225dfe1b8e5b` |
+| `.agentic/tests/test_provider_identity.py` | `1a14e11dd45c3c5edb524b309b08ec98e8dd872f916d6dc5be2020804299607d` |
 | `.agentic/tests/test_provision_runtime.py` | `fd98b6e8ed1cb1d7d339d05a90dd7510f670b9fda5904f1455a7c31ec1703a03` |
 | `.agentic/tests/test_publication.py` | `be16e75b05619f8f42b744cf526f6dfebba5d021fd2e8d71e5da2b2b0471bfe2` |
 | `.agentic/tests/test_publication_readiness.py` | `4c2e48395f0a3a26c86625cf49e62b2b71353ff9bb33cb9c2bedcb7c40431354` |
@@ -684,6 +703,8 @@ The machine manifest excludes itself and this human-readable file to avoid recur
 | `.agentic/tests/test_safeio_windows_errors.py` | `e497029ec9a4a339995425a988c5a9b81ebeea2d5b24209f9c5845af02a0690c` |
 | `.agentic/tests/test_shipped_defaults.py` | `1a34ced93d130c40a252bb920da46022d5903561f577638355cd03425d3d9f3d` |
 | `.agentic/tests/test_source_only.py` | `4dd1a4cb5d590c738c81590a765e76c1fb16c415fb65034dd6bd078dbf559e98` |
+| `.agentic/tests/test_specification_checks.py` | `23327110c16f6882dd7be1b3046804270760d726fa7f922dd48379f271429a21` |
+| `.agentic/tests/test_specification_review.py` | `6472a375ac53a6d28da38746955d75e1de9fd61368e503a153505edfdc1f55a2` |
 | `.agentic/tests/test_status_report.py` | `f5e6b0621fe015fa51e633c972fcf84fa11ac194b963897f112c317970528276` |
 | `.agentic/tests/test_status_report_contract_boundaries.py` | `8d8016c487815689dadf269278bd0c243519bd6296e31ef846601ee94a74e227` |
 | `.agentic/tests/test_store_planning_history.py` | `b56c97f44efc4928bfca884eef39e588363bd36eeb2712bd78632370e8dae5f1` |
@@ -759,7 +780,7 @@ The machine manifest excludes itself and this human-readable file to avoid recur
 | `NOTICE` | `778aa28d13e57cd0626adeb12099588fe0cf5e3eaa40e059b2409e855931ac57` |
 | `OPERATING_CONFIG.yaml` | `bf0bec942d708a7ce3cdbdacd5328d7f0afee8b5a519a15c277e499ee2fc5893` |
 | `PUBLISHER.json` | `721657a4273781e068d71a7365644a09ba152a00bd0b97ab1789843c3086f481` |
-| `README.md` | `72bdc65c87215466b6a89cce4b017030c9bd7fb75b9ae3e8b5d347e4c0de798f` |
+| `README.md` | `6265d2fb5f396cec740d6d6585e614a6bba104c03613dbbc7b64ca8fe8adc046` |
 | `RED-TEAM-DISPOSITION-v1.8.1.md` | `6d48090d6c3372a1eb8017573ab41c1afd5f11e4230ad309087844e4bde5f084` |
 | `RED-TEAM-DISPOSITION-v1.8.2.md` | `50b16e15fa959cc4391157b6642aa49cb831b4b85f76bbbc70809154a4110a39` |
 | `RED-TEAM-DISPOSITION-v1.8.3.md` | `6722c30e02300a4db6a5bb32012a419aba543822541d7c865e669a515dc3343c` |
@@ -858,8 +879,8 @@ The machine manifest excludes itself and this human-readable file to avoid recur
 | `scripts/build_release.py` | `a3e2265cfc66506305fca098c8148db0e9297e458fa9f05602d2b76da5fa6ce6` |
 | `scripts/build_skill_distribution.py` | `4deacc432d525694fcd2f1c17956c6053b9b15e5665af292702477a127439a46` |
 | `scripts/check_installed_self_test_shards.py` | `3eff232f5ae37ddf6aba008bcfaaa58d7bd09349135eca4b54ddf4e58af930dc` |
-| `scripts/generate_contracts.py` | `645cd95a91f2bfe75da399c4699f279e55164db755736ff1093f7d8f862ed6c4` |
-| `scripts/generate_examples.py` | `22ee57313b49677ffd2d317f449c2a531a80e8839ce2e353bbdd9cb30514d8a2` |
+| `scripts/generate_contracts.py` | `8600abf34e2670bb1f1c822138c5545ec74ce672ce65bbd8ea6276c8e3ecdac2` |
+| `scripts/generate_examples.py` | `8a3438fae38e8a1b9a27bb73349b3e907ae099ef80dcf411ea838de7a6b19eca` |
 | `scripts/generate_interaction.py` | `5067de4cd3cbc313122739db16ee43374a5e5fbea65787303ded251716d379cb` |
 | `scripts/generate_prompts.py` | `27f7023e321b441bf267d26e6521d110b7efe60b0b0541b2917d6d4533116c1f` |
 | `scripts/generate_review_loop.py` | `d054e0c23663f5eeb0d4e186a8d4b1567103b779e0b1739dd7a885b29f3f3368` |
@@ -873,20 +894,22 @@ The machine manifest excludes itself and this human-readable file to avoid recur
 | `scripts/prompt_templates/controller.md` | `b63b08c5dfb00828f1c6882b452c63360b94a1aa4dd06a775b18d1fbb587b920` |
 | `scripts/prompt_templates/critic.md` | `1ee8905a78bd23d64bb405da275ebf4cd366541e72d7ce55b335f82911fd8f78` |
 | `scripts/prompt_templates/specialist-reviewer.md` | `6d0993a94d4272b711fa8beec9d8fcccf2d2f739856f94f5f530801a2329ac92` |
+| `scripts/prompt_templates/specification-create.md` | `21f13b04861d9f043333f83d39e06e90cb0256a5e7cf4b8e2c4d0aa434261fbb` |
+| `scripts/prompt_templates/specification-critic.md` | `7021b2bea6bbe778a2efbd26e96c00f290bbe96a731267865e545f91a8572426` |
 | `scripts/prompt_templates/worker.md` | `6f4306e5fb1c7c75c272237c7b08da95a2f9f45e16f55b3741d4949a12465a37` |
 | `scripts/publish_catalog.py` | `08ac16f70f87960dc3a90f7532788d40eef28becb9283687c7591c8d50908dd9` |
 | `scripts/publish_release.py` | `1536f82082e2d6c218b8cd7070a29e867b8eddf70f68f86c9c1feda89bc59765` |
 | `scripts/qualify_upgrade.py` | `3bc8dfd1f1e582f3cc09338097360438c1dc64a64abe6335a7c4c9209761ce83` |
-| `scripts/release_hygiene.py` | `6464bc40a969246566bc56ad39bb74cde23a3d0ab68e3cbd157324c422feb7bc` |
+| `scripts/release_hygiene.py` | `7ec0b1985008de272d82a3ee4da089a158d825679c659187887617c628d18877` |
 | `scripts/release_modes.py` | `826010f26b85c40e4e63668b872263e829daf63357ac6a2538ad2628b2921c50` |
 | `scripts/release_review.py` | `e2b452f19c52a4f61671bd6b47342d3385f98e109e5663a1d4162f577d95e089` |
 | `scripts/release_self_test.py` | `818561228860328189506a488f0af1bb9ccf524a6ba95c16ba4aeccdf4c85c38` |
 | `scripts/run_installed_self_test_shard.py` | `afee6d98210a2858e6af8527c605489d0dafc1b3b8c81075ffa210246781467d` |
 | `scripts/run_publication_pre_controller.py` | `592af31aa46c110c24c5439e3e9d702756bad15544ff650aeb37a415801d9d81` |
-| `scripts/run_windows_unittests.py` | `cd8f24c1ad9a216af89a316d6f06376c7e74ead06cac22dad674bc1e377ad30d` |
+| `scripts/run_windows_unittests.py` | `0299f6bb3d8288ef31d2e4a8dff48cc596211f93bee3ba1f3342e13ba39530fe` |
 | `scripts/safe_materialize.py` | `a84f61708ae40b03d917320582e2e34c4b54f8b94e783504f0cf11850eddba4a` |
 | `scripts/self_test.py` | `b7f1385556fc00cc4ee2d0e78053825a94dd2cb0e193a42a62e5a06df5879496` |
-| `scripts/tests/path_mutation_allowlist.json` | `2311c73deff9a22f8b896b5035920680e6ced4558e2ae1f06666c685d87e5d4c` |
+| `scripts/tests/path_mutation_allowlist.json` | `4cae016c893418f6ed599f44adbb9db74ce46feee9ef118b4ae132ab23787472` |
 | `scripts/tests/test_ac42_e2e.py` | `040f5937b831ed1a297443fba40e2b6d7a1dce16a1cc9204a9d1ff09b9548d84` |
 | `scripts/tests/test_adoptable_source.py` | `3dbf4c3bab4a051d1c9bf3eed64f260d3fbd4918913504cbf42575bb60834178` |
 | `scripts/tests/test_autocrlf_scope.py` | `d2f82a1fc0e913bc36f7074fda2d43517e6eb81a37cf1cf53b2b471c767bfee3` |
@@ -913,8 +936,9 @@ The machine manifest excludes itself and this human-readable file to avoid recur
 | `scripts/tests/test_generate_examples_status_report.py` | `00d899906ad02e35b5170bb28a9485de365e41b1d7c86df2f12f58288e956989` |
 | `scripts/tests/test_generate_examples_ticket_plan.py` | `6ff2760308b8e661365f119416b15f7868e3429e57ba132bad328545e4fe01c2` |
 | `scripts/tests/test_generate_workflow_blob_sha.py` | `8b1bb85282a8ca5a7df1fa7c5c1b15a863ebdc5596746153ae23e47acab38cd6` |
+| `scripts/tests/test_git_fixture_isolation.py` | `b935666cc0c84dd25c929c601c3da79bdce17f6318f4ea6e0d70c8b39d1a7bce` |
 | `scripts/tests/test_historical_fixtures.py` | `2ce44d94aef78863f88445c5b39e2097aac94602872a9928e19103207cbc5c34` |
-| `scripts/tests/test_installed_adopter_configuration.py` | `98ed1a43e26c77a2695ee97272e1aac72861da20f7545fc6b550d49c73a36bab` |
+| `scripts/tests/test_installed_adopter_configuration.py` | `cf5ffeaa10066324927d177bcdfad8458fddff4e25a92e44aadb3e561d666a66` |
 | `scripts/tests/test_installed_origin_ruling.py` | `25c526e8aa336b44138bf71f72c6a8af0c974b4c02392d8c05b06db7829bc87c` |
 | `scripts/tests/test_installed_platform_rulings.py` | `7b93760b01f530629147626f8f1a15456d82f1ddca1361e5af7ea265d5f8cdbd` |
 | `scripts/tests/test_installed_root_boundaries.py` | `daafe53fcfaf9ac1296206db763655ecf4ec6a654fe1e742c69a86e54f8bba48` |
@@ -932,7 +956,7 @@ The machine manifest excludes itself and this human-readable file to avoid recur
 | `scripts/tests/test_qualify_upgrade.py` | `8c2c284a84ad7029a99f35fa2540267fe209eaed89dcbca2217cf8f3a53d6384` |
 | `scripts/tests/test_qualify_upgrade_r1.py` | `bae57f2874ef72d39848505eaf5d3e4268ac3ad5de61f85787976c090710e014` |
 | `scripts/tests/test_qualify_upgrade_r2.py` | `f1b154531349b270b89669a9af301b4985acdcbfe4f2e8730038b550867b0972` |
-| `scripts/tests/test_release_hygiene.py` | `e0dd82c6d35d519c0c82930a792a58baf6f99fc39693d4bf004b05ad0f96c506` |
+| `scripts/tests/test_release_hygiene.py` | `758d2bf6303658ac5de3652b9d14df93d42c1cb6383835bd1f9311ae21ed4c49` |
 | `scripts/tests/test_release_review.py` | `83e200b350b22ec835a2386215ec2586ee0a671da3fc822a786021c943d09b26` |
 | `scripts/tests/test_release_self_test.py` | `f40c2212c9512d126a269dc88f6d3d79203bb067ab0f6ca9281330c9c8e364f9` |
 | `scripts/tests/test_required_ci_aggregates.py` | `109467e18f5e50ad32b1debda1780aab5af4018ee07e5c8fa7f65fa82bb7b329` |
@@ -944,7 +968,7 @@ The machine manifest excludes itself and this human-readable file to avoid recur
 | `scripts/tests/test_validate_archive_defaults.py` | `c9424940cb2c7f052f9a7744bc146bdea2e9cf345cdb88729d2c17dab01685fa` |
 | `scripts/tests/test_validate_archive_report.py` | `5f80854db7f9fac07b2822ab1ba20cb0bdbf9feb78bec296de92d87ee2337caf` |
 | `scripts/tests/test_validate_git_checkout.py` | `8bbee15f75e133da5703667679db073614a060eab2dd50fe4b43485d42e2d900` |
-| `scripts/tests/test_windows_unittest_shards.py` | `ae1b8dd141f050395bf880fb772f52170eb39f4d680ef489b2f0ff6a2dfa72bf` |
+| `scripts/tests/test_windows_unittest_shards.py` | `45867d3a6a9bd6bc4b77eb48758a871a2baa94aaf77805b7dc9060069d08385d` |
 | `scripts/upgrade_release.py` | `97cb3cc237328faa2b1c39fda7e82f7036d58f125fb516dfcc9c30ffb3af1cc8` |
 | `scripts/validate_archive.py` | `595e82a69ba16b3b9a60649f7b4ee7a6d467f119cec177925ba3e410c6281ed2` |
 | `scripts/validate_git_checkout.py` | `d8d9a2e85a611d16bfea7e5f67bc9666885a2b5c112aa6ea3ddad189b38c29bf` |
