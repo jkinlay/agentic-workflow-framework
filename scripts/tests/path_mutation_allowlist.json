@@ -2885,6 +2885,17 @@
   },
   {
     "path": "scripts/generate_examples.py",
+    "context": "generate",
+    "line": 574,
+    "call": "(output_root / '.agentic/examples/digest-jira-references.md').write_text(render(referenced_state, audience='jira', reference_reader=example_reader), encoding='utf-8', newline='\\n')",
+    "fingerprint": "b5e1818857c28e6bc25e7a1e478156857072afa311824f6ecc40ee381f702544",
+    "object": "explicit call-site inventory",
+    "created_by_us": "see justification",
+    "disposition": "OUT-OF-SCOPE",
+    "justification": "Owner-controlled generate_examples.py scratch, state or report writer; outside the assigned installation/runtime recovery mutation routes; no race-hardening claim."
+  },
+  {
+    "path": "scripts/generate_examples.py",
     "context": "main",
     "line": 539,
     "call": "tempfile.TemporaryDirectory(prefix='awf-generate-examples-')",

@@ -243,7 +243,7 @@ def validate_workflow(value):
     return True
 
 
-def transition(state, event, facts=None, resume_state=None, *, budgeting=None):
+def transition(state, event, facts=None, resume_state=None, *, budgeting=None, reference_reader=None):
     facts = facts or {}
     if state not in STATES:
         raise ValidationError("Unknown state")
@@ -265,7 +265,7 @@ def transition(state, event, facts=None, resume_state=None, *, budgeting=None):
         raise ValidationError("CAP_EXTEND_ONE_CYCLE is a Tier 2-only transition; Tier 3 is hard-capped at three rounds")
     if state == "FINAL_REVIEW" and event == "FINAL_GATE_PASSED":
         from .review_completion import validate_ready_gate_completion
-        validate_ready_gate_completion(facts.get("final_gate"))
+        validate_ready_gate_completion(facts.get("final_gate"), reference_reader=reference_reader)
     if event == "REVERT_OBSERVED" and state in AFTER_MERGE:
         require("revert_confirmed")
         return "REOPENED"

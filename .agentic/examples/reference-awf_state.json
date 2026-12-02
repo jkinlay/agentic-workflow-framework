@@ -1,0 +1,14 @@
+{
+  "system": "awf_state",
+  "identity": {
+    "path": "records/reviews/7.json"
+  },
+  "revision": {
+    "sha256": "bd5fe8e64f61c5e4029b4fbc87217455ecae67226d1156ac612f65ebae2307a0"
+  },
+  "digest_sha256": "bd5fe8e64f61c5e4029b4fbc87217455ecae67226d1156ac612f65ebae2307a0",
+  "retrieved_at": "2026-09-09T12:00:00Z",
+  "observer": "example-observer",
+  "provisional": false,
+  "execution_authority": false
+}

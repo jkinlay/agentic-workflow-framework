@@ -1,0 +1,43 @@
+{
+  "template_for": "comment-digest-input",
+  "status": "UNFILLED",
+  "instructions": "Replace all draft values, extract record, then validate shape AND semantics. This wrapper cannot satisfy a runtime record schema. Optional references: remove the references field when unused; otherwise replace every placeholder with a verified reference matching the record's existing bindings. Placeholder references cannot be submitted as runtime evidence.",
+  "record": {
+    "awf_state": "UNFILLED",
+    "ticket": "UNFILLED",
+    "repository": "UNFILLED",
+    "pr_number": 1,
+    "head_sha": "0000000000000000000000000000000000000000",
+    "base_sha": "0000000000000000000000000000000000000000",
+    "tree_sha": "0000000000000000000000000000000000000000",
+    "risk_tier": 1,
+    "authorities": [
+      "merge"
+    ],
+    "execution_authority": false,
+    "references": [
+      {
+        "system": "jira",
+        "identity": {
+          "namespace": "UNFILLED",
+          "key": "UNFILLED"
+        },
+        "revision": {
+          "id": "UNFILLED",
+          "field_set": [
+            "objective"
+          ]
+        },
+        "digest_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+        "retrieved_at": "1970-01-01T00:00:00Z",
+        "observer": "UNFILLED",
+        "provisional": false,
+        "execution_authority": false,
+        "adopted_key": {
+          "namespace": "UNFILLED",
+          "key": "UNFILLED"
+        }
+      }
+    ]
+  }
+}

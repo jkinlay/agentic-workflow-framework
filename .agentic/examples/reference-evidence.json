@@ -1,0 +1,14 @@
+{
+  "system": "evidence",
+  "identity": {
+    "uri": "https://evidence.example.invalid/runs/7"
+  },
+  "revision": {
+    "sha256": "b261e2448ba7e439ab9f847463770bd54427f278db804087d4297c6762c947ca"
+  },
+  "digest_sha256": "b261e2448ba7e439ab9f847463770bd54427f278db804087d4297c6762c947ca",
+  "retrieved_at": "2026-09-09T12:00:00Z",
+  "observer": "example-observer",
+  "provisional": false,
+  "execution_authority": false
+}
