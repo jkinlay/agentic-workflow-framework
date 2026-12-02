@@ -109,3 +109,36 @@ jobs:
           GIT_COMMITTER_NAME: github-actions[bot]
           GIT_COMMITTER_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
         run: python -B ../trusted/scripts/manifest_merge_driver.py --sync-ref "$BASE_SHA" --push-branch "$HEAD_BRANCH"
+
+  manifest-required:
+    name: manifest-required
+    # sync-pull-request is a manual maintenance operation, skipped on PR/push.
+    # It is not validation evidence and cannot satisfy this required check.
+    needs: [manifest]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require the complete manifest matrix
+        shell: python
+        env:
+          NEEDS_JSON: ${{ toJSON(needs) }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          import json
+          import os
+          import sys
+
+          expected_jobs = {"manifest"}
+          allowed_skips = set()
+          event = os.environ["EVENT_NAME"]
+          needs = json.loads(os.environ["NEEDS_JSON"])
+          print(f"event={event}")
+          failed = set(needs) != expected_jobs
+          for name, job in sorted(needs.items()):
+              result = job.get("result")
+              allowed = event in {"push", "workflow_dispatch"} and name in allowed_skips and result == "skipped"
+              print(f"{name}: result={result} skip_allowed={allowed}")
+              if result != "success" and not allowed:
+                  failed = True
+          sys.exit(1 if failed else 0)

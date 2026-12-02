@@ -17,7 +17,7 @@ sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / ".agentic/lib"))
 from agentic import ValidationError
-from agentic.canonical import sha256
+from agentic.canonical import load, sha256
 from agentic.installer import verify_installed
 from agentic.providers.github import (MAX_TOTAL_BYTES, assess_repository_rules, load_observation_report,
                                       observe_repository_rules, synthetic_observation)
@@ -70,6 +70,8 @@ def main(argv=None):
         if args.save_observation and args.report and args.save_observation.resolve() == args.report.resolve():
             raise ValidationError("Observation and report must use distinct output files")
         binding = {"repository": args.repository, "default_branch": args.default_branch, "review_app_id": args.review_app_id}
+        config = load(ROOT / ".agentic/PROJECT_CONFIG.yaml")
+        binding["required_ci_checks"] = config["validation"]["required_ci_checks"]
         observation = None
         if args.observe:
             observation = observe_repository_rules(args.repository, default_branch=args.default_branch, gh=args.gh)

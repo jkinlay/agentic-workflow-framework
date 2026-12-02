@@ -470,3 +470,36 @@ jobs:
         run: |
           & $env:PY -B scripts/run_windows_unittests.py --shard ${{ matrix.shard }}
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+  ci-required:
+    name: ci-required
+    needs: [checks, linux_unittests, linux_installed_self_test, linux_installed_runtime_suite, windows_runtime_paths, installed-runtime-self-test, windows_installed_runtime_suite, windows_unittests]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require every validation job
+        shell: python
+        env:
+          NEEDS_JSON: ${{ toJSON(needs) }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          import json
+          import os
+          import sys
+
+          expected_jobs = {"checks", "linux_unittests", "linux_installed_self_test", "linux_installed_runtime_suite", "windows_runtime_paths", "installed-runtime-self-test", "windows_installed_runtime_suite", "windows_unittests"}
+          # Only the PR-only detector may skip on non-PR events. Jobs with
+          # always() overrides still run and must succeed on those events.
+          allowed_skips = {"windows_runtime_paths"}
+          event = os.environ["EVENT_NAME"]
+          needs = json.loads(os.environ["NEEDS_JSON"])
+          print(f"event={event}")
+          failed = set(needs) != expected_jobs
+          for name, job in sorted(needs.items()):
+              result = job.get("result")
+              allowed = event in {"push", "workflow_dispatch"} and name in allowed_skips and result == "skipped"
+              print(f"{name}: result={result} skip_allowed={allowed}")
+              if result != "success" and not allowed:
+                  failed = True
+          sys.exit(1 if failed else 0)
