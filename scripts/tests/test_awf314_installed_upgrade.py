@@ -1,7 +1,6 @@
 """Manifest-only installation and pre-slice upgrade of dormant standards support."""
 from __future__ import annotations
 
-import io
 import hashlib
 import json
 from pathlib import Path
@@ -9,9 +8,9 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import tarfile
 import unittest
 import uuid
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / 'scripts'), str(ROOT / 'scripts/tests'),
@@ -25,10 +24,13 @@ from release_hygiene import count_words
 from test_awf238_installed_document_links import installed_document_links
 
 
-# Current pre-AWF-314 main, including the owner-authorised setup changes.
-# Pin the complete commit: never mix a historical manifest with checkout bytes.
-# This source acceptance harness requires the pinned object in local Git history.
+# Frozen from pre-AWF-314 main, including the owner-authorised setup changes.
+# Content-addressed fixtures follow history/blobs: verify bytes, never read Git.
 PRE_SLICE_COMMIT = '2be7629482f78e50c105f5be2462b5c14697f826'
+PRE_SLICE_FIXTURES = ROOT / 'scripts/tests/fixtures/awf314'
+PRE_SLICE_MANIFEST = ('c80732e914ce3c57a9ac788bd9b3039153ef97dde56486c43f8005d929e5054f',
+                      '723442a415491dc7a3b7e14ba503327f05b5bb09', 113322)
+PRE_SLICE_INVENTORY = 'ed56bbe452ec69a2ac8a0e57bb40eb0c17b37ead0c92d6b806ffc9a0068f1dd1'
 
 
 MODULES = ('coding_standards', 'coding_standards_policy',
@@ -50,29 +52,44 @@ def digest(raw):
 
 
 def materialize_pre_slice(destination):
-    """Reconstruct the pinned commit's logical release, independent of checkout."""
-    result = subprocess.run(['git', 'archive', '--format=tar', PRE_SLICE_COMMIT],
-                            cwd=ROOT, capture_output=True, check=True, timeout=180)
-    with tarfile.open(fileobj=io.BytesIO(result.stdout), mode='r:') as archive:
-        def read(relative):
-            member = archive.getmember(relative)
-            if not member.isfile():
-                raise AssertionError('Pre-slice member is not a file: ' + relative)
-            with archive.extractfile(member) as stream:
-                return stream.read()
-
-        raw = read('MANIFEST.json')
-        manifest = json.loads(raw)
-        destination.mkdir()
-        for relative, expected in manifest['files'].items():
-            # Match the release builder's immutable configuration projection.
-            source = ROUTING_SOURCE if relative == ROUTING else SOURCE_CONFIGS.get(relative, relative)
-            data = read(source)
-            if digest(data) != expected:
-                raise AssertionError('Pre-slice member integrity mismatch: ' + relative)
-            target = destination / relative
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_bytes(data)
+    """Reconstruct every pinned release member from committed, checked bytes."""
+    expected, blob, length = PRE_SLICE_MANIFEST
+    raw = (PRE_SLICE_FIXTURES / expected).read_bytes()
+    actual_blob = hashlib.sha1(b'blob ' + str(len(raw)).encode('ascii') + b'\0' + raw).hexdigest()
+    if len(raw) != length or digest(raw) != expected or actual_blob != blob:
+        raise AssertionError('Pre-slice manifest integrity mismatch: ' + PRE_SLICE_COMMIT)
+    manifest = json.loads(raw)
+    delta_raw = (PRE_SLICE_FIXTURES / PRE_SLICE_INVENTORY).read_bytes()
+    if digest(delta_raw) != PRE_SLICE_INVENTORY:
+        raise AssertionError('Pre-slice inventory fixture integrity mismatch')
+    delta = json.loads(delta_raw)
+    if (delta['format'] != 'awf-historical-member-delta-1'
+            or delta['commit'] != PRE_SLICE_COMMIT
+            or delta['path'] != 'scripts/tests/path_mutation_allowlist.json'
+            or delta['target_sha256'] != manifest['files'][delta['path']]):
+        raise AssertionError('Pre-slice inventory fixture identity mismatch')
+    destination.mkdir()
+    for relative, expected in manifest['files'].items():
+        # Match the release builder's immutable configuration projection.
+        source = ROUTING_SOURCE if relative == ROUTING else SOURCE_CONFIGS.get(relative, relative)
+        if relative == delta['path']:
+            # Reuse unchanged inventory lines instead of duplicating synthetic
+            # pathname expressions in a publication-scanned historical blob.
+            current = (ROOT / source).read_bytes()
+            if digest(current) != delta['source_sha256']:
+                raise AssertionError('Pre-slice inventory source integrity mismatch')
+            data = b''.join(current[piece[0]:piece[1]] if isinstance(piece, list)
+                            else piece.encode('utf-8') for piece in delta['pieces'])
+        else:
+            candidates = (PRE_SLICE_FIXTURES / expected,
+                          ROOT / '.agentic/tests/fixtures/history/blobs' / expected,
+                          ROOT / source, ROOT / relative)
+            data = next(path for path in candidates if path.is_file()).read_bytes()
+        if digest(data) != expected:
+            raise AssertionError('Pre-slice member integrity mismatch: ' + relative)
+        target = destination / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(data)
     (destination / 'MANIFEST.json').write_bytes(raw)
     return manifest
 
@@ -158,6 +175,54 @@ assert 'agentic.coding_standards_policy' not in sys.modules
 output['policy_import_attempts'] = attempts
 print(canonical(output).decode('utf-8'))
 '''
+
+
+class PreSliceFixtureTests(unittest.TestCase):
+    def setUp(self):
+        self.work = Path(tempfile.gettempdir()) / ('awf314-fixture-' + uuid.uuid4().hex)
+        self.work.mkdir()
+        self.addCleanup(shutil.rmtree, self.work)
+
+    def test_pre_slice_fixture_reconstructs_every_member_without_git(self):
+        destination = self.work / 'source'
+        with patch('subprocess.run', side_effect=AssertionError('Unexpected Git read')):
+            manifest = materialize_pre_slice(destination)
+        self.assertEqual(966, len(manifest['files']))
+        self.assertFalse((destination / '.git').exists())
+        for relative, expected in manifest['files'].items():
+            with self.subTest(path=relative):
+                self.assertEqual(expected, digest((destination / relative).read_bytes()))
+
+    def test_corrupt_fixture_or_reused_source_fails_closed(self):
+        read_bytes = Path.read_bytes
+        paths = (PRE_SLICE_FIXTURES / PRE_SLICE_MANIFEST[0],
+                 ROOT / '.agentic/tests/fixtures/history/blobs' / HISTORY[2],
+                 PRE_SLICE_FIXTURES / PRE_SLICE_INVENTORY,
+                 ROOT / 'scripts/tests/path_mutation_allowlist.json', ROOT / 'README.md')
+        for index, corrupt_path in enumerate(paths):
+            def corrupt(path):
+                raw = read_bytes(path)
+                return bytes([raw[0] ^ 1]) + raw[1:] if path == corrupt_path else raw
+
+            with self.subTest(path=corrupt_path.relative_to(ROOT)), \
+                    patch.object(Path, 'read_bytes', corrupt), \
+                    patch('subprocess.run', side_effect=AssertionError('Unexpected Git read')), \
+                    self.assertRaisesRegex(AssertionError, 'Pre-slice .*integrity mismatch'):
+                materialize_pre_slice(self.work / str(index))
+
+    def test_release_archive_uses_digest_checked_logical_configuration(self):
+        is_file = Path.is_file
+        source_configs = {ROOT / source for source in SOURCE_CONFIGS.values()}
+
+        def archive_file(path):
+            return False if path in source_configs else is_file(path)
+
+        with patch.object(Path, 'is_file', archive_file), \
+                patch('subprocess.run', side_effect=AssertionError('Unexpected Git read')):
+            manifest = materialize_pre_slice(self.work / 'archive')
+        for relative in SOURCE_CONFIGS:
+            self.assertEqual(manifest['files'][relative],
+                             digest((self.work / 'archive' / relative).read_bytes()))
 
 
 class InstalledStandardsTests(unittest.TestCase):
