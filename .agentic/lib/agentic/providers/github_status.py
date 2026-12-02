@@ -125,6 +125,23 @@ class Observation:
         env = isolated_git_env()
         command = [self.git_exe, '--no-replace-objects', '-c', 'core.fsmonitor=false',
                    '-c', 'core.hooksPath=' + os.devnull, '-C', str(self.root), *arguments]
+        # Installed inventories grow with the release. Bound the actual quoted
+        # UTF-16 command, including its NUL, on every host so Windows receives
+        # the same complete observation rather than CreateProcessW error 206.
+        units = len(subprocess.list2cmdline(command).encode('utf-16-le')) // 2 + 1
+        if units > 32767:
+            require(arguments and arguments[0] in ('ls-tree', 'ls-files', 'check-attr')
+                    and '--' in arguments, 'Git acceptance command line exceeds limit')
+            split = arguments.index('--') + 1
+            paths = arguments[split:]
+            require(len(paths) > 1, 'Git acceptance command line exceeds limit')
+            middle = len(paths) // 2
+            # Each child retains the shared deadline and aggregate accounting.
+            # Concatenation preserves NUL records, order and duplicate checks.
+            raw = self.git(*arguments[:split], *paths[:middle])
+            raw += self.git(*arguments[:split], *paths[middle:])
+            require(len(raw) <= MAX_BYTES, 'Git acceptance output exceeds limit')
+            return raw
         with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
             process = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=out, stderr=err,
                                        env=child_env(env))
