@@ -141,11 +141,11 @@ The machine manifest excludes itself and this human-readable file to avoid recur
 | `.agentic/lib/agentic/jira_owner_policy.py` | `50092109a48ca6bbe7b1fa4411082a98a5e5e57039ee3f4e87741bd37b84441b` |
 | `.agentic/lib/agentic/jira_owner_visibility.py` | `5f5c18c162c8e9fa2c5be7971caffb5e7a64aa1511707a37eb1622385fbbe233` |
 | `.agentic/lib/agentic/jira_plan.py` | `a3e871ceb1f88af0e8966e471b7d23bbbb25e6591d57d00637abe2b936635f9a` |
-| `.agentic/lib/agentic/jira_plan_apply.py` | `74f228258efa3d02810a1cad4bc5c202e54306c28e9575157af5634e3a78275a` |
+| `.agentic/lib/agentic/jira_plan_apply.py` | `40c071a4350cdc798f1a34f5b172e7803082d7acc4ae5f45a987cc6480e081ef` |
 | `.agentic/lib/agentic/jira_plan_commands.py` | `c8fab9575828a12d0bb8ebfb06ca9fe63a28237c42bb3b5f1815c436112872bc` |
 | `.agentic/lib/agentic/jira_plan_review.py` | `b7feae96a2ab261aed74e40c315777dcae1489e63a40161fca8f4ea0d1fd404d` |
 | `.agentic/lib/agentic/jira_plan_state.py` | `ff8fed933eee13150720520a20d490284ba42cff67d5c42369d54ef0cfdb52c4` |
-| `.agentic/lib/agentic/jira_plan_writes.py` | `a3309dcee5da1833d39ca13da3308aadd5f2f78345f0faae36506e593412bcba` |
+| `.agentic/lib/agentic/jira_plan_writes.py` | `8c7ff81dbd148b2dd82f3beaa9e8b6a52a82b85730213f5d94078907e97c7ebd` |
 | `.agentic/lib/agentic/lane_labels.py` | `3f4c4e86405f88fe496a833ebc3f4670b23441020eef2652a059b2f5dec880d2` |
 | `.agentic/lib/agentic/launch_surfaces.py` | `441dc8afea45d36ab404a762ebd01959652d44c7b7d3353e4c444cfb1d163c4d` |
 | `.agentic/lib/agentic/lifecycle.py` | `9b715f103e130045cfc45204f232c381c64c8fda543570e6817c786730df247a` |
@@ -571,6 +571,7 @@ The machine manifest excludes itself and this human-readable file to avoid recur
 | `.agentic/tests/test_awf319_join.py` | `cb5a85f9f23bc44947518b34a76cfc345d82024d64cf3cb6637da55d0e4bd0db` |
 | `.agentic/tests/test_awf319_plan_apply.py` | `bd24247f30b894cb613dc09146a2d686fa7a1a8cf312451c1133976b1c7bc792` |
 | `.agentic/tests/test_awf319_plan_write_second_look.py` | `40f5603ba04e12ff434584af2f9bb0ea44936a44f1c8a94b4566ed135b862b87` |
+| `.agentic/tests/test_awf319_readback_hygiene.py` | `956a4bff73134e7249db1041e0db7caa1766c021ce69481607250c4e87ea35ea` |
 | `.agentic/tests/test_awf34_configured_allowance_closure.py` | `0c7e09f71c688cc7cfb39fad09eeaa71e31254734fa358a7bee6348ab67174b5` |
 | `.agentic/tests/test_awf36_automation_fixtures.py` | `b458c1df63a738f95d9ef26d2de1d3f815894784ea795bc737bd3acf8c63d0aa` |
 | `.agentic/tests/test_awf36_controller_automation.py` | `5284c37e0a30eb346bf64b1ca1978a354aef4275267382be63667be9ee109d6d` |

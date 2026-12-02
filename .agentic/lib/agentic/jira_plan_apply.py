@@ -21,7 +21,8 @@ from weakref import WeakKeyDictionary
 
 from agentic import ValidationError
 from agentic.jira_plan_writes import (PlanWriteStopped, require_sprint_dates,
-                                     validate_write_request)
+                                     validate_write_request, normalized_observation,
+                                     safe_retained, stop_reason, value_sha256)
 
 
 _APPLY_CAPABILITIES = WeakKeyDictionary()
@@ -261,8 +262,8 @@ def apply_plan(plan, verified_approval, ports, config, now):
         enabled = config['jira']['enabled']
         _require(type(enabled) is bool, 'Explicit Jira enabled setting required')
         if not enabled:
-            return dict(status='LOCAL_PROVISIONAL', plan_sha256=bound, written=[], stopped=[],
-                        not_attempted=[], replayed=[], adopted=[], observed=[], provisional_records=plan)
+            return safe_retained(dict(status='LOCAL_PROVISIONAL', plan_sha256=bound, written=[], stopped=[],
+                        not_attempted=[], replayed=[], adopted=[], observed=[], provisional_records=plan), config['jira'])
         steps = _compile(plan, config)
         _require(all(callable(ports.get(step['port'])) for step in steps), 'Required plan port unavailable')
         _require(callable(ports.get('prepare_plan_apply')) and callable(ports.get('check_plan_releases')),
@@ -300,11 +301,9 @@ def apply_plan(plan, verified_approval, ports, config, now):
                 outcome = 'VALIDATION_REFUSED'
             else:
                 outcome = 'UNKNOWN_OUTCOME'
-            reason = str(exc)
-            if outcome != 'VALIDATION_REFUSED' and 'suspected external automation' not in reason:
-                reason = 'suspected external automation conflict; stopped without reissue: ' + reason
             report['status'] = 'STOPPED'
-            report['stopped'] = [dict(identity(step), outcome=outcome, reason=reason)]
+            report['stopped'] = [dict(identity(step), outcome=outcome,
+                                      reason=stop_reason(outcome), reason_sha256=value_sha256(str(exc)))]
             report['not_attempted'] = [identity(row) for row in pending]
 
         try:
@@ -313,7 +312,7 @@ def apply_plan(plan, verified_approval, ports, config, now):
         except Exception as exc:
             release = next(step for step in steps if step['port'] == 'create_release')
             stop(release, exc, [step for step in steps if step is not release])
-            return report
+            return safe_retained(report, config['jira'])
 
         for index, step in enumerate(steps):
             try:
@@ -335,10 +334,11 @@ def apply_plan(plan, verified_approval, ports, config, now):
                     except (ValidationError, KeyError, ValueError) as exc:
                         raise PlanWriteStopped('OBSERVED_MISMATCH', str(exc)) from None
                 results[step['operation_id']] = deepcopy(observed)
-                report[category].append(dict(identity(step), result=deepcopy(dict(observed))))
+                report[category].append(dict(identity(step), result=normalized_observation(
+                    step['port'], observed, config['jira']['plan_writes'])))
             except Exception as exc:
                 stop(step, exc, steps[index + 1:])
                 break
-        return report
+        return safe_retained(report, config['jira'])
     finally:
         _APPLY_CAPABILITIES.pop(capability, None)

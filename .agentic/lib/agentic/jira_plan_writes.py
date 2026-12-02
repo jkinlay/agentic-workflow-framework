@@ -8,6 +8,7 @@ from copy import deepcopy
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 from html import unescape
+from hashlib import sha256
 import json
 import os
 import re
@@ -15,6 +16,7 @@ from urllib.parse import quote
 
 from agentic import ValidationError
 from agentic.canonical import canonical, fingerprint, jira_timestamp
+from agentic.child_process import redact_retention_credentials, render_diagnostic
 from agentic.policy import inside_scope
 from agentic.provider_identity import require_jira_write_identity
 from agentic.reporting.usage_contracts import record_digest
@@ -112,10 +114,98 @@ def stop_reason(kind):
 
 
 class WriteResult(dict):
-    """Keep the provider value unchanged while exposing write/replay provenance."""
+    """Expose the minimal normalized observation and write/replay provenance."""
     def __init__(self, value, *, wrote=False, replayed=False):
         super().__init__(deepcopy(value))
         self.wrote, self.replayed = wrote, replayed
+
+
+def value_sha256(value):
+    return sha256(json.dumps(value, sort_keys=True, separators=(',', ':'),
+                             ensure_ascii=False, allow_nan=False).encode('utf-8')).hexdigest()
+
+
+def safe_retained(value, jira):
+    """Apply the existing diagnostic redactors at every retention boundary.
+
+    Preserve safe approved multiline text. Unsafe strings become digests of
+    their entire original value, rather than partially disclosing diagnostics.
+    """
+    if isinstance(value, dict):
+        return {name: safe_retained(item, jira) for name, item in value.items()}
+    if isinstance(value, list):
+        return [safe_retained(item, jira) for item in value]
+    if isinstance(value, str):
+        credentials = tuple(os.environ.get(jira.get(name, '')) for name in ('token_env', 'email_env'))
+        redacted = redact_retention_credentials(value, credentials=credentials)
+        escaped = ''.join(f'\\x{ord(c):02x}' if ord(c) < 32 or 127 <= ord(c) <= 159 else c for c in value)
+        if redacted != value or render_diagnostic(value, credentials=credentials) != escaped:
+            return 'sha256:' + value_sha256(value)
+    if type(value) is float:
+        return int(value) if value.is_integer() else str(value)
+    return value
+
+
+def issue_read_fields(kind, settings):
+    """Closed selectors, including only comparison and stop-evidence fields."""
+    names = ['project', 'updated', 'updatedBy']
+    if kind in ('create_epic', 'create_plan_ticket'):
+        names += ['issuetype', 'summary', 'description', 'labels', 'duedate']
+        names += [settings['field_ids'][name] for name in ('team', 'start_date', 'story_points')]
+        if kind == 'create_plan_ticket':
+            names += ['parent', 'priority', 'fixVersions']
+    elif kind == 'parent':
+        names += ['issuetype']
+    elif kind == 'link_issues':
+        names += ['issuelinks']
+    elif kind == 'assign_to_sprint':
+        names += [settings['field_ids']['sprint']]
+    return names
+
+
+def normalized_observation(kind, value, settings):
+    """Project only compared fields; never carry provider display metadata."""
+    def pick(source, names):
+        return {name: deepcopy(source[name]) for name in names if name in source}
+
+    if kind == 'link_issues':
+        result = pick(value, ('id',))
+        result['type'] = pick(value.get('type', {}), ('outward', 'inward'))
+        result['outwardIssue'] = pick(value.get('outwardIssue', {}), ('key',))
+        return result
+    if kind == 'create_release':
+        return pick(value, ('id', 'projectId', 'name', 'startDate', 'releaseDate', 'released', 'archived'))
+    if kind == 'ensure_next_sprint':
+        return pick(value, ('id', 'originBoardId', 'name', 'state', 'startDate', 'endDate'))
+    result = pick(value, ('id', 'key'))
+    fields = value.get('fields', {})
+    names = [name for name in issue_read_fields(kind, settings) if name not in ('updated', 'updatedBy')]
+    result['fields'] = pick(fields, names)
+    shapes = {'project': ('id', 'key'), 'issuetype': ('name',), 'parent': ('key',), 'priority': ('name',)}
+    for name, shape in shapes.items():
+        if name in result['fields']:
+            result['fields'][name] = pick(fields[name], shape)
+    mapping = settings['field_ids']
+    team = mapping['team']
+    if isinstance(result['fields'].get(team), dict):
+        result['fields'][team] = fields[team].get('id')
+    if 'description' in result['fields']:
+        rendered = description_text(fields['description'])
+        result['fields']['description'] = dict(type='doc', version=1, content=[
+            dict(type='paragraph', content=[dict(type='text', text=rendered)] if rendered else [])])
+    if 'fixVersions' in result['fields']:
+        result['fields']['fixVersions'] = [pick(item, ('id',)) for item in fields['fixVersions']]
+    if isinstance(result['fields'].get(mapping['sprint']), list):
+        result['fields'][mapping['sprint']] = [pick(item, ('id', 'state')) for item in fields[mapping['sprint']]]
+    return result
+
+
+def hashed_observation(value):
+    """Unexpected provider values are evidence only by field name and digest."""
+    result = {name: {'sha256': value_sha256(item)} for name, item in value.items() if name != 'fields'}
+    if isinstance(value.get('fields'), dict):
+        result['fields'] = {name: {'sha256': value_sha256(item)} for name, item in value['fields'].items()}
+    return result
 
 
 def issue_key(jira, value):
@@ -282,8 +372,15 @@ def build_plan_write_ports(jira, record_dir, scope_config, provider_identity,
             require(observed['issue_type'] == expected_type, 'Plan issue type differs')
         return observed
 
-    def issue_read(issue, observe=None):
-        value = api('GET', '/rest/api/3/issue/' + quote(key(issue), safe='') + '?fields=*all')
+    def issue_read(issue, kind, observe=None):
+        names = issue_read_fields(kind, jira['plan_writes'])
+        value = api('GET', '/rest/api/3/issue/' + quote(key(issue), safe='')
+                    + '?fields=' + quote(','.join(names), safe=','))
+        # Filter even if the provider ignores the selector. Keep the selected
+        # raw values until all original comparisons have completed.
+        value = {name: value[name] for name in ('id', 'key', 'fields') if name in value}
+        if isinstance(value.get('fields'), dict):
+            value['fields'] = {name: value['fields'][name] for name in names if name in value['fields']}
         if observe is not None:
             observe(value)
         fields = value.get('fields', {})
@@ -294,6 +391,7 @@ def build_plan_write_ports(jira, record_dir, scope_config, provider_identity,
 
     def version_read(identity, observe=None):
         value = api('GET', '/rest/api/3/version/' + quote(identity, safe=''))
+        value = normalized_observation('create_release', value, jira['plan_writes'])
         if observe is not None:
             observe(value)
         require(value.get('id') == identity and str(value.get('projectId')) == jira['provider_project_id'],
@@ -302,6 +400,7 @@ def build_plan_write_ports(jira, record_dir, scope_config, provider_identity,
 
     def sprint_read(identity, board, observe=None):
         value = api('GET', '/rest/agile/1.0/sprint/' + str(identity))
+        value = normalized_observation('ensure_next_sprint', value, jira['plan_writes'])
         if observe is not None:
             observe(value)
         require(value.get('id') == identity and value.get('originBoardId') == board,
@@ -338,7 +437,7 @@ def build_plan_write_ports(jira, record_dir, scope_config, provider_identity,
         require(record['request_digest'] == digest, 'Plan write retry differs from retained intent')
         require_observed(record)
         require_release_proof(kind, request, record)
-        return record['response']
+        return safe_retained(normalized_observation(kind, record['response'], jira['plan_writes']), jira)
 
     def prepare_plan_apply(steps, *, capability=None):
         from .jira_plan_apply import require_apply_capability
@@ -388,7 +487,7 @@ def build_plan_write_ports(jira, record_dir, scope_config, provider_identity,
                 request = step['validation_request']
                 fields = validate_write_request(step['port'], request, jira, policy)
                 admitted_issue(step['existing'], policy, 'EPIC' if step['port'] == 'create_epic' else 'LEAF')
-                value = issue_read(step['existing'])
+                value = issue_read(step['existing'], step['port'])
                 require_issue_fields(value, fields, request, jira)
                 if step['operation_id'] in adopted:
                     require(value['id'] == adopted[step['operation_id']]['result']['id'], 'Adopted issue identity changed')
@@ -475,14 +574,8 @@ def build_plan_write_ports(jira, record_dir, scope_config, provider_identity,
         sent = False
         observations = []
 
-        def read_issue(issue):
-            value = issue_read(issue, observations.append)
-            # Jira number fields may return 5.0 for an integer estimate. The
-            # controller's canonical records support integer JSON numbers only.
-            points = value['fields'].get(mappings['story_points'])
-            if type(points) is float:
-                value['fields'][mappings['story_points']] = int(points) if points.is_integer() else str(points)
-            return value
+        def read_issue(issue, role=None):
+            return issue_read(issue, role or kind, observations.append)
 
         def read_version(identity):
             return version_read(identity, observations.append)
@@ -498,7 +591,7 @@ def build_plan_write_ports(jira, record_dir, scope_config, provider_identity,
                     fenced = True
                     created_paths.append(destination)
                     with os.fdopen(fd, 'wb') as stream:
-                        stream.write(canonical(retained) + b'\n')
+                        stream.write(canonical(safe_retained(retained, jira)) + b'\n')
                         stream.flush()
                         os.fsync(stream.fileno())
             except FileExistsError:
@@ -513,9 +606,11 @@ def build_plan_write_ports(jira, record_dir, scope_config, provider_identity,
             sent = True
             retained['did_write'] = True
             response = api('POST', url, body)
-            retained.update(status='CREATED', response=response)
+            # POST bodies are not read-back evidence. Retain identity only,
+            # including in the transient crash-fencing record.
+            retained.update(status='CREATED', response={name: response[name] for name in ('id', 'key') if name in response})
             for destination in created_paths:
-                write_record(destination, retained)
+                write_record(destination, safe_retained(retained, jira))
             return response
 
         def observed_reuse(value):
@@ -529,7 +624,7 @@ def build_plan_write_ports(jira, record_dir, scope_config, provider_identity,
                 result = observed_reuse(reuse)
             elif fields is not None:
                 if kind == 'create_plan_ticket':
-                    parent = read_issue(request['parent_epic'])
+                    parent = read_issue(request['parent_epic'], 'parent')
                     require(parent['fields'].get('issuetype', {}).get('name', '').casefold() == 'epic'
                             or parent['fields'].get('issuetype', {}).get('hierarchyLevel') == 1,
                             'Planned parent must be an Epic')
@@ -697,9 +792,10 @@ def build_plan_write_ports(jira, record_dir, scope_config, provider_identity,
                     admitted_issue(request['issue'], policy, 'LEAF')
             if kind == 'ensure_next_sprint':
                 require_sprint_dates(result, request, settings)
+            result = safe_retained(normalized_observation(kind, result, settings), jira)
             retained.update(status='OBSERVED', response=result, observed_at=clock())
             for destination in created_paths:
-                write_record(destination, retained)
+                write_record(destination, safe_retained(retained, jira))
             return WriteResult(result, wrote=sent, replayed=reuse is not None)
         except Exception as exc:
             if fenced:
@@ -711,13 +807,21 @@ def build_plan_write_ports(jira, record_dir, scope_config, provider_identity,
                 if isinstance(exc, PlanWriteStopped) and (not sent or exc.stop_kind != 'VALIDATION_REFUSED'):
                     stop_kind = exc.stop_kind
                 reason = stop_reason(stop_kind)
-                if stop_kind == 'VALIDATION_REFUSED':
-                    reason += ': ' + str(exc)
-                retained.update(status='STOPPED', stop_kind=stop_kind, actor=data.get('updatedBy', {}).get('accountId'),
-                                observed_at=clock(), jira_updated_at=data.get('updated'), read_back=last or None,
-                                reason=reason)
+                updated = data.get('updated')
+                try:
+                    jira_timestamp(updated)
+                except (ValidationError, TypeError, ValueError):
+                    updated = None
+                actor = data.get('updatedBy', {})
+                actor_id = actor.get('accountId') if isinstance(actor, dict) else None
+                retained.update(status='STOPPED', stop_kind=stop_kind,
+                                actor={'sha256': value_sha256(actor_id)} if actor_id is not None else None,
+                                observed_at=clock(), jira_updated_at=updated,
+                                read_back=hashed_observation(last) if last else None,
+                                reason=reason, reason_sha256=value_sha256(str(exc)))
+                retained.pop('response', None)
                 for destination in created_paths:
-                    write_record(destination, retained)
+                    write_record(destination, safe_retained(retained, jira))
                 raise PlanWriteStopped(stop_kind, 'Plan write stopped: ' + reason) from None
             raise
 
