@@ -51,11 +51,11 @@ def parse_text(raw):
     return pieces[1], values
 
 
-def make_request(gate, contracts, now):
+def make_request(gate, contracts, now, *, reference_reader=None):
     reject_git_sha_candidate_ids(gate)
     contracts.validate("final-gate", gate)
     from .review_completion import validate_ready_gate_completion
-    validate_ready_gate_completion(gate)
+    validate_ready_gate_completion(gate, reference_reader=reference_reader)
     if gate["conclusion"] != "READY_FOR_OWNER_AUTHORIZATION" or timestamp(gate["expires_at"]) <= timestamp(now):
         raise ValidationError("Cannot request authorization for a failed or expired gate")
     request = {key: gate[key] for key in ["schema_version", "binding", "candidate", "expires_at"]}
@@ -68,7 +68,8 @@ def make_request(gate, contracts, now):
 
 
 def verify_record(record, request, gate, config, contracts, now, *, accepted_policy_root=None,
-                  delivery_subject=None, verify_source=None, replay_ledger=None):
+                  delivery_subject=None, verify_source=None, replay_ledger=None,
+                  reference_reader=None):
     if delivery_subject is not None:
         return _verify_delivery_record(record, request, config, contracts, now,
             delivery_subject, verify_source, replay_ledger, accepted_policy_root)
@@ -84,7 +85,7 @@ def verify_record(record, request, gate, config, contracts, now, *, accepted_pol
     contracts.validate("authorization-request", request)
     contracts.validate("final-gate", gate)
     from .review_completion import validate_ready_gate_completion
-    validate_ready_gate_completion(gate)
+    validate_ready_gate_completion(gate, reference_reader=reference_reader)
     if request["gate_hash"] != fingerprint("gate", gate) or request["gate_id"] != gate["record_id"]:
         raise ValidationError("Authorization request references a different gate")
     if gate["conclusion"] != "READY_FOR_OWNER_AUTHORIZATION":

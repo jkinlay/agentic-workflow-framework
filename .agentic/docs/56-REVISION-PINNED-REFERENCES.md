@@ -1,7 +1,6 @@
 # Revision-pinned references
 
-Keep each record in its authoritative home. AWF retains identity, revision and
-digest so moving a decision to a document system preserves traceability.
+Keep records in their authoritative homes; retain identity, revision and digest.
 
 | Authoritative home | Information owned there |
 | --- | --- |
@@ -18,7 +17,7 @@ digest so moving a decision to a document system preserves traceability.
 and `execution_authority: false`. A native identity may be attached as
 `adopted_key` only to a provisional record. Namespace and repository identifiers
 are logical identities, never host filesystem locators. Namespace mappings and
-reader authentication remain the host's responsibility.
+reader authentication remain host responsibilities.
 
 | System | Stable identity | Pinned revision | SHA-256 input |
 | --- | --- | --- | --- |
@@ -31,10 +30,9 @@ reader authentication remain the host's responsibility.
 Canonical JSON means the repository's AWF-C14N-1 serialization: UTF-8, sorted
 object keys, compact separators, preserved string codepoints and integer-only
 numbers. Hash these bytes directly with SHA-256; no domain prefix is added.
-Jira projections name objective, acceptance criteria, accountable owner,
-dependencies or status; every declared field must be present. Additional reader
-fields are excluded from the projection. Document and artifact bytes receive no
-newline or encoding normalization. State JSON rejects duplicate keys.
+Jira projections require every named field and exclude undeclared fields.
+Document/artifact bytes receive no newline or encoding normalization.
+State JSON rejects duplicate keys.
 
 Closed schemas refuse extra fields, including raw logs. Identifiers refuse local
 absolute paths, credentials, URI user information, query strings, fragments and
@@ -47,9 +45,8 @@ cannot occur in them, excluding drive forms and credential assignments.
 Leading or repeated slashes and dot-only components refuse. Other URN namespaces
 refuse; extending this closed set requires a reviewed schema change. Git
 repository identities contain two slash-separated segments; neither may consist
-only of dots. Keep source contents in their homes; upstream records contain
-only references. Do not paste logs, credentials or ticket-specific copies into
-reference records. See the [generated Jira example](../examples/reference-jira.json).
+only of dots. Keep source contents in their homes; references contain only
+metadata. See the [generated Jira example](../examples/reference-jira.json).
 
 ## Verification before reliance
 
@@ -75,6 +72,23 @@ revision and digest. It preserves the original identity and provisional origin,
 attaches the observed native key, and requires subsequent verification. Adoption
 itself performs no write to any external system.
 
+## Optional citations in existing records
+
+Closeout records, final gates and [comment digest inputs](../schemas/comment-digest-input.schema.json)
+accept optional nonempty `references` lists. Every entry passes `references.validate`.
+Closeout content references must match an existing `bound_files.sha256`; Git
+references must match the merge commit/tree pair. Final-gate references must
+match an existing `verified_critic_artifact_bindings.result_sha256`.
+Mismatches refuse validation; citations cannot replace those bindings.
+
+Inject a read-only `reference_reader`. Closeout validation/rendering,
+gate completion, queue/authorization handoffs, post-merge counts and
+comment rendering call `require_verified` before relying on present citations.
+Missing readers/UNVERIFIED targets block. Citations contain identity,
+revision and digest, never target contents; see the [digest example](../examples/digest-jira-references.md).
+Absent `references` preserves legacy bytes/checks. Existing fields,
+review/approval digest computations and execution authority remain unchanged.
+
 ## Acceptance decisions
 
 [acceptance-decision](../schemas/acceptance-decision.schema.json) binds a Git
@@ -83,5 +97,4 @@ scenario revision reference, at least one evidence artifact reference, decision,
 decider and decision time. Missing bindings, unadopted provisional references
 and duplicate evidence entries refuse. Validate embedded
 references and verify them before relying on the decision. An acceptance record
-grants no execution authority. This offline core adds no adapters or CLI commands;
-existing contracts, reviews and Jira digest bindings retain their checks.
+grants no execution authority. No adapters or CLI commands are added.

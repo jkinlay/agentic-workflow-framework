@@ -94,7 +94,7 @@ def evaluate_batch_final_gate(config, workflow, bundle, contracts, now, *,
 
 
 def validate_batch_final_gate(record, generation, candidate, config, contracts,
-                              observer_registry, *, now):
+                              observer_registry, *, now, reference_reader=None):
     """Recheck retained normal-gate bytes and registered full-batch observation."""
     from .merge_train import _require, _validate_registered_observation
     from .review_completion import validate_ready_gate_completion
@@ -112,7 +112,7 @@ def validate_batch_final_gate(record, generation, candidate, config, contracts,
              "Batch gate identity or authority differs")
     gate = record["final_gate"]
     contracts.validate("final-gate", gate)
-    validate_ready_gate_completion(gate)
+    validate_ready_gate_completion(gate, reference_reader=reference_reader)
     _require(gate["candidate"] == candidate
              and all(g["result"] in {"PASS", "N_A"} for g in gate["gates"].values()),
              "Batch final gate is failed or belongs to a different candidate")

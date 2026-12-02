@@ -149,6 +149,57 @@ def require_verified(records, reader: Reader):
     return results
 
 
+def validate_record_references(name, record):
+    """Optional citations must preserve the enclosing record's existing bindings."""
+    if "references" not in record:
+        return record
+    records = record["references"]
+    if not isinstance(records, list) or not records:
+        raise ValidationError("Present references require a nonempty list")
+    for item in records:
+        validate(item)
+        if name == "closeout-record":
+            if item["system"] == "git":
+                if item["revision"] != {"commit": record["merge_commit_sha"], "tree": record["merge_tree_sha"]}:
+                    raise ValidationError("Reference differs from closeout Git binding")
+            elif item["digest_sha256"] not in {bound["sha256"] for bound in record["bound_files"]}:
+                raise ValidationError("Reference differs from closeout content digest binding")
+        elif name == "final-gate":
+            if item["digest_sha256"] not in {
+                    bound["result_sha256"] for bound in record["verified_critic_artifact_bindings"]}:
+                raise ValidationError("Reference differs from final-gate critic digest binding")
+        elif name == "comment-digest-input":
+            # This input has no document, artifact or state digest/revision
+            # fields. Such citations cannot acquire a binding from the reader.
+            identity = item.get("adopted_key", item["identity"])
+            if item["system"] == "git":
+                if item["revision"] != {"commit": record.get("head_sha"), "tree": record.get("tree_sha")}:
+                    raise ValidationError("Reference differs from comment-digest-input Git binding")
+                if "repository" in record and identity.get("repository") != record["repository"]:
+                    raise ValidationError("Reference differs from comment-digest-input repository binding")
+            elif item["system"] == "jira":
+                if identity.get("key") != record.get("ticket"):
+                    raise ValidationError("Reference differs from comment-digest-input ticket binding")
+            else:
+                raise ValidationError("Reference has no comment-digest-input binding")
+    return record
+
+
+def require_record_references(name, record, reader: Reader):
+    """Re-read optional citations before use; absent citations keep the legacy path."""
+    if isinstance(record, dict) and "references" in record:
+        validate_record_references(name, record)
+        require_verified(record["references"], reader)
+    return record
+
+
+def citation_lines(record):
+    """Render already verified identities/revisions, never source content."""
+    return ["Reference: " + item["system"] + " " + canonical(item["identity"]).decode("utf-8")
+            + " revision=" + canonical(item["revision"]).decode("utf-8")
+            + " sha256=" + item["digest_sha256"] for item in record.get("references", [])]
+
+
 def adopt(provisional, adopted_key, observed_record):
     """Attach an explicit native identity, retaining the original local identity.
 

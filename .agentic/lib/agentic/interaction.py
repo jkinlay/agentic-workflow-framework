@@ -310,7 +310,7 @@ def status_report(state, summary, action, owner='controller', trigger='now', aut
     return {**extra,'status':state,'summary':summary,'next_step':step,'execution_authority':False}
 
 
-def gate_handoff(gate, request, config, contracts, now):
+def gate_handoff(gate, request, config, contracts, now, *, reference_reader=None):
     """Render an existing fresh request; never invent a missing candidate/permit."""
     from .authorization import render_request
     from .lifecycle import definition
@@ -319,7 +319,7 @@ def gate_handoff(gate, request, config, contracts, now):
     reject_git_sha_candidate_ids(request)
     contracts.validate('final-gate',gate)
     from .review_completion import validate_ready_gate_completion
-    validate_ready_gate_completion(gate)
+    validate_ready_gate_completion(gate, reference_reader=reference_reader)
     contracts.validate('authorization-request',request)
     policy=validate_config(config,definition(),contracts)
     require(gate['conclusion']=='READY_FOR_OWNER_AUTHORIZATION','Complete the failing final gate before requesting owner authorization')

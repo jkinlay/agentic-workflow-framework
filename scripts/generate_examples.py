@@ -561,6 +561,19 @@ def generate(output_root, source_root=ROOT):
     state = {"ticket": "EX-1", "awf_state": "MERGED", "pr_number": 7, "head_sha": "b" * 40, "base_sha": "c" * 40, "tree_sha": "e" * 40, "risk_tier": 2}
     (output_root / ".agentic/examples/digest-jira.md").write_text(render(state, audience="jira", gate=gate, findings=[finding],
         validation=bundle["worker"]["validation"], ci=bundle["ci"]["checks"], reviewer={"engine": "codex", "run_id": "r-1"}), encoding="utf-8", newline="\n")
+    from agentic.references import git_digest
+    content = dict(commit=state["head_sha"], tree=state["tree_sha"])
+    citation = dict(system="git", identity={"repository": "example/project"},
+        revision=content, digest_sha256=git_digest(content), retrieved_at=NOW,
+        observer="example-observer", provisional=False, execution_authority=False)
+    referenced_state = dict(state, repository=citation["identity"]["repository"],
+                            references=[citation], execution_authority=False)
+    write(output_root / ".agentic/examples/comment-digest-input.json", referenced_state)
+    def example_reader(item):
+        return dict(identity=item["identity"], revision=item["revision"], content=content)
+    (output_root / ".agentic/examples/digest-jira-references.md").write_text(
+        render(referenced_state, audience="jira", reference_reader=example_reader),
+        encoding="utf-8", newline="\n")
     (output_root / ".agentic/examples/evidence.txt").write_text("Illustrative evidence; no external test was executed.\n", encoding="utf-8", newline="\n")
     for name, schema in schemas.items():
         # Dedicated configuration and operating surfaces own these forms;
@@ -573,6 +586,11 @@ def generate(output_root, source_root=ROOT):
         if name == "ticket-contract":
             draft["record"]["schema_version"] = 4
             draft["instructions"] += " Declare exactly one delivery_path at intake; name responsible_reviewers for design_procedure or acceptance_scope for operational_acceptance. Split mixed work into ordered linked tickets."
+        if "references" in schema.get("properties", {}):
+            draft["instructions"] += (
+                " Optional references: remove the references field when unused; otherwise replace"
+                " every placeholder with a verified reference matching the record's existing bindings."
+                " Placeholder references cannot be submitted as runtime evidence.")
         if name in {"ticket-estimate", "token-forecast", "ticket-attribution-observation", "run-attribution", "usage-report"}:
             draft["instructions"] += " Usage metadata grants no authority; authenticate sources independently."
         if name == "doctor-output":

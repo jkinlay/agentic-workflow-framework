@@ -38,6 +38,9 @@ def capacity(minimum=0):
     return integer(minimum, maximum=1000)
 
 
+GIT_REPOSITORY = text(pattern=r"^(?!\.+/)(?![^/]+/\.+$)[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
+
+
 def reference_schemas():
     """Closed, portable references; target contents are never embedded."""
     atom = text(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")
@@ -53,7 +56,7 @@ def reference_schemas():
     native = {
         "jira": obj({"namespace": atom, "key": text(pattern=r"^[A-Z][A-Z0-9_]*-[1-9][0-9]*$")}),
         "document": obj({"namespace": atom, "id": atom}),
-        "git": obj({"repository": text(pattern=r"^(?!\.+/)(?![^/]+/\.+$)[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")}),
+        "git": obj({"repository": GIT_REPOSITORY}),
         "evidence": obj({"uri": text(pattern=evidence_uri)}),
         "awf_state": obj({"path": text(pattern=r"^records/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+\.json$")}),
     }
@@ -1156,6 +1159,13 @@ def catalog(*, include_ticket_plan=True):
         "bound_files": arr(obj({"path": text(), "blob_sha": SHA, "sha256": DIGEST}), 1),
         "gate_record_id": UUID, "review_record_ids": arr(UUID, 1, uniqueItems=True),
         "jira_transition_record_id": nullable(UUID), "evidence": EVIDENCE})
+    schemas["comment-digest-input"] = obj({"awf_state": text(), "ticket": text(),
+        "repository": GIT_REPOSITORY,
+        "pr_number": integer(1), "head_sha": SHA, "base_sha": SHA, "tree_sha": SHA,
+        "risk_tier": enum(1, 2, 3), "authorities": arr(enum("merge", "release", "activation", "qualification", "Jira Done"), 1),
+        "execution_authority": FALSE}, required=["awf_state", "ticket"])
+    for name in ("closeout-record", "final-gate", "comment-digest-input"):
+        schemas[name]["properties"]["references"] = arr(ref("reference-record"), 1)
     schemas["scope-change"] = bound({"request_id": UUID, "reason": text(), "requested_changes": arr(text(), 1),
         "decision": enum("REQUESTED", "APPROVED", "DENIED"), "owner_ids": arr(integer(1), uniqueItems=True),
         "expires_at": TIME, "evidence": EVIDENCE}, allOf=[when("decision", "APPROVED", {"properties": {"owner_ids": {"minItems": 1}}})])

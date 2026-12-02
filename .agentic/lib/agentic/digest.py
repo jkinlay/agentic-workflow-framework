@@ -40,13 +40,16 @@ def footer(applicable=AUTHORITIES):
 
 
 def render(state, *, audience="owner", gate=None, findings=(), validation=None, reviewer=None, ci=None,
-           owner_config=None, accepted_policy_root=None):
+           owner_config=None, accepted_policy_root=None, reference_reader=None):
     """Render one digest. `state` carries AWF state, PR, head, base, tree and tier."""
     if audience not in AUDIENCES:
         raise ValidationError("Digest audience must be jira, pr or owner")
     for key in ("awf_state", "ticket"):
         if not state.get(key):
             raise ValidationError(f"Digest needs {key}")
+    from .references import citation_lines, require_record_references
+    require_record_references("comment-digest-input", state, reference_reader)
+    require_record_references("final-gate", gate, reference_reader)
     header = (f"AWF {state['ticket']} | state {state['awf_state']} | PR {state.get('pr_number', '-')} | "
               f"head {state.get('head_sha', '-')} | base {state.get('base_sha', '-')} | tree {state.get('tree_sha', '-')} | "
               f"tier {state.get('risk_tier', '-')}")
@@ -78,6 +81,10 @@ def render(state, *, audience="owner", gate=None, findings=(), validation=None, 
         lines.append("CI: " + "; ".join(f"{c['name']} {c['conclusion']} tests_executed={c['tests_executed']} depth={c.get('checkout_depth', 'unknown')}" for c in ci))
     if reviewer:
         lines.append(f"Reviewer: engine={reviewer.get('engine', '-')} run={reviewer.get('run_id', '-')}")
+    if "references" in state:
+        lines.extend(citation_lines(state))
+    if gate and "references" in gate:
+        lines.extend(citation_lines(gate))
     from .jira_owner_visibility import jira_owner_warnings, retained_jira_warnings, warning_lines
     from .shared_owner_policy import shared_owner_warnings
     github_warnings = [item for item in shared_owner_warnings(owner_config)
