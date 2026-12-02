@@ -1,0 +1,15 @@
+{
+  "system": "document",
+  "identity": {
+    "namespace": "example",
+    "id": "scenario-7"
+  },
+  "revision": {
+    "version": 7
+  },
+  "digest_sha256": "e71d2ed8a2681109a7465d5fa5fe198fa1136eee02588f44fecca29fbed68201",
+  "retrieved_at": "2026-09-09T12:00:00Z",
+  "observer": "example-observer",
+  "provisional": false,
+  "execution_authority": false
+}

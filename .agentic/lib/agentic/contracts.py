@@ -140,4 +140,7 @@ class Contracts:
             details = "; ".join(f"{'.'.join(map(str, e.absolute_path)) or '$'}: {e.message}"
                                 for e in errors[:12])
             raise ValidationError(f"{name}: {details}")
+        if name in {"closeout-record", "final-gate", "comment-digest-input"}:
+            from .references import validate_record_references
+            validate_record_references(name, value)
         return value
