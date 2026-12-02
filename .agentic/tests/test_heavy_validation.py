@@ -1893,17 +1893,19 @@ class HeavyValidationTests(unittest.TestCase):
             folder = os.path.realpath(folder)
             root = Path(folder)
             subprocess.run(["git", "init", "-q", str(root)], check=True,
-                           stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=isolated_git_env())
             (root / "tracked.txt").write_text("clean\n", encoding="utf-8", newline="\n")
             subprocess.run(["git", "-C", str(root), "add", "tracked.txt"], check=True,
-                           stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=isolated_git_env())
             subprocess.run(["git", "-C", str(root), "-c", "user.name=fixture", "-c",
                             "user.email=fixture@example.invalid", "commit", "-q", "-m", "fixture"],
-                           check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                           check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                           env=isolated_git_env())
             head = subprocess.run(["git", "-C", str(root), "rev-parse", "HEAD"], check=True,
-                                  stdout=subprocess.PIPE, text=True).stdout.strip()
+                                  stdout=subprocess.PIPE, text=True, env=isolated_git_env()).stdout.strip()
             tree = subprocess.run(["git", "-C", str(root), "show", "-s", "--format=%T", "HEAD"],
-                                  check=True, stdout=subprocess.PIPE, text=True).stdout.strip()
+                                  check=True, stdout=subprocess.PIPE, text=True,
+                                  env=isolated_git_env()).stdout.strip()
             candidate = {**CANDIDATE, "head_sha": head, "tree_sha": tree}
             attestor = GitCheckoutAttestor(root)
             self.assertEqual("CLEAN", attestor(candidate, str(root))["status"])
