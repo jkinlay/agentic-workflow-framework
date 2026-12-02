@@ -294,6 +294,106 @@ def usage_schemas():
     return {'ticket-estimate': estimate, 'token-forecast': forecast,
             'ticket-attribution-observation': observation, 'run-attribution': attribution, 'usage-report': report}
 
+
+def specification_schemas():
+    """Offline document grammar and non-authorizing mechanical report."""
+    anchor = text(pattern=r'^[A-Za-z][A-Za-z0-9_-]*$')
+    def identity(prefix):
+        return text(pattern=rf'^{prefix}-[0-9]{{3,}}$')
+    def located(properties):
+        return obj({'anchor': anchor, **properties})
+    document = obj({
+        'format': const('awf-spec-1'), 'id': text(), 'version': text(),
+        'members': arr(text(), 1, maxItems=128),
+        'profile': obj({f'P-{i}': obj({'enabled': BOOL, 'reason': text()}) for i in range(1, 6)}),
+        'requirements': arr(located({'id': identity('REQ'), 'statement': text(),
+            'component': identity('COMP'), 'environment': text(), 'technology': text()}), 1),
+        'components': arr(located({'id': identity('COMP'), 'description': text()}), 1),
+        'tests': arr(located({'id': identity('TEST'), 'environment': text(), 'expectation': text()}), 1),
+        'work_items': arr(located({'id': identity('WI'), 'tier': integer(1, maximum=3),
+            'round_cap': integer(1, maximum=3), 'scope': arr(text(), 1),
+            'dependencies': arr(identity('WI')),
+            'estimate': {'oneOf': [{'type': 'number', 'minimum': 0, 'maximum': 1000000}, const('unknown')]},
+            'uncertainty': nullable(obj({'owner': text(), 'default': text(), 'consequence': text()}))}), 1),
+        # References are deliberately strings: semantic closure emits SC-TRACE.
+        'traceability': arr(obj({key: text() for key in ('requirement', 'component', 'test', 'work_item')})),
+        'glossary': arr(located({'term': text(), 'aliases': arr(text()), 'definition': text()})),
+        'schemas': arr(obj({'block': anchor, 'id': text(pattern=r'^urn:spec:[A-Za-z0-9:_-]+$')})),
+        'examples': arr(obj({'block': anchor, 'schema': anchor})),
+        'digests': arr(obj({'subject': text(), 'convention': enum('raw', 'block-lf'), 'sha256': DIGEST})),
+        'external_versions': arr(obj({'locator': text(format='uri'), 'version': text(),
+            'evidence': nullable(obj({'path': text(), 'sha256': DIGEST, 'version': text()}))})),
+        'evidence': arr(located({'id': text(), 'kind': enum('OBSERVED', 'SUPPLIED', 'ASSUMPTION', 'UNKNOWN'),
+                                'description': text()})),
+        'decisions': arr(located({'id': text(), 'owner': text(), 'value': text(),
+                                 'default': text(), 'consequence': text()})),
+    })
+    check_ids = ('SC-INPUT', 'SC-FORMAT', 'SC-IDS', 'SC-TRACE', 'SC-WORK',
+                 'SC-GLOSSARY', 'SC-SCHEMAS', 'SC-DIGESTS', 'SC-LINKS', 'SC-EXTERNAL')
+    count = integer()
+    mechanical = obj({
+        'format': const('awf-spec-mechanical-1'), 'status': enum('PASS', 'FAIL', 'UNVERIFIED'),
+        'execution_authority': FALSE,
+        'checker': obj({'id': const('awf-spec-check-1'), 'sha256': DIGEST,
+                        'document_schema_sha256': DIGEST, 'report_schema_sha256': DIGEST}),
+        'policy_identity': const('CORE_CHECK_ONLY'),
+        'inputs': arr(obj({'path': text(), 'sha256': DIGEST, 'bytes': count})),
+        'checks': arr(obj({'id': enum(*check_ids), 'status': enum('PASS', 'FAIL', 'UNVERIFIED'),
+            'criterion': enum('C-04', 'C-11'), 'locations': arr(text()), 'message': text()}), 1),
+        'finding_seeds': arr(obj({'id': text(), 'check_id': enum(*check_ids),
+            'criterion': enum('C-04', 'C-11'), 'severity': const('MAJOR'), 'locations': arr(text()),
+            'evidence': text(), 'closure': text()})),
+        'counts': nullable(obj({'words': count, 'longest_paragraph': count,
+            'requirements': count, 'tests': count, 'work_items': count,
+            'deferrals': obj({word: count for word in ('approved', 'qualified', 'applicable', 'TBD')})})),
+        'external_versions': arr(obj({'locator': text(), 'version': text(),
+            'status': const('UNVERIFIED'), 'supplied_evidence_sha256': nullable(DIGEST)})),
+    })
+    criterion = enum(*[f'C-{i:02}' for i in range(1, 13)], *'ABCDE')
+    profile = document['properties']['profile']
+    evidence = arr(text(pattern=r'\S'), 1, uniqueItems=True)
+    identity_record = obj({'kind': enum('MODEL', 'HUMAN'), 'family': text(),
+        **{key: text() for key in ('model', 'session', 'run', 'effort', 'tool_version')}})
+    resolution = obj({'kind': enum('SPECIFICATION_CHANGE', 'OWNER_DECISION'),
+        'actor': text(pattern=r'\S'), 'reason': text(pattern=r'\S'), 'evidence': evidence,
+        'document_sha256': DIGEST,
+        'previous_specification_text': text(maxLength=1048576),
+        'owner_decision': obj({'path': text(pattern=r'\S'), 'sha256': DIGEST})},
+        required=['kind', 'actor', 'reason', 'evidence', 'document_sha256'])
+    review = obj({
+        'format': const('awf-spec-review-1'), 'synthetic': BOOL,
+        'document': obj({'id': text(), 'version': text(), 'sha256': DIGEST}),
+        'rubric_sha256': DIGEST, 'policy_sha256': DIGEST,
+        'declared_profile': profile, 'effective_profile': profile,
+        'overrides': arr(obj({'question': enum(*[f'P-{i}' for i in range(1, 6)]),
+            'reason': text(pattern=r'\S'), 'evidence': evidence})),
+        'mechanical': mechanical, 'mechanical_sha256': DIGEST,
+        'author': identity_record, 'round': integer(1, maximum=3),
+        'rounds': arr(obj({'round': integer(1, maximum=3), 'reviewer': identity_record,
+                           'evidence': evidence}), 1, maxItems=3),
+        'coverage': arr(obj({'criterion': criterion, 'status': enum('REVIEWED', 'N/A'),
+                              'reason': text(pattern=r'\S')}), 17, maxItems=17),
+        'findings': arr(obj({'id': identity('SF'), 'criterion': criterion,
+            'severity': enum('BLOCKER', 'MAJOR', 'MINOR'),
+            'status': enum('OPEN', 'DISPUTED', 'FIXED', 'OWNER_ACCEPTED'),
+            'location': text(pattern=r'\S'), 'evidence': evidence,
+            'raised': obj({'document_sha256': DIGEST, 'location_sha256': nullable(DIGEST)}),
+            'severity_reason': text(pattern=r'\S'),
+            'consequence': text(pattern=r'\S'), 'closure_condition': text(pattern=r'\S'),
+            'resolution': nullable(resolution), 'seed_id': nullable(text()),
+            'boundary_code': nullable(enum(*BOUNDARY_CODES))}, required=[
+                'id', 'criterion', 'severity', 'status', 'location', 'evidence', 'raised',
+                'consequence', 'closure_condition', 'resolution', 'seed_id', 'boundary_code'])),
+        'gate': enum('PASS', 'FAIL'), 'previous_record_sha256': nullable(DIGEST),
+        'scorecard': arr(obj({'criterion': criterion, 'mark': integer(0, maximum=10),
+            'previous_mark': nullable(integer(0, maximum=10)),
+            'previous_reason': enum('FIRST_REVIEW', 'PREVIOUS_REVIEW', 'PROFILE_CHANGED'),
+            'findings': arr(identity('SF'), uniqueItems=True), 'rationale': text(pattern=r'\S')}), 12, maxItems=17),
+    })
+    return {'specification-document': document, 'specification-mechanical': mechanical,
+            'specification-review': review}
+
+
 def status_report_schemas():
     """Report-only contracts; producer records retain their own verifiers."""
     unknown = obj({'status': const('UNKNOWN'), 'reason': text()})
@@ -1499,6 +1599,7 @@ def catalog(*, include_ticket_plan=True):
     schemas.update(usage_schemas())
     for name in ('estimate_ref', 'forecast_ref'):
         schemas['ticket-contract']['properties'][name] = nullable(obj({'record_id': text(), 'sha256': DIGEST}))
+    schemas.update(specification_schemas())
     for name, schema in schemas.items():
         schema.update({"$schema": "https://json-schema.org/draft/2020-12/schema", "$id": f"urn:awf:1.2:{name}",
                        "title": f"Agentic Workflow 1.2 — {name}"})

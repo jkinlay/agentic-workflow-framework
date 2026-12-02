@@ -81,6 +81,128 @@ def write(path, value):
     path.write_text(json.dumps(value, indent=2, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n")
 
 
+def specification_review_policy():
+    """Confirmed owner decisions, not executable policy admission."""
+    decisions = {
+        'independence_rule': ('DIFFERENT_FAMILY_OR_HUMAN_IF_A_OR_B', 'Yes, adopt it'),
+        'report_scores': (True, 'Yes, report marks'),
+        'finding_gate': ('NO_OPEN_BLOCKER_ALL_MAJORS_FIXED_OR_OWNER_ACCEPTED', 'Yes, adopt it'),
+        'mechanical_mode': ('SHIPPED_OFFLINE_REQUIRED', 'Yes, ship the script'),
+        'round_cap': (3, 'Yes, three then me'),
+    }
+    parameters = {key: {'value': value, 'status': 'CONFIRMED',
+            'owner_quote': quote, 'date': '2026-11-28', 'source': 'owner decision'}
+            for key, (value, quote) in decisions.items()}
+    parameters['review_gate'] = {
+        'value': {'findings_required': True, 'minimum_mark': 9,
+                  'exception_mark': 8, 'maximum_exceptions': 1,
+                  'exception_requires_no_open_major': True},
+        'status': 'CONFIRMED', 'owner_quote': 'Yes, same 9+ rule',
+        'date': '2026-11-30', 'source': 'owner decision',
+        'replaces': 'findings-only gate; marks never gate'}
+    parameters['accepted_major_exemption'] = {
+        'value': 'ONLY_OPEN_FINDINGS_OWNER_ACCEPTED_MAJORS_WITH_BOUND_REASONS',
+        'status': 'CONFIRMED', 'owner_quote': 'Yes, accepted Major can pass',
+        'date': '2026-11-30', 'source': 'owner decision'}
+    return {'format': 'awf-spec-review-defaults-1', 'execution_authority': False,
+            'parameters': parameters}
+
+
+def specification_review_example(specification, mechanical, policy, rubric):
+    """A synthetic worked review, never an actual independent review."""
+    from agentic.specification_checks import fences
+    from agentic.specification_review import location_digest
+    doc = fences(specification.decode('utf-8'))[0]['specification'][2]
+    criteria = [f'C-{i:02}' for i in range(1, 13)]
+    identity = {'kind': 'HUMAN', 'family': 'UNKNOWN', 'model': 'synthetic',
+        'session': 'synthetic', 'run': 'synthetic', 'effort': 'UNKNOWN', 'tool_version': 'UNKNOWN'}
+    finding = {'id': 'SF-001', 'criterion': 'C-05', 'severity': 'MINOR', 'status': 'OPEN',
+        'location': '#scope', 'evidence': ['Synthetic scope prose is terse.'],
+        'raised': {'document_sha256': sha256(specification),
+                   'location_sha256': location_digest(specification, '#scope')},
+        'consequence': 'A reader needs a local clarification.',
+        'closure_condition': 'Expand the scope explanation.', 'resolution': None,
+        'seed_id': None, 'boundary_code': None}
+    return {'format': 'awf-spec-review-1', 'synthetic': True,
+        'document': {'id': doc['id'], 'version': doc['version'], 'sha256': sha256(specification)},
+        'rubric_sha256': sha256(rubric), 'policy_sha256': sha256(policy),
+        'declared_profile': copy.deepcopy(doc['profile']), 'effective_profile': copy.deepcopy(doc['profile']),
+        'overrides': [], 'mechanical': mechanical,
+        'mechanical_sha256': sha256((json.dumps(mechanical, indent=2, ensure_ascii=False) + '\n').encode('utf-8')),
+        'author': dict(identity), 'round': 1,
+        'rounds': [{'round': 1, 'reviewer': identity, 'evidence': ['Synthetic illustration only; no review executed.']}],
+        'coverage': [{'criterion': c, 'status': 'REVIEWED', 'reason': 'Synthetic rubric coverage illustration.'}
+                     for c in criteria] + [{'criterion': c, 'status': 'N/A', 'reason': 'Declared profile is off.'} for c in 'ABCDE'],
+        'findings': [finding], 'gate': 'PASS', 'previous_record_sha256': None,
+        'scorecard': [{'criterion': c, 'mark': 8 if c == 'C-05' else 10,
+            'previous_mark': None, 'previous_reason': 'FIRST_REVIEW',
+            'findings': ['SF-001'] if c == 'C-05' else [],
+            'rationale': 'Local clarification only.' if c == 'C-05' else 'Synthetic coverage and clean checks.'}
+            for c in criteria]}
+
+
+def specification_example():
+    """Synthetic document; no observation of a product or live review."""
+    data = {
+        'format': 'awf-spec-1', 'id': 'SYNTHETIC-FORMATTER', 'version': '1',
+        'members': ['specification.md'],
+        'profile': {f'P-{i}': {'enabled': False, 'reason': 'inert synthetic text formatter'}
+                    for i in range(1, 6)},
+        'requirements': [{'id': 'REQ-001', 'anchor': 'REQ-001',
+            'statement': 'the formatter returns [[READY]]', 'component': 'COMP-001',
+            'environment': 'offline unit test', 'technology': 'plain text'}],
+        'components': [{'id': 'COMP-001', 'anchor': 'COMP-001', 'description': 'text formatter'}],
+        'tests': [{'id': 'TEST-001', 'anchor': 'TEST-001', 'environment': 'offline unit test',
+                   'expectation': 'output equals the literal ready value'}],
+        'work_items': [{'id': 'WI-001', 'anchor': 'WI-001', 'tier': 3, 'round_cap': 3,
+            'scope': ['src/formatter.py', 'tests/test_formatter.py'], 'dependencies': [],
+            'estimate': 1, 'uncertainty': None}],
+        'traceability': [{'requirement': 'REQ-001', 'component': 'COMP-001',
+                          'test': 'TEST-001', 'work_item': 'WI-001'}],
+        'glossary': [{'term': 'READY', 'aliases': [], 'definition': 'the literal ready value',
+                      'anchor': 'ready'}],
+        'schemas': [{'block': 'value-schema', 'id': 'urn:spec:value'}],
+        'examples': [{'block': 'value-example', 'schema': 'value-schema'}],
+        'digests': [{'subject': '#value-example', 'convention': 'block-lf',
+                     'sha256': hashlib.sha256(b'"ready"\n').hexdigest()}],
+        'external_versions': [],
+        'evidence': [{'id': 'EV-1', 'anchor': 'evidence-1', 'kind': 'ASSUMPTION',
+                      'description': 'illustration only; no formatter was built or tested'}],
+        'decisions': [{'id': 'DEC-1', 'anchor': 'decision-1', 'owner': 'example owner',
+            'value': 'plain text', 'default': 'none', 'consequence': 'one output format'}],
+    }
+    headings = ('Profile', 'Problem', 'Scope', 'Design', 'Requirements', 'Tests',
+                'Work items', 'Traceability', 'Glossary', 'Evidence', 'Decisions',
+                'Schemas and examples', 'References', 'Delivery')
+    descriptions = (
+        'all five modules are off because this is an inert demonstration.',
+        'demonstrate the machine format using a constant formatter.',
+        'one return value; storage and live actions are excluded.',
+        'a local formatter returns one literal value.',
+        'the canonical requirement is in the machine block.',
+        'compare the return value with the expected literal.',
+        'implement the formatter and its unit test.',
+        'the machine rows bind the requirement, component, test and work item.',
+        'the machine glossary defines the single capitalized state.',
+        'this is synthetic, with no observed execution or review.',
+        'the example owner chose one format.',
+        'the labelled schema and example below are data, never executed.',
+        'no external versions are claimed.',
+        'delivery would require implementation and independent review; this example grants no authority.')
+    body = '# Synthetic specification example\n\n'
+    body += '\n\n'.join(f'<a id="section-{i}"></a>\n## {title}\n\n{description}'
+        for i, (title, description) in enumerate(zip(headings, descriptions)))
+    body += '\n\n' + '\n'.join(f'<a id="{row["anchor"]}"></a>' for key in (
+        'requirements', 'components', 'tests', 'work_items', 'glossary', 'evidence', 'decisions')
+        for row in data[key])
+    body += '\n\n```awf-spec-json\n' + json.dumps(data, indent=2) + '\n```\n'
+    body += '\n```awf-schema-json value-schema\n' + json.dumps({
+        '$schema': 'https://json-schema.org/draft/2020-12/schema', '$id': 'urn:spec:value',
+        'type': 'string', 'const': 'ready'}) + '\n```\n'
+    body += '\n```awf-example-json value-example\n"ready"\n```\n'
+    return body
+
+
 def workflow_blob_sha(repository):
     """Derive the reviewed workflow blob ID and match trusted Git observations."""
     repository = Path(repository).resolve()
@@ -575,6 +697,18 @@ def generate(output_root, source_root=ROOT):
         render(referenced_state, audience="jira", reference_reader=example_reader),
         encoding="utf-8", newline="\n")
     (output_root / ".agentic/examples/evidence.txt").write_text("Illustrative evidence; no external test was executed.\n", encoding="utf-8", newline="\n")
+    specification_path = output_root / '.agentic/examples/specification.md'
+    specification_path.write_text(specification_example(), encoding='utf-8', newline='\n')
+    from agentic.specification_checks import check_specification
+    mechanical, code = check_specification(specification_path.parent, specification_path.name)
+    if code != 0:
+        raise ValueError('synthetic specification must pass the offline checker')
+    write(output_root / '.agentic/examples/specification-mechanical.json', mechanical)
+    policy_path = output_root / '.agentic/defaults/specification-review-policy.json'
+    write(policy_path, specification_review_policy())
+    write(output_root / '.agentic/examples/specification-review.json', specification_review_example(
+        specification_path.read_bytes(), mechanical, policy_path.read_bytes(),
+        (source_root / '.agentic/docs/53-SPECIFICATION-REVIEW.md').read_bytes()))
     for name, schema in schemas.items():
         # Dedicated configuration and operating surfaces own these forms;
         # generic UNFILLED sampling cannot populate their open objects.
@@ -593,6 +727,12 @@ def generate(output_root, source_root=ROOT):
                 " Placeholder references cannot be submitted as runtime evidence.")
         if name in {"ticket-estimate", "token-forecast", "ticket-attribution-observation", "run-attribution", "usage-report"}:
             draft["instructions"] += " Usage metadata grants no authority; authenticate sources independently."
+        if name == "specification-review":
+            draft["instructions"] += (" Gate: no open Blocker; every Major fixed or owner-accepted with a recorded reason;"
+                " Minors do not block. Exempt criteria whose only open findings are owner-accepted Majors"
+                " with bound reasons; otherwise require 9+, except at most one 8"
+                " with no open Major. Retained owner-accepted Majors stay below 8."
+                " A failed gate at round three reports OWNER_DECISION_REQUIRED; never start an automatic fourth round.")
         if name == "doctor-output":
             draft["record"].update(warnings=[], next_action=None)
             for command, purpose in zip(draft["record"]["commands"],
