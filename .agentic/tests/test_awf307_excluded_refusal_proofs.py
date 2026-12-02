@@ -330,6 +330,7 @@ class RootlessIdentityRefusalTests(ProviderPolicyFixture):
         store.record_heads.assert_called_once()
 
     def test_cli_supplied_config_reports_without_authority(self):
+        from accepted_policy_fixture import AcceptedPolicyProject
         import io
         from contextlib import redirect_stdout, redirect_stderr
         from agentic.cli import main
@@ -348,7 +349,8 @@ class RootlessIdentityRefusalTests(ProviderPolicyFixture):
         shared = deepcopy(dict(fixture.config))
         shared["merge_gate"].update(trusted_owner_ids=[1001, 1002], shared_owner_automation_actor_id=1002)
         supplied.write_bytes(canonical(shared))
-        args = ["--root", str(Path(__file__).resolve().parents[2]), "verify-authorization",
+        project = AcceptedPolicyProject(self.project, dict(fixture.config), cli_assets=True).root
+        args = ["--root", str(project), "verify-authorization",
                 "--config", str(supplied), "--now", NOW]
         for name, path in files.items():
             args += ["--" + name, str(path)]

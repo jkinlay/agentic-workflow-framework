@@ -12,6 +12,7 @@ from unittest.mock import patch
 
 import test_jira_mutation_scope as scope_fixture
 import test_awf243_review_regressions as regressions
+from accepted_policy_fixture import policy_project
 
 from agentic import ValidationError
 from agentic.canonical import fingerprint, sha256
@@ -97,7 +98,7 @@ class OperatorRecoveryTests(unittest.TestCase):
         adapter_config = self.dump('adapter.json', self.config)
         output = io.StringIO()
         with patch.dict(os.environ, {'AWF_JIRA_TOKEN': 'fixture-token'}), contextlib.redirect_stdout(output):
-            result = self.cli.main(['--state', str(self.state), '--stream', getattr(self, 'stream', 'A'), '--worktree-root', str(ROOT),
+            result = self.cli.main(['--state', str(self.state), '--stream', getattr(self, 'stream', 'A'), '--worktree-root', str(policy_project(self).root),
                 '--project-config', str(config), '--adapter-module', str(self.shim),
                 '--adapter-sha256', sha256(self.shim.read_bytes()), '--adapter-config', str(adapter_config), *arguments])
         self.assertEqual(0, result)
@@ -117,6 +118,13 @@ class OperatorRecoveryTests(unittest.TestCase):
         self.binding['policy_hash'] = policy_hash(self.policy, definition())
         path = self.dump('accepted.json', self.policy)
         self.config['observations']['accepted_project_config'].update(path=str(path), sha256=sha256(path.read_bytes()))
+        # This method explicitly models a reviewed policy edit. Identity-drift
+        # proposals elsewhere retain the previous pin until this is called.
+        fixture = getattr(self, '_accepted_policy_project', None)
+        if fixture is None or fixture.root.parent != self.root:
+            policy_project(self)
+        else:
+            fixture.accept(self.policy)
 
     def test_adopt_mixed_pending_and_held_has_named_no_replay_exits(self):
         self.fixture()
@@ -514,6 +522,9 @@ class BatchOperatorDiagnosticsTests(unittest.TestCase):
         driver = OperatorRecoveryTests()
         driver.fixture()
         self.addCleanup(driver.doCleanups)
+        # The batch input below is intentionally provisional, not an accepted
+        # project configuration. Keep the driver's ordinary accepted policy.
+        policy_project(driver)
         driver.state, driver.policy, driver.stream, driver.now = case.fixture.store.path, config, 'B', case.args['now']
         result = driver.adopt()
         self.assertEqual([('AWF-1', 'HELD')], [(item['issue_id'], item['status']) for item in result['skipped_operations']])
