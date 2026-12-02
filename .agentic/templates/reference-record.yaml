@@ -1,0 +1,27 @@
+{
+  "template_for": "reference-record",
+  "status": "UNFILLED",
+  "instructions": "Replace all draft values, extract record, then validate shape AND semantics. This wrapper cannot satisfy a runtime record schema.",
+  "record": {
+    "system": "jira",
+    "identity": {
+      "namespace": "UNFILLED",
+      "key": "UNFILLED"
+    },
+    "revision": {
+      "id": "UNFILLED",
+      "field_set": [
+        "objective"
+      ]
+    },
+    "digest_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+    "retrieved_at": "1970-01-01T00:00:00Z",
+    "observer": "UNFILLED",
+    "provisional": false,
+    "execution_authority": false,
+    "adopted_key": {
+      "namespace": "UNFILLED",
+      "key": "UNFILLED"
+    }
+  }
+}

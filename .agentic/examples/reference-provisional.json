@@ -1,0 +1,18 @@
+{
+  "system": "jira",
+  "identity": {
+    "provisional_id": "urn:awf:provisional:example-7"
+  },
+  "revision": {
+    "id": "7",
+    "field_set": [
+      "objective",
+      "status"
+    ]
+  },
+  "digest_sha256": "320da45cdf7d5033835844f06a458a9902aa4b39e52b603b3d356503a5d08af5",
+  "retrieved_at": "2026-09-09T12:00:00Z",
+  "observer": "example-observer",
+  "provisional": true,
+  "execution_authority": false
+}

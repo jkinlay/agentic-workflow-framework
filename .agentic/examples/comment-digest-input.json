@@ -1,0 +1,28 @@
+{
+  "ticket": "EX-1",
+  "awf_state": "MERGED",
+  "pr_number": 7,
+  "head_sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "base_sha": "cccccccccccccccccccccccccccccccccccccccc",
+  "tree_sha": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+  "risk_tier": 2,
+  "repository": "example/project",
+  "references": [
+    {
+      "system": "git",
+      "identity": {
+        "repository": "example/project"
+      },
+      "revision": {
+        "commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "tree": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      },
+      "digest_sha256": "77fd68ff329a22c08eeda8c1be78f502849e5e2a4e8b061fa10eff76afe64601",
+      "retrieved_at": "2026-09-09T12:00:00Z",
+      "observer": "example-observer",
+      "provisional": false,
+      "execution_authority": false
+    }
+  ],
+  "execution_authority": false
+}
