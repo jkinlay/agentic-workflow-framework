@@ -1,0 +1,15 @@
+{
+  "system": "git",
+  "identity": {
+    "repository": "example/project"
+  },
+  "revision": {
+    "commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "tree": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+  },
+  "digest_sha256": "423da47591966bffc00a4fd548386bdfdf2a1156d93ab74199f29f772df81f39",
+  "retrieved_at": "2026-09-09T12:00:00Z",
+  "observer": "example-observer",
+  "provisional": false,
+  "execution_authority": false
+}
