@@ -10,7 +10,7 @@ Adoption installs files, maps configuration and prepares a draft PR even when de
 
 Bootstrap preserves reviewed configuration and explicit Jira opt-outs. Fresh Jira defaults on but remains unbound and unscoped; adoption warnings grant no live authority. New projects use token-only budgets. Absent CI/owners warn. Preflight warns when Ruff/flake8 includes managed `.agentic`. Installed `verify-installation`/`validate-config` need successful exits, accepted outputs and bound digests for CONFIGURED. `workflow.py status` recomputes INSTALLED, CONFIGURED or independently trusted/observed ACTIVE. ACTIVE verifies adoption and raw AWF bytes on the accepted default branch while allowing unrelated product edits; record state/next action in the [PR checklist](.agentic/templates/adoption-pr.md). It enables no automation.
 
-On a verified extraction with Python 3.11+ and locked dependencies, run ordinary component checks without review credentials:
+With verified extraction, Python 3.11+ and locked dependencies, run component checks without review credentials:
 
 ```text
 python -B scripts/self_test.py --report ABS_NEW_COMPONENT_REPORT.json
@@ -26,6 +26,7 @@ Read the [specification](.agentic/SPECIFICATION.md), then one guide:
 - [Route models and account for runs](.agentic/docs/27-MODEL-ROUTING.md).
 - [Operate the scheduled PR adapter](.agentic/docs/22-AUTOMATED-REVIEW-LOOP.md).
 - [Run independent Codex reviews](.agentic/docs/28-EXTERNAL-REVIEW.md).
+- [Specification workflow](.agentic/docs/53-SPECIFICATION-REVIEW.md) and [format](.agentic/docs/54-SPECIFICATION-FORMAT.md).
 
 Fresh defaults: twelve workers, one shared independent critic within ceiling twelve (fourteen slots with controller); host capacity binds. Older omitted caps remain six. [Operating configuration](.agentic/docs/29-OPERATING-CONFIGURATION.md) supports chat changes within governance. After CONFIGURED, show routes and offer keep, recommend from Epics, or custom. Recommendations require acceptance; caps require a PR. Running work retains reserved routes/hashes.
 

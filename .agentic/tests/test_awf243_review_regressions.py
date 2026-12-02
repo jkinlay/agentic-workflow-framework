@@ -2316,6 +2316,7 @@ class PreNineCliRegressions(unittest.TestCase):
         return path
 
     def run_cli(self, arguments, *, adapter=None, legacy=None):
+        from accepted_policy_fixture import policy_project
         import contextlib
         import io
         import json
@@ -2331,7 +2332,7 @@ class PreNineCliRegressions(unittest.TestCase):
                 from test_reference_controller_adapter import FakeRunner
                 value.update(_http_transport=self.http, _clock=self.clock, _runner=FakeRunner())
             return value
-        argv = ['--state', str(self.state), '--stream', 'A', '--worktree-root', str(scope_fixture.ROOT),
+        argv = ['--state', str(self.state), '--stream', 'A', '--worktree-root', str(policy_project(self).root),
             '--project-config', str(config_path), '--adapter-module', str(adapter),
             '--adapter-sha256', sha256(adapter.read_bytes()), '--adapter-config', str(adapter_path), *arguments]
         output = io.StringIO()
