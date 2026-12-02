@@ -94,10 +94,8 @@
                 "do_not_enforce_on_create": false,
                 "required_status_checks": [
                   {
-                    "context": "ci-required"
-                  },
-                  {
-                    "context": "manifest-required"
+                    "context": "unit-tests",
+                    "integration_id": 42
                   }
                 ],
                 "strict_required_status_checks_policy": true
@@ -107,7 +105,7 @@
           ],
           "target": "branch"
         },
-        "body_sha256": "487929f700250ac364f08f4de4ce809074c2107e3729e018666695f9a89b6c91",
+        "body_sha256": "54a3a3212660836ba6cf659a506815d6302479e0fc86899c466ea0e1abf2ba9f",
         "endpoint": "repos/fixture/example/rulesets",
         "method": "POST"
       },
@@ -158,10 +156,8 @@
             "do_not_enforce_on_create": false,
             "required_status_checks": [
               {
-                "context": "ci-required"
-              },
-              {
-                "context": "manifest-required"
+                "context": "unit-tests",
+                "integration_id": 42
               }
             ],
             "strict_required_status_checks_policy": true
@@ -171,7 +167,7 @@
       ],
       "target": "branch"
     },
-    "proposed_ruleset_sha256": "487929f700250ac364f08f4de4ce809074c2107e3729e018666695f9a89b6c91",
+    "proposed_ruleset_sha256": "54a3a3212660836ba6cf659a506815d6302479e0fc86899c466ea0e1abf2ba9f",
     "provider_mutation_performed": false,
     "publication_consequence": {
       "code": "PUBLICATION_GOVERNANCE_MISSING",

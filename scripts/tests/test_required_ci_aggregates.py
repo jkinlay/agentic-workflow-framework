@@ -132,7 +132,7 @@ class RequiredAggregateTests(unittest.TestCase):
         ruleset = json.loads((ROOT / ".agentic/templates/awf-main-ruleset.json").read_bytes())
         checks, = [rule["parameters"] for rule in ruleset["rules"] if rule["type"] == "required_status_checks"]
         self.assertTrue(checks["strict_required_status_checks_policy"])
-        self.assertEqual(list(NAMES), [check["context"] for check in checks["required_status_checks"]])
+        self.assertEqual([], checks["required_status_checks"])
 
 
 if __name__ == "__main__":

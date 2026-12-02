@@ -69,7 +69,7 @@ Only the controller writes. `WORKER_STARTED` → `in_progress`; `PR_READY` → `
 
 Validation records discovered/executed tests, fixed-code skips and unevaluable files; undeclared skips/unevaluable files fail. `local_ci_parity` maps checks to commands unless a regression-tested platform distinction applies.
 
-Shipped `validation.required_ci_checks` stays `[]`: adoption warns, `ci_gate: NOT_CONFIGURED`. Adopters/upstream owners list `ci-required` and `manifest-required` in configured descriptors and the ruleset. Configured checks require fresh synthetic-merge-bound success; missing/failed/stale/other-head evidence refuses readiness. Owners apply rules separately; adoption needs no rules.
+Shipped `validation.required_ci_checks: []`: adoption warns, `ci_gate: NOT_CONFIGURED`. Projects/upstream configure applicable aggregates `ci-required` and `manifest-required`; strict rulesets render their checks/App IDs. Configured checks require fresh synthetic-merge-bound success; missing/failed/stale/other-head evidence refuses readiness. Owners apply rules separately; adoption needs no rules.
 
 Named slots follow contract→dispatch→lease; missing/overlapping capacity fails. `POST_MERGE_FINDING` opens a `corrects` successor, preserving merged state.
 

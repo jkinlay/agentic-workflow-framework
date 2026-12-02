@@ -38,7 +38,7 @@ Existing projects get `governance_proposal.adoption_pr_section`: current/propose
 
 Bootstrap creates, appends, or replaces one AWF `.gitignore` block, preserving outside bytes; release guide `MIGRATION-v1.9.4-to-v1.9.5.md` defines placement, deduplication, malformed boundaries, and `added_lines`. Commit operating configuration and `changes/` audit records; review broad owner ignores. Retain `.agentic-install/`, `.agentic-backup/` and recovery files through recovery. Qualifying N2 recovery warns and preserves unproved partial runtimes in `_to_delete/<stage-name>-<timestamp>-<uuid>` for inspection, without authentication or automatic deletion. You may remove unneeded retained folders. Clean Git status requires ignore rule before interruption.
 
-Shipped `validation.required_ci_checks: []` stays empty: adoption warns, `ci_gate: NOT_CONFIGURED`. Adopters/owners list `ci-required` and `manifest-required` in configured check descriptors and the ruleset. Fresh candidate-bound success enables CI readiness; live enablement also requires trusted-owner identities.
+Shipped `validation.required_ci_checks: []`: adoption warns, `ci_gate: NOT_CONFIGURED`. Projects/upstream configure applicable aggregates `ci-required` and `manifest-required`; rulesets render their checks/App IDs. Fresh candidate-bound success enables CI readiness; live enablement requires trusted owners.
 
 6. Supply `--runtime-wheelhouse ABS_VERIFIED_WHEELHOUSE`: one externally prepared wheel per locked dependency. Offline bootstrap verifies hashes/identities/inventories; unsafe paths, links and startup hooks reject. Sibling runtime validation precedes atomic replacement; failure restores prior runtime. Failed rollback retains/reports recovery backups. Use `doctor`; quick checks are incomplete. [Windows diagnostics](32-WINDOWS-DIAGNOSTICS.md).
 
@@ -57,12 +57,12 @@ INSTALLED/CONFIGURED prove local consistency; retain recomputed state, blockers,
 7. Offer [default-branch ruleset](../templates/awf-main-ruleset.json) for separate owner application; bootstrap never mutates server rules. Inspect/update existing rules; avoid duplicates. Authorized administrators can create rulesets:
 
 ```text
-gh api --method POST repos/OWNER/REPO/rulesets --input .agentic/templates/awf-main-ruleset.json
+gh api --method POST repos/OWNER/REPO/rulesets --input ABS_RENDERED_RULESET.json
 ```
 
 `~DEFAULT_BRANCH` follows the default. Zero approvals avoids sole-maintainer self-approval. CODEOWNERS approval needs eligible non-author reviewers, not handles. Multi-maintainer projects may raise counts. [Rules activation](35-RULES-ACTIVATION.md) matches the merge method; incompatible rules stay `MISSING`. [GitHub rule behavior](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/available-rules-for-rulesets).
 
-The offered ruleset requires both aggregates, independent of empty defaults. PRs require every validation job to succeed; push/manual skips require an explicit PR-only allow-list. Manual manifest synchronization supplies no validation. Approval dismissal does not refresh COMMENT evidence; thread resolution is not authenticity. Configure observed `awf/review` with actual App `integration_id` before live enablement. [Rules API](https://docs.github.com/en/rest/repos/rules).
+Export bootstrap's `offered_ruleset` or activation's `proposed_ruleset`: configured checks, strict policy; static defaults require none. PR aggregates require every validation job's success; push/manual skips need a PR-only allow-list. Manual manifest synchronization supplies no validation. Approval dismissal never refreshes COMMENT evidence; thread resolution proves no authenticity. Configure observed `awf/review` with actual App `integration_id` before live enablement. [Rules API](https://docs.github.com/en/rest/repos/rules).
 
 Run installed `workflow.py validate-config --require-enablement`; re-observe rules with `--review-app-id APP_ID --require-enablement`. APPLIED is adequate; MISSING is not; UNOBSERVED means unavailable, stale, malformed or incomplete evidence. Fixtures never enable live work. Retain [host](28-EXTERNAL-REVIEW.md)/[loop](22-AUTOMATED-REVIEW-LOOP.md) qualification. The helper enables no adapter; hosts enforce prerequisites.
 

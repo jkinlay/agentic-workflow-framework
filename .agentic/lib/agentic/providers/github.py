@@ -43,7 +43,7 @@ PR_DEFAULT = {"required_approving_review_count": 0, "dismiss_stale_reviews_on_pu
               "require_code_owner_review": False, "require_last_push_approval": False,
               "required_review_thread_resolution": True, "allowed_merge_methods": list(MERGE_METHODS)}
 CHECK_DEFAULT = {"strict_required_status_checks_policy": True, "do_not_enforce_on_create": False,
-                 "required_status_checks": [{"context": "ci-required"}, {"context": "manifest-required"}]}
+                 "required_status_checks": []}
 TEMPLATE = {"name": "AWF main", "target": "branch", "enforcement": "active",
             "conditions": {"ref_name": {"include": ["~DEFAULT_BRANCH"], "exclude": []}},
             "bypass_actors": [], "rules": [{"type": "deletion"}, {"type": "non_fast_forward"},
@@ -104,6 +104,21 @@ def validate_ruleset_for_merge_method(value, merge_method):
     return value
 
 
+def configured_status_checks(required_ci_checks):
+    """Translate configured CI descriptors to provider check/App requirements."""
+    require(isinstance(required_ci_checks, list), "Configured required CI checks must be a list")
+    checks = []
+    for check in required_ci_checks:
+        require(isinstance(check, dict) and isinstance(check.get("name"), str)
+                and 0 < len(check["name"]) <= 255
+                and type(check.get("app_id")) is int and check["app_id"] > 0,
+                "Configured CI check needs a name and positive App ID")
+        checks.append({"context": check["name"], "integration_id": check["app_id"]})
+    require(len({check["context"] for check in checks}) == len(checks),
+            "Configured CI check names must be unique")
+    return checks
+
+
 def ruleset_for_config(config, *, configuration_status):
     """Generate a deterministic provider request from an accepted configuration."""
     require(configuration_status == "ACCEPTED",
@@ -114,6 +129,8 @@ def ruleset_for_config(config, *, configuration_status):
     method = merge_method_name(config["github"]["merge_method"])
     value = copy.deepcopy(TEMPLATE)
     value["rules"][2]["parameters"]["allowed_merge_methods"] = [method]
+    value["rules"][3]["parameters"]["required_status_checks"] = configured_status_checks(
+        config.get("validation", {}).get("required_ci_checks", []))
     return validate_ruleset_for_merge_method(value, method)
 
 
@@ -331,7 +348,7 @@ def _validate_observation(value, repository, default_branch, now):
 
 
 def assess_repository_rules(observation=None, *, repository=None, default_branch=None, review_app_id=None,
-                            merge_method=None, expected_repository_id=None, now=None):
+                            merge_method=None, expected_repository_id=None, required_ci_checks=None, now=None):
     report = {"repository_rules": "UNOBSERVED", "repository": repository, "default_branch": default_branch,
               "expected_review_app_id": review_app_id,
               "adoption_allowed": True, "rules_enablement_ready": False, "execution_authority": False,
@@ -346,6 +363,7 @@ def assess_repository_rules(observation=None, *, repository=None, default_branch
         report["warnings"].append("No bound repository-rules observation was supplied")
         return report
     try:
+        configured_checks = configured_status_checks([] if required_ci_checks is None else required_ci_checks)
         require(review_app_id is None or type(review_app_id) is int and review_app_id > 0, "Review App ID must be a positive integer")
         groups, details = _validate_observation(observation, repository, default_branch, now or now_text())
         if expected_repository_id is not None:
@@ -391,6 +409,10 @@ def assess_repository_rules(observation=None, *, repository=None, default_branch
             require(isinstance(detail["bypass_actors"], list), "Invalid bypass inventory")
             if detail["bypass_actors"]:
                 continue
+            if any(not any(all(observed.get(key) == value for key, value in check.items())
+                           for observed in checks) for check in configured_checks):
+                report["configuration_compatible"] = False
+                continue
             report["baseline_ruleset_ids"].append(identity)
             app_bound |= review_app_id is not None and any(check["context"] == "awf/review" and check.get("integration_id") == review_app_id for check in checks)
         if not report["baseline_ruleset_ids"] and incomplete:
@@ -401,8 +423,9 @@ def assess_repository_rules(observation=None, *, repository=None, default_branch
         if report["incompatibility"] is not None:
             report["baseline_ruleset_ids"] = []
         applied = bool(report["baseline_ruleset_ids"])
-        if merge_method is not None and report["configuration_compatible"] is None:
-            report["configuration_compatible"] = applied
+        if merge_method is not None or configured_checks:
+            if applied or report["configuration_compatible"] is None:
+                report["configuration_compatible"] = applied
         report["repository_rules"] = "APPLIED" if applied else "MISSING"
         report["decision_codes"] = ["prepare_adoption_pr"] + ([] if applied else ["report_missing_ruleset"])
         report["rules_enablement_ready"] = applied and app_bound and observation["source"] == "github_api"
