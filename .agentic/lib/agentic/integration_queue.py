@@ -1266,7 +1266,7 @@ def integration_status(state, pr_number, gate_bundle, final_gate,
                        project_config_selector=None,
                        project_config_observer_registry=None,
                        build_producer_registry=None,
-                       now=None, accepted_policy_root=None):
+                       now=None, accepted_policy_root=None, reference_reader=None):
     """Enforce front-only readiness using the existing gate and authorization contracts."""
     _pr(pr_number)
     now = now or now_text()
@@ -1329,6 +1329,13 @@ def integration_status(state, pr_number, gate_bundle, final_gate,
                 **({"accepted_policy_root": accepted_policy_root}
                    if accepted_policy_root is not None else {}))
         contracts.validate("final-gate", final_gate)
+        from .references import require_record_references
+        require_record_references("final-gate", final_gate, reference_reader)
+        if "references" in final_gate:
+            # Citations supplement the evaluated bindings. Revalidate them
+            # against current artifact digests before comparing the full gate.
+            evaluated_gate["references"] = deepcopy(final_gate["references"])
+            contracts.validate("final-gate", evaluated_gate)
         # ``evaluate`` assigns a new offline evaluation record/run UUID on each
         # invocation.  Every substantive field must nevertheless match the
         # existing gate consumed by the lifecycle and authorization request.
@@ -1356,7 +1363,8 @@ def integration_status(state, pr_number, gate_bundle, final_gate,
             raise ValidationError("existing final gate is not ready for owner authorization")
         verified = verify_record(
             authorization, authorization_request, gate, config, contracts, now,
-            accepted_policy_root=accepted_policy_root)
+            accepted_policy_root=accepted_policy_root,
+            **({"reference_reader": reference_reader} if "references" in gate else {}))
         if verified.get("decision") != "AUTHORIZE":
             raise ValidationError("owner authorization decision is not AUTHORIZE")
         _authorization_verifier(gate_bundle, authorization)

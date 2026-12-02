@@ -38,6 +38,60 @@ def capacity(minimum=0):
     return integer(minimum, maximum=1000)
 
 
+GIT_REPOSITORY = text(pattern=r"^(?!\.+/)(?![^/]+/\.+$)[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
+
+
+def reference_schemas():
+    """Closed, portable references; target contents are never embedded."""
+    atom = text(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")
+    digest = text(pattern=r"^[0-9a-f]{64}$")
+    git_sha = text(pattern=r"^[0-9a-f]{40}$")
+    # Closed artifact forms: DNS HTTPS paths, AWF evidence IDs and SHA-256 URNs.
+    # Components exclude colons/equality, escapes and dot-only path segments.
+    label = r"[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?"
+    component = r"[A-Za-z0-9_-][A-Za-z0-9_.-]*"
+    evidence_uri = (rf"^(?:https://{label}(?:\.{label})+(?::[0-9]+)?/"
+                    rf"{component}(?:/{component})*|urn:awf:evidence:{component}|"
+                    r"urn:sha256:[0-9a-f]{64})$")
+    native = {
+        "jira": obj({"namespace": atom, "key": text(pattern=r"^[A-Z][A-Z0-9_]*-[1-9][0-9]*$")}),
+        "document": obj({"namespace": atom, "id": atom}),
+        "git": obj({"repository": GIT_REPOSITORY}),
+        "evidence": obj({"uri": text(pattern=evidence_uri)}),
+        "awf_state": obj({"path": text(pattern=r"^records/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+\.json$")}),
+    }
+    provisional = obj({"provisional_id": text(pattern=r"^urn:awf:provisional:[A-Za-z0-9_-]+$")})
+    revisions = {
+        "jira": obj({"id": atom, "field_set": arr(enum("objective", "acceptance_criteria", "accountable_owner", "dependencies", "status"), 1, uniqueItems=True)}),
+        "document": obj({"version": integer(1)}),
+        "git": obj({"commit": git_sha, "tree": git_sha}),
+        "evidence": obj({"sha256": digest}),
+        "awf_state": obj({"sha256": digest}),
+    }
+    record = obj({"system": enum(*native), "identity": {"oneOf": list(native.values()) + [provisional]},
+                  "revision": {"oneOf": list(revisions.values())[:3] + [revisions["evidence"]]},
+                  "digest_sha256": digest, "retrieved_at": text(format="date-time"),
+                  "observer": atom, "provisional": {"type": "boolean"},
+                  "execution_authority": const(False), "adopted_key": {"oneOf": list(native.values())}})
+    record["required"].remove("adopted_key")
+    record["allOf"] = []
+    for system in native:
+        record["allOf"].append(when("system", system, {
+            "properties": {"revision": revisions[system], "adopted_key": native[system]},
+            "allOf": [{"if": {"properties": {"provisional": const(True)}},
+                       "then": {"properties": {"identity": provisional}},
+                       "else": {"properties": {"identity": native[system]}, "not": {"required": ["adopted_key"]}}}]}))
+    reference = {**ref("reference-record"), "allOf": [
+        {"if": {"properties": {"provisional": const(True)}},
+         "then": {"required": ["adopted_key"]}}]}
+    decision = obj({"build": {**reference, "properties": {"system": enum("git", "evidence")}},
+                    "environment": obj({"id": atom, "revision": atom}), "scenario": reference,
+                    "evidence": arr({**reference, "properties": {"system": const("evidence")}}, 1, uniqueItems=True),
+                    "decision": enum("ACCEPT", "REJECT"), "decider": atom,
+                    "decided_at": text(format="date-time"), "execution_authority": const(False)})
+    return {"reference-record": record, "acceptance-decision": decision}
+
+
 def enum(*values):
     return {"enum": list(values)}
 
@@ -1186,6 +1240,13 @@ def catalog(*, include_ticket_plan=True):
         "bound_files": arr(obj({"path": text(), "blob_sha": SHA, "sha256": DIGEST}), 1),
         "gate_record_id": UUID, "review_record_ids": arr(UUID, 1, uniqueItems=True),
         "jira_transition_record_id": nullable(UUID), "evidence": EVIDENCE})
+    schemas["comment-digest-input"] = obj({"awf_state": text(), "ticket": text(),
+        "repository": GIT_REPOSITORY,
+        "pr_number": integer(1), "head_sha": SHA, "base_sha": SHA, "tree_sha": SHA,
+        "risk_tier": enum(1, 2, 3), "authorities": arr(enum("merge", "release", "activation", "qualification", "Jira Done"), 1),
+        "execution_authority": FALSE}, required=["awf_state", "ticket"])
+    for name in ("closeout-record", "final-gate", "comment-digest-input"):
+        schemas[name]["properties"]["references"] = arr(ref("reference-record"), 1)
     schemas["scope-change"] = bound({"request_id": UUID, "reason": text(), "requested_changes": arr(text(), 1),
         "decision": enum("REQUESTED", "APPROVED", "DENIED"), "owner_ids": arr(integer(1), uniqueItems=True),
         "expires_at": TIME, "evidence": EVIDENCE}, allOf=[when("decision", "APPROVED", {"properties": {"owner_ids": {"minItems": 1}}})])
@@ -1495,6 +1556,7 @@ def catalog(*, include_ticket_plan=True):
     # snapshot; historical records can remain absent/null, never relabelled.
     for name in ("work-dispatch", "specialist-dispatch"):
         schemas[name]["properties"]["operating_hash"] = nullable(DIGEST)
+    schemas.update(reference_schemas())
     schemas.update(status_report_schemas())
     schemas.update(usage_schemas())
     for name in ('estimate_ref', 'forecast_ref'):
