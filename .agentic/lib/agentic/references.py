@@ -25,7 +25,8 @@ def snapshot(record):
     try:
         return loads(canonical(record).decode("utf-8"))
     except (ValueError, TypeError, RecursionError):
-        raise ValidationError("Reference consumer requires canonical JSON") from None
+        pass
+    raise ValidationError("Reference consumer requires canonical JSON") from None
 
 
 def validate_metadata(record):
@@ -80,7 +81,10 @@ def _shape(name, record):
     try:
         _contracts().validate(name, record)
     except (ValidationError, ValueError, TypeError, RecursionError):
-        raise ValidationError("Invalid " + name + "; required binding or safe form refused") from None
+        pass
+    else:
+        return
+    raise ValidationError("Invalid " + name + "; required binding or safe form refused") from None
 
 
 def validate(record):
@@ -140,7 +144,14 @@ def state_digest(content):
     """SHA-256 of AWF-C14N-1 JSON parsed from protected state record bytes."""
     if not isinstance(content, bytes):
         raise ValidationError("State content must be JSON bytes")
-    return sha256(canonical(loads(content.decode("utf-8"))))
+    text = None
+    try:
+        text = content.decode("utf-8")
+    except UnicodeError:
+        pass
+    if text is None:
+        raise ValidationError("Invalid UTF-8 state record") from None
+    return sha256(canonical(loads(text)))
 
 
 def content_digest(record, content):
