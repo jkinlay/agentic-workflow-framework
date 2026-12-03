@@ -344,3 +344,11 @@ def worker_status(gate, root, now):
                 'reason': 'No authenticated baseline gate is configured for this repository',
                 'next_action': 'Owner: accept a baseline review or record a waiver; empty projects record no baseline required'}
     return gate.status(now)
+
+
+def require_development_dispatch(gate, root, now):
+    """Decision-layer admission; launch primitives remain policy-neutral."""
+    result = worker_status(gate, root, now)
+    _require(result['status'] != 'BLOCKED',
+             result['code'] + ': ' + result['reason'] + '; ' + result['next_action'])
+    return result

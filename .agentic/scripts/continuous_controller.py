@@ -340,6 +340,11 @@ def main(argv=None, default_root=ROOT):
 		from agentic.store import Store
 		planning_store = Store(args.state.with_suffix('.planning.sqlite3'), config['project']['id'], worktree_roots=args.worktree_root)
 		provider = {'provider_id': 'reviewed-controller', 'implementation_sha256': args.adapter_sha256, 'verifier_implementation_sha256': args.adapter_sha256}
+		# Both this CLI and workflow.py controller use the library's planning and
+		# fresh launch checks. Critics can proceed while development is blocked.
+		from agentic.baseline_review import BaselineGate
+		calls['baseline_gate'] = BaselineGate(default_root, args.state.with_suffix('.baseline.json'),
+			verify_owner_source=getattr(calls['dispatch_ticket'], 'verify_baseline_owner_source', None))
 		output = production_controller_cycle(store, budget_ledger_path=args.budget_ledger, planning_state_store=planning_store, planning_config=config, planning_operating_snapshot=operating, planning_provider=provider, planning_resource_producer_sha256=args.adapter_sha256, project_config_sha256=fingerprint('accepted-project-config', config), operating_config_sha256=operating.operating_hash, controller_config=config['controller'], now=args.now, host_capacity=args.host_capacity, inventory_binding=load(args.inventory_binding), repository_root=args.repository_root, repository_head_sha=args.repository_head_sha, repository_tree_sha=args.repository_tree_sha, publication_config=config, cycle_id=args.cycle_id or fingerprint('controller-planning-cycle', {'binding': load(args.inventory_binding), 'head': args.repository_head_sha, 'now': args.now}), overlap_allowance_requests=overlap_requests, replan_request=load(args.replan_request) if args.replan_request is not None else None, **calls)
 		output['protected_policy_fetch'] = policy_fetch
 	elif args.command == 'jira-lifecycle':

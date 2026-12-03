@@ -765,6 +765,15 @@ def tick(store, config, driver):
                 store.save(state)
                 return state
             if phase == 'AMEND':
+                from .baseline_review import worker_status
+                baseline = worker_status(getattr(driver, 'baseline_gate', None),
+                                         getattr(driver, 'root', None), now_text())
+                state['baseline_review'] = baseline
+                if baseline['status'] == 'BLOCKED':
+                    state.update(phase='PAUSED', reason=baseline['code'] + ': '
+                                 + baseline['reason'] + '; ' + baseline['next_action'])
+                    store.save(state)
+                    return state
                 state['cycles'] += 1  # Attempts, including interrupted or failed runs.
             run_id = str(uuid.uuid4())
             state['agent_runs'] += 1

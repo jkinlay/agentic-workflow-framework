@@ -54,6 +54,11 @@ def main(argv=None):
             args.title = canonical_first_draft_title(args.title)
         require(config['runtime_manifest_sha256'] == digest, 'Runtime is not the enrolled approved release')
         driver = HostDriver.from_project(config,ROOT)
+        from agentic.baseline_review import BaselineGate, require_development_dispatch
+        from agentic.canonical import now_text
+        if args.command in {'tick', 'first-draft'}:
+            driver.baseline_gate = BaselineGate(ROOT, Path(config['state_dir']) / 'baseline.json',
+                verify_owner_source=getattr(driver, 'verify_baseline_owner_source', None))
         if args.command != 'qualify':
             driver.register_provenance_runtime()
         store = LoopStore(config['state_dir'])
@@ -131,6 +136,7 @@ def main(argv=None):
             driver.bind_reviewed_policy({'base': provider_base})
             def worker(run_id=None):
                 nonlocal writer_reservation_id, writer_codex_run_id
+                require_development_dispatch(driver.baseline_gate, ROOT, now_text())
                 writer_reservation_id = run_id
                 receipt = driver.first_draft_worker(
                     run_id=run_id, expected_git_controls=git_controls)

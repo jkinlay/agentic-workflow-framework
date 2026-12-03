@@ -4113,9 +4113,6 @@ def production_controller_cycle(store, *, controller_config, now, host_capacity=
 	store.baseline_gate = baseline_gate
 	from .baseline_review import worker_status
 	store.record_baseline_status(worker_status(baseline_gate, policy_root, now))
-	configure_baseline = getattr(dispatch_ticket, 'configure_baseline', None)
-	if callable(configure_baseline):
-		configure_baseline(baseline_gate)
 	# Preserve the boundary presented by the fresh inventory before policy refusals.
 	cancellation_boundary_ready = store.round_boundary_ready(tickets, observation['inventory_sha256'], owner_config=publication_config, accepted_policy_root=policy_root)
 	for index, item in enumerate(tickets):
@@ -4138,7 +4135,7 @@ def production_controller_cycle(store, *, controller_config, now, host_capacity=
 			if baseline['status'] == 'BLOCKED':
 				reason = baseline['code'] + ': ' + baseline['reason']
 				tickets[index] = {**item, 'disposition': 'BLOCKED', 'reason': reason, 'next_action': baseline['next_action'], 'resume_trigger': 'authenticated baseline admission passes'}
-				errors.append({'operation': 'baseline_gate', 'ticket': item['ticket'], 'state': 'BLOCKED', 'code': baseline['code'], 'reason': reason})
+				errors.append({'operation': 'dispatch', 'ticket': item['ticket'], 'state': 'BLOCKED', 'code': baseline['code'], 'reason': reason})
 				continue
 		try:
 			_require(callable(observe_publication) and isinstance(publication_config, dict), 'PUBLICATION_UNOBSERVED: a reviewed publication observer and accepted configuration are required')
