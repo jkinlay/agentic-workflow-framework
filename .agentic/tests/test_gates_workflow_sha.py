@@ -24,6 +24,7 @@ from agentic.policy import policy_hash
 from test_review_policy import (RuntimeAssignedGateConfig,
                                 bind_production_posting_fixture,
                                 bind_review_admission)
+import test_review_policy as review_fixture
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -342,6 +343,87 @@ class EvaluateWorkflowContentBindingTests(unittest.TestCase):
                     for gate_name in ("required_ci", "ci_candidate_binding"):
                         self.assertEqual(
                             gate["gates"][gate_name]["result"], "FAIL")
+
+
+class ConfiguredAggregateGateTests(review_fixture.Fixture):
+    """Configured stable names use the unchanged production final evaluator."""
+
+    def setUp(self):
+        super().setUp()
+        required = self.config["validation"]["required_ci_checks"][0]
+        observed = self.bundle["ci"]["checks"][0]
+        self.config["validation"]["required_ci_checks"] = []
+        self.bundle["ci"]["checks"] = []
+        for index, (name, filename) in enumerate((
+                ("ci-required", "ci.yml"), ("manifest-required", "manifest-check.yml"))):
+            requirement = copy.deepcopy(required)
+            requirement.update(name=name, workflow_path=".github/workflows/" + filename)
+            check = copy.deepcopy(observed)
+            check.update(name=name, check_id="aggregate-" + str(index),
+                         workflow_path=requirement["workflow_path"])
+            self.config["validation"]["required_ci_checks"].append(requirement)
+            self.bundle["ci"]["checks"].append(check)
+        self.rebind()
+
+    def assert_ci(self, expected):
+        result = self.gate()
+        for name in ("required_ci", "ci_candidate_binding"):
+            self.assertEqual(expected, result["gates"][name]["result"])
+        return result
+
+    def test_fresh_candidate_bound_aggregate_success_passes(self):
+        self.assertEqual("synthetic_merge_required", self.config["validation"]["ci_candidate_policy"])
+        self.assert_ci("PASS")
+
+    def test_each_configured_check_is_required_and_must_succeed(self):
+        original = copy.deepcopy(self.bundle["ci"]["checks"])
+        for index in range(len(original)):
+            for conclusion in (None, "failure", "cancelled", "skipped", "neutral", "pending"):
+                with self.subTest(check=original[index]["name"], conclusion=conclusion):
+                    self.bundle["ci"]["checks"] = copy.deepcopy(original)
+                    if conclusion is None:
+                        self.bundle["ci"]["checks"].pop(index)
+                    else:
+                        self.bundle["ci"]["checks"][index]["conclusion"] = conclusion
+                    self.assert_ci("FAIL")
+
+    def test_unrecognized_check_conclusion_is_refused_by_schema(self):
+        self.bundle["ci"]["checks"][0]["conclusion"] = "timed_out"
+        with self.assertRaisesRegex(ValidationError, "conclusion"):
+            self.gate()
+
+    def test_each_check_must_bind_synthetic_commit_tree_and_reviewed_workflow(self):
+        original = copy.deepcopy(self.bundle["ci"]["checks"])
+        for index in range(len(original)):
+            for field in ("tested_commit_sha", "tested_tree_sha", "workflow_sha"):
+                with self.subTest(check=original[index]["name"], field=field):
+                    self.bundle["ci"]["checks"] = copy.deepcopy(original)
+                    self.bundle["ci"]["checks"][index][field] = "9" * 40
+                    self.assert_ci("FAIL")
+
+    def test_each_check_obeys_configured_freshness_limit(self):
+        from datetime import timedelta
+        from agentic.canonical import timestamp
+        original = copy.deepcopy(self.bundle["ci"]["checks"])
+        limit = self.config["validation"]["max_evidence_age_seconds"]
+        for index in range(len(original)):
+            with self.subTest(check=original[index]["name"]):
+                self.bundle["ci"]["checks"] = copy.deepcopy(original)
+                check = self.bundle["ci"]["checks"][index]
+                check["completed_at"] = (timestamp(NOW) - timedelta(seconds=limit)).isoformat().replace("+00:00", "Z")
+                self.assert_ci("PASS")
+                check["completed_at"] = (timestamp(NOW) - timedelta(seconds=limit + 1)).isoformat().replace("+00:00", "Z")
+                with self.assertRaisesRegex(ValidationError, "stale"):
+                    self.gate()
+
+    def test_empty_checks_preserve_adoption_warning_and_refuse_readiness(self):
+        from agentic.configuration import inspect_config
+        self.config["validation"]["required_ci_checks"] = []
+        self.rebind()
+        report = inspect_config(self.config, definition(), self.contracts)
+        self.assertEqual(("ACCEPTED", "NOT_CONFIGURED"), (report["status"], report["ci_gate"]))
+        self.assertIn("CI_NOT_CONFIGURED", [warning["code"] for warning in report["warnings"]])
+        self.assert_ci("FAIL")
 
 
 if __name__ == "__main__":

@@ -45,8 +45,10 @@ def ruleset(methods):
 
 
 def observation(methods=(), *, observed_at=BEFORE, repository=REPOSITORY, base=BASE,
-                source="github_api", repository_id=101):
+                source="github_api", repository_id=101, checks=None):
     details = [ruleset(methods)] if methods else []
+    if details and checks is not None:
+        details[0]["rules"][3]["parameters"]["required_status_checks"] = copy.deepcopy(checks)
     effective = [] if not details else [
         {**copy.deepcopy(item), "ruleset_id": 7, "ruleset_source_type": "Repository",
          "ruleset_source": repository}
@@ -234,7 +236,8 @@ class RulesActivationTests(unittest.TestCase):
                 self.assertIn(blocker, result["blocker_codes"])
 
     def test_ac58_fresh_post_action_observation_is_required_and_identity_bound(self):
-        good = observation(["merge"], observed_at=AFTER)
+        good = observation(["merge"], observed_at=AFTER,
+                           checks=[{"context": "unit-tests", "integration_id": 42}])
         result = self.decide("merge", owner_outcome="APPLIED", post_observation=good)
         self.assertEqual("RULES_OBSERVED", result["status"])
         self.assertFalse(result["operational_blocker"])
@@ -272,7 +275,8 @@ class RulesActivationTests(unittest.TestCase):
                 self.assertTrue(result["operational_blocker"])
 
     def test_ac58_synthetic_applied_observation_cannot_clear_activation(self):
-        result = self.decide("merge", before=observation(["merge"], source="synthetic_fixture"))
+        result = self.decide("merge", before=observation(["merge"], source="synthetic_fixture",
+                             checks=[{"context": "unit-tests", "integration_id": 42}]))
         self.assertEqual("APPLIED", result["observed_rules_state"])
         self.assertEqual("BLOCKED", result["status"])
         self.assertEqual("PUBLICATION_GOVERNANCE_UNOBSERVED",
@@ -280,7 +284,8 @@ class RulesActivationTests(unittest.TestCase):
         self.assertIn("RULES_OBSERVATION_NOT_LIVE", result["blocker_codes"])
 
     def test_ac58_live_compatible_applied_observation_needs_no_provider_action(self):
-        result = self.decide("merge", before=observation(["merge"]))
+        result = self.decide("merge", before=observation(["merge"],
+                             checks=[{"context": "unit-tests", "integration_id": 42}]))
         self.assertEqual("RULES_OBSERVED", result["status"])
         self.assertFalse(result["owner_approval_action"]["required"])
         self.assertEqual("NOT_REQUIRED", result["owner_approval_action"]["state"])
