@@ -2952,9 +2952,9 @@
   {
     "path": "scripts/generate_review_loop.py",
     "context": "write",
-    "line": 35,
-    "call": "(ROOT / name).write_text(rendered + '\\n', encoding='utf-8', newline='\\n')",
-    "fingerprint": "d5a3d846c331555bfa729a35d66b382f229e89fc0b06cfab2c3fa4a54aeb8360",
+    "line": 42,
+    "call": "(ROOT / name).write_bytes(raw)",
+    "fingerprint": "75559da12508bad0fead5dbcc458ee4c718e84dd7d0158921032dae973bd6520",
     "object": "explicit call-site inventory",
     "created_by_us": "see justification",
     "disposition": "OUT-OF-SCOPE",

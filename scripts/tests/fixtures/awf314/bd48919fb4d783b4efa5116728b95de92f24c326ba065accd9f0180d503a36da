@@ -1,0 +1,1716 @@
+{
+  "format": "awf-adversarial-regression-inventory-1",
+  "inventory_id": "awf-1.9.4-five-slot-permanent",
+  "regressions": [
+    {
+      "category": "race",
+      "evidence_path": ".agentic/tests/test_review_completion.py",
+      "name": "Concurrent final-review submitters admit only one provider mutation",
+      "permanent": true,
+      "regression_id": "ACCUMULATED-RACE-001",
+      "source_finding_id": null,
+      "test_id": "ReviewCompletionTests.test_two_concurrent_submitters_admit_only_one_provider_mutation"
+    },
+    {
+      "category": "alias",
+      "evidence_path": ".agentic/tests/test_continuous_controller.py",
+      "name": "Repository path aliases and traversal claims fail closed",
+      "permanent": true,
+      "regression_id": "ACCUMULATED-ALIAS-001",
+      "source_finding_id": null,
+      "test_id": "ContinuousControllerTests.test_path_aliases_overlap_and_external_or_traversal_paths_are_rejected"
+    },
+    {
+      "category": "replacement-object",
+      "evidence_path": ".agentic/tests/test_operating.py",
+      "name": "Publication never replaces an object whose final bytes differ",
+      "permanent": true,
+      "regression_id": "ACCUMULATED-REPLACEMENT-OBJECT-001",
+      "source_finding_id": null,
+      "test_id": "OperatingFileTests.test_publication_conflict_never_replaces_different_final_bytes"
+    },
+    {
+      "category": "provider-identity",
+      "evidence_path": ".agentic/tests/test_continuous_controller.py",
+      "name": "Jira mutation rejects a wrong connector site project or actor",
+      "permanent": true,
+      "regression_id": "ACCUMULATED-PROVIDER-IDENTITY-001",
+      "source_finding_id": null,
+      "test_id": "JiraProgressTests.test_jira_lifecycle_rejects_wrong_connector_site_project_or_actor_before_mutation"
+    },
+    {
+      "category": "receipt-replay",
+      "evidence_path": ".agentic/tests/test_review_completion.py",
+      "name": "Fabricated or replayed reviewer-removal authority fails closed",
+      "permanent": true,
+      "regression_id": "ACCUMULATED-RECEIPT-REPLAY-001",
+      "source_finding_id": null,
+      "test_id": "ReviewCompletionTests.test_fabricated_removal_authority_observation_and_replay_fail_closed"
+    },
+    {
+      "category": "race",
+      "evidence_path": ".agentic/tests/test_five_slot_acceleration.py",
+      "name": "Default topology has one controller, one dedicated adversarial handler, and three workers",
+      "permanent": true,
+      "regression_id": "FIVE-SLOT-001",
+      "source_finding_id": null,
+      "test_id": "FiveSlotAccelerationTests.test_default_topology_and_complete_gate_chain_pass"
+    },
+    {
+      "category": "race",
+      "evidence_path": ".agentic/tests/test_five_slot_acceleration.py",
+      "name": "Capacity below five fails without explicit degraded-mode authorization",
+      "permanent": true,
+      "regression_id": "FIVE-SLOT-002",
+      "source_finding_id": null,
+      "test_id": "FiveSlotAccelerationTests.test_capacity_shortfall_requires_explicit_authorized_degraded_mode"
+    },
+    {
+      "category": "receipt-replay",
+      "evidence_path": ".agentic/tests/test_five_slot_acceleration.py",
+      "name": "Pre-controller adversarial inventory is exact and precedes the full suite",
+      "permanent": true,
+      "regression_id": "FIVE-SLOT-003",
+      "source_finding_id": null,
+      "test_id": "FiveSlotAccelerationTests.test_gate_inventory_and_sequence_fail_closed"
+    },
+    {
+      "category": "provider-identity",
+      "evidence_path": ".agentic/tests/test_five_slot_acceleration.py",
+      "name": "Provider PR body is UTF-8 LF canonical and byte-exact on readback",
+      "permanent": true,
+      "regression_id": "FIVE-SLOT-004",
+      "source_finding_id": null,
+      "test_id": "FiveSlotAccelerationTests.test_provider_body_canonicalization_and_exact_readback"
+    },
+    {
+      "category": "receipt-replay",
+      "evidence_path": ".agentic/tests/test_five_slot_acceleration.py",
+      "name": "Every accepted critic finding has one permanent named regression with evidence",
+      "permanent": true,
+      "regression_id": "FIVE-SLOT-005",
+      "source_finding_id": null,
+      "test_id": "FiveSlotAccelerationTests.test_accepted_finding_requires_permanent_inventory_member"
+    },
+    {
+      "category": "race",
+      "evidence_path": ".agentic/tests/test_five_slot_acceleration.py",
+      "name": "Heavy tests use deterministic bounded shards and an exact aggregate receipt",
+      "permanent": true,
+      "regression_id": "FIVE-SLOT-006",
+      "source_finding_id": null,
+      "test_id": "FiveSlotAccelerationTests.test_shards_are_deterministic_bounded_and_exact"
+    },
+    {
+      "category": "alias",
+      "evidence_path": ".agentic/tests/test_five_slot_acceleration.py",
+      "name": "Each worker has one dependency-ordered active deliverable and explicit inactive Jira state",
+      "permanent": true,
+      "regression_id": "FIVE-SLOT-007",
+      "source_finding_id": null,
+      "test_id": "FiveSlotAccelerationTests.test_worker_delivery_invariants_fail_closed"
+    },
+    {
+      "category": "replacement-object",
+      "evidence_path": ".agentic/tests/test_five_slot_acceleration.py",
+      "name": "Candidate freeze permits exactly one full-suite run on the exact tuple",
+      "permanent": true,
+      "regression_id": "FIVE-SLOT-008",
+      "source_finding_id": null,
+      "test_id": "FiveSlotAccelerationTests.test_candidate_freeze_and_single_full_suite_are_exact"
+    },
+    {
+      "category": "provider-identity",
+      "evidence_path": ".agentic/tests/test_five_slot_acceleration.py",
+      "name": "Controller tuple, frozen review completion, both scans, and final independent review remain mandatory",
+      "permanent": true,
+      "regression_id": "FIVE-SLOT-009",
+      "source_finding_id": null,
+      "test_id": "FiveSlotAccelerationTests.test_mandatory_preservation_gates_fail_closed"
+    },
+    {
+      "category": "receipt-replay",
+      "evidence_path": ".agentic/tests/test_five_slot_acceleration.py",
+      "name": "All accumulated adversarial categories are mandatory and receipts preserve inventory order",
+      "permanent": true,
+      "regression_id": "C37-F02-REGRESSION",
+      "source_finding_id": "C37-F02",
+      "test_id": "FiveSlotAccelerationTests.test_inventory_requires_all_accumulated_categories_and_ordered_receipts"
+    },
+    {
+      "category": "receipt-replay",
+      "evidence_path": ".agentic/tests/test_five_slot_acceleration.py",
+      "name": "Evidence paths test IDs artifacts candidates and execution receipts are exact",
+      "permanent": true,
+      "regression_id": "C37-F03-REGRESSION",
+      "source_finding_id": "C37-F03",
+      "test_id": "FiveSlotAccelerationTests.test_inventory_paths_tests_and_execution_receipts_are_exact"
+    },
+    {
+      "category": "provider-identity",
+      "evidence_path": ".agentic/tests/test_five_slot_acceleration.py",
+      "name": "Jira lifecycle matches worker execution and started work never reopens",
+      "permanent": true,
+      "regression_id": "C37-F04-REGRESSION",
+      "source_finding_id": "C37-F04",
+      "test_id": "FiveSlotAccelerationTests.test_jira_lifecycle_matches_role_execution_and_started_work_never_reopens"
+    },
+    {
+      "category": "race",
+      "evidence_path": ".agentic/tests/test_five_slot_acceleration.py",
+      "name": "Degraded capacity names paused roles and derives actual continuation state",
+      "permanent": true,
+      "regression_id": "C37-F05-REGRESSION",
+      "source_finding_id": "C37-F05",
+      "test_id": "FiveSlotAccelerationTests.test_degraded_capacity_names_paused_roles_and_continuation_is_derived"
+    },
+    {
+      "category": "receipt-replay",
+      "evidence_path": ".agentic/tests/test_five_slot_acceleration.py",
+      "name": "Receipt cardinality exactly matches the frozen inventory without duplicate unknown or trailing receipts",
+      "permanent": true,
+      "regression_id": "C37-F06-REGRESSION",
+      "source_finding_id": "C37-F06",
+      "test_id": "FiveSlotAccelerationTests.test_receipt_cardinality_rejects_duplicate_unknown_and_extra_receipts"
+    },
+    {
+      "category": "capacity",
+      "evidence_path": ".agentic/tests/test_streams.py",
+      "name": "Retained continuations pause when capacity reduction leaves fewer post-reservation worker slots",
+      "permanent": true,
+      "regression_id": "C39-F01-REGRESSION",
+      "source_finding_id": "C39-F01",
+      "test_id": "NativeCapacityTests.test_retained_owners_after_capacity_reduction_pause_continuations_after_controller_and_critic_reservations"
+    },
+    {
+      "category": "routing-precedence",
+      "evidence_path": ".agentic/tests/test_operating_integration.py",
+      "name": "Explicit global and Epic-scoped stream reviewer pins override critic defaults",
+      "permanent": true,
+      "regression_id": "C39-F02-REGRESSION",
+      "source_finding_id": "C39-F02",
+      "test_id": "OperatingRoutingTests.test_pinned_global_and_epic_stream_reviewers_override_critic_defaults"
+    },
+    {
+      "category": "capacity",
+      "evidence_path": ".agentic/tests/test_streams.py",
+      "name": "Shared-critic dispatch pauses a retained worker whose identity matches the controller",
+      "permanent": true,
+      "regression_id": "C39-IC-F01-REGRESSION",
+      "source_finding_id": "C39-IC-F01",
+      "test_id": "NativeCapacityTests.test_C39_IC_F01_shared_critic_pauses_controller_identity_worker_continuation"
+    },
+    {
+      "category": "race",
+      "evidence_path": ".agentic/tests/test_continuous_controller.py",
+      "name": "Production Git children use the shared provider-key-scrubbing environment helper",
+      "permanent": true,
+      "regression_id": "CV39-F01-REGRESSION",
+      "source_finding_id": "CV39-F01",
+      "test_id": "ContinuousControllerTests.test_git_child_environment_uses_provider_key_scrubbing_helper"
+    },
+    {
+      "category": "provider-identity",
+      "evidence_path": ".agentic/tests/test_review_loop.py",
+      "name": "Local amendment keeps Git execution real and intercepts the exact provider GET without network",
+      "permanent": true,
+      "regression_id": "CV39-F02-REGRESSION",
+      "source_finding_id": "CV39-F02",
+      "test_id": "HostTests.test_real_local_git_amendment_commits_and_pushes_one_child"
+    },
+    {
+      "category": "receipt-replay",
+      "evidence_path": ".agentic/tests/test_continuous_controller.py",
+      "name": "Self-test schema completeness follows the generated on-disk inventory without a stale count",
+      "permanent": true,
+      "regression_id": "CV39-F03-REGRESSION",
+      "source_finding_id": "CV39-F03",
+      "test_id": "ContinuousControllerTests.test_schema_inventory_matches_loaded_generated_catalog"
+    },
+    {
+      "category": "race",
+      "evidence_path": ".agentic/tests/test_heavy_validation.py",
+      "name": "Selected engine parallel unavailability caps the granted dispatch and lease",
+      "permanent": true,
+      "regression_id": "C33-F01-REGRESSION",
+      "source_finding_id": "C33-F01",
+      "test_id": "HeavyValidationTests.test_parallel_unavailable_with_multiple_slots_caps_effective_and_lease_limits"
+    },
+    {
+      "category": "race",
+      "evidence_path": ".agentic/tests/test_heavy_validation.py",
+      "name": "Unrelated engine parallel unavailability conservatively caps host dispatch",
+      "permanent": true,
+      "regression_id": "C33-F02-REGRESSION",
+      "source_finding_id": "C33-F02",
+      "test_id": "HeavyValidationTests.test_unavailable_unrelated_engine_also_caps_host_dispatch"
+    },
+    {
+      "category": "race",
+      "evidence_path": ".agentic/tests/test_heavy_validation.py",
+      "name": "Incomplete cleanup cancels queued siblings and retries at the launch gate",
+      "permanent": true,
+      "regression_id": "C33-F03-REGRESSION",
+      "source_finding_id": "C33-F03",
+      "test_id": "HeavyValidationTests.test_incomplete_cleanup_cancels_queued_sibling_under_launch_gate"
+    },
+    {
+      "category": "receipt-replay",
+      "evidence_path": ".agentic/tests/test_heavy_validation.py",
+      "name": "Authenticated result receipts bind the reviewed Windows sanitizer artifact",
+      "permanent": true,
+      "regression_id": "C33-F04-REGRESSION",
+      "source_finding_id": "C33-F04",
+      "test_id": "HeavyValidationTests.test_result_receipt_binds_windows_sanitizer_artifact"
+    },
+    {
+      "category": "race",
+      "evidence_path": ".agentic/tests/test_heavy_validation.py",
+      "name": "Durable quarantined leases block expiry reuse across restart until exact recovery evidence",
+      "permanent": true,
+      "regression_id": "CV33-F01-REGRESSION",
+      "source_finding_id": "CV33-F01",
+      "test_id": "HeavyValidationTests.test_expired_quarantined_file_lease_survives_restart_until_exact_recovery"
+    },
+    {
+      "category": "receipt-replay",
+      "evidence_path": ".agentic/tests/test_heavy_validation.py",
+      "name": "Interrupted broker replacement preserves quarantine state and fencing across restart",
+      "permanent": true,
+      "regression_id": "C33-IC-F01-REGRESSION",
+      "source_finding_id": "C33-IC-F01",
+      "test_id": "HeavyValidationTests.test_interrupted_broker_replacement_preserves_quarantine_lease_and_fence"
+    },
+    {
+      "category": "race",
+      "evidence_path": ".agentic/tests/test_heavy_validation.py",
+      "name": "Failed first quarantine commit retains pending lease capacity across controller restart",
+      "permanent": true,
+      "regression_id": "C33-IC-F02-REGRESSION",
+      "source_finding_id": "C33-IC-F02",
+      "test_id": "HeavyValidationTests.test_C33_IC_F02_failed_first_quarantine_commit_retains_pending_lease_after_restart"
+    },
+    {
+      "category": "race",
+      "evidence_path": ".agentic/tests/test_publication.py",
+      "name": "Second quarantine census rejects pathname changes before reading file or Git content",
+      "permanent": true,
+      "regression_id": "C26-F07-REGRESSION",
+      "source_finding_id": "C26-F07",
+      "test_id": "PublicationRewriteTests.test_ac44_second_quarantine_census_pathname_change_fails_before_reads"
+    },
+    {
+      "category": "provider-identity",
+      "evidence_path": ".agentic/tests/test_review_loop.py",
+      "name": "Real local Git amendment uses the fixture API seam and commits one child",
+      "permanent": true,
+      "regression_id": "L-F01-REGRESSION",
+      "source_finding_id": "L-F01",
+      "test_id": "HostTests.test_real_local_git_amendment_commits_and_pushes_one_child"
+    },
+    {
+      "category": "receipt-replay",
+      "evidence_path": ".agentic/tests/test_publication.py",
+      "name": "Invalid UTF-8 in blobs messages and provider text remains unscanned",
+      "permanent": true,
+      "regression_id": "L-F02-REGRESSION",
+      "source_finding_id": "L-F02",
+      "test_id": "PublicationScanTests.test_invalid_utf8_blob_message_and_provider_text_are_unscanned"
+    },
+    {
+      "category": "receipt-replay",
+      "evidence_path": ".agentic/tests/test_publication.py",
+      "name": "Complete touched-head content is scanned and reports pre-existing context",
+      "permanent": true,
+      "regression_id": "L-F03-REGRESSION",
+      "source_finding_id": "L-F03",
+      "test_id": "PublicationScanTests.test_ac53_complete_touched_head_content_reports_preexisting_context"
+    },
+    {
+      "category": "alias",
+      "evidence_path": ".agentic/tests/test_publication.py",
+      "name": "Windows junction mapping to tracked content is refused",
+      "permanent": true,
+      "regression_id": "L-F04-REGRESSION",
+      "source_finding_id": "L-F04",
+      "test_id": "PublicationScanTests.test_mapping_windows_junction_to_tracked_content_is_refused"
+    },
+    {
+      "category": "provider-identity",
+      "evidence_path": ".agentic/tests/test_publication.py",
+      "name": "Reachability lookup errors refuse publication before repository mutation",
+      "permanent": true,
+      "regression_id": "L-F05-REGRESSION",
+      "source_finding_id": "L-F05",
+      "test_id": "PublicationRewriteTests.test_ac44_reachability_lookup_error_refuses_before_mutation"
+    },
+    {
+      "category": "race",
+      "evidence_path": ".agentic/tests/test_publication.py",
+      "name": "Concurrent ref change after CAS is detected and target rollback is attempted",
+      "permanent": true,
+      "regression_id": "L-F06-REGRESSION",
+      "source_finding_id": "L-F06",
+      "test_id": "PublicationRewriteTests.test_ac44_concurrent_ref_after_cas_is_detected_and_target_is_rolled_back"
+    },
+    {
+      "category": "replacement-object",
+      "evidence_path": ".agentic/tests/test_publication.py",
+      "name": "Shipped detector source passes its own built-in detector scan",
+      "permanent": true,
+      "regression_id": "L-F07-REGRESSION",
+      "source_finding_id": "L-F07",
+      "test_id": "PublicationScanTests.test_builtin_detectors_do_not_flag_their_own_shipped_source"
+    },
+    {
+      "category": "receipt-replay",
+      "evidence_path": ".agentic/tests/test_publication.py",
+      "name": "Configured regex policy is bounded and rejects unsafe patterns",
+      "permanent": true,
+      "regression_id": "L-F08-REGRESSION",
+      "source_finding_id": "L-F08",
+      "test_id": "PublicationScanTests.test_custom_regex_policy_is_bounded_and_safe"
+    },
+    {
+      "category": "receipt-replay",
+      "evidence_path": ".agentic/tests/test_publication.py",
+      "name": "Publication findings expose digest-only redaction",
+      "permanent": true,
+      "regression_id": "L-F09-REGRESSION",
+      "source_finding_id": "L-F09",
+      "test_id": "PublicationScanTests.test_findings_use_digest_only_redaction"
+    },
+    {
+      "category": "receipt-replay",
+      "evidence_path": ".agentic/tests/test_publication.py",
+      "name": "Specification records the generated fourteen-gate catalogue",
+      "permanent": true,
+      "regression_id": "L-F10-REGRESSION",
+      "source_finding_id": "L-F10",
+      "test_id": "PublicationScanTests.test_specification_names_fourteen_gates"
+    },
+    {
+      "category": "receipt-replay",
+      "evidence_path": ".agentic/tests/test_publication.py",
+      "name": "Pre-existing-only receipts pass while finding counts are validated",
+      "permanent": true,
+      "regression_id": "PMF-21-2-REGRESSION",
+      "source_finding_id": "PMF-21-2",
+      "test_id": "PublicationGateTests.test_preexisting_only_pass_receipt_is_accepted_and_counts_fail_closed"
+    },
+    {
+      "category": "receipt-replay",
+      "evidence_path": ".agentic/tests/test_publication.py",
+      "name": "Deleted base matches remain reported as pre-existing and nonblocking",
+      "permanent": true,
+      "regression_id": "PMF-21-3-REGRESSION",
+      "source_finding_id": "PMF-21-3",
+      "test_id": "PublicationScanTests.test_deleted_preexisting_base_line_does_not_block"
+    },
+    {
+      "category": "provider-identity",
+      "evidence_path": ".agentic/tests/test_review_loop.py",
+      "name": "Real local amendment exercises the exact fixture API seam",
+      "permanent": true,
+      "regression_id": "PMF-21-4-REGRESSION",
+      "source_finding_id": "PMF-21-4",
+      "test_id": "HostTests.test_real_local_git_amendment_commits_and_pushes_one_child"
+    },
+    {
+      "category": "alias",
+      "evidence_path": ".agentic/tests/test_publication.py",
+      "name": "Base membership is exact raw equality and incomplete base search fails closed",
+      "permanent": true,
+      "regression_id": "C25-F01-REGRESSION",
+      "source_finding_id": "C25-F01",
+      "test_id": "PublicationScanTests.test_failed_base_classification_retains_known_positives_and_fails_closed"
+    },
+    {
+      "category": "alias",
+      "evidence_path": ".agentic/tests/test_publication.py",
+      "name": "Windows junction mapping to tracked content is refused",
+      "permanent": true,
+      "regression_id": "C25-F02-REGRESSION",
+      "source_finding_id": "C25-F02",
+      "test_id": "PublicationScanTests.test_mapping_windows_junction_to_tracked_content_is_refused"
+    },
+    {
+      "category": "race",
+      "evidence_path": ".agentic/tests/test_publication.py",
+      "name": "Concurrent post-CAS ref change is detected and rolled back without overwriting the ref",
+      "permanent": true,
+      "regression_id": "C25-F03-REGRESSION",
+      "source_finding_id": "C25-F03",
+      "test_id": "PublicationRewriteTests.test_ac44_concurrent_ref_after_cas_is_detected_and_target_is_rolled_back"
+    },
+    {
+      "category": "receipt-replay",
+      "evidence_path": ".agentic/tests/test_publication.py",
+      "name": "Classified receipts and finding-count consistency control the final publication gate",
+      "permanent": true,
+      "regression_id": "C25-F04-REGRESSION",
+      "source_finding_id": "C25-F04",
+      "test_id": "PublicationGateTests.test_preexisting_only_pass_receipt_is_accepted_and_counts_fail_closed"
+    },
+    {
+      "category": "replacement-object",
+      "evidence_path": ".agentic/tests/test_publication.py",
+      "name": "Provider bytes are streamed with bounded memory",
+      "permanent": true,
+      "regression_id": "C25-F05-REGRESSION",
+      "source_finding_id": "C25-F05",
+      "test_id": "PublicationScanTests.test_provider_file_is_streamed_with_bounded_memory"
+    },
+    {
+      "category": "race",
+      "evidence_path": ".agentic/tests/test_publication.py",
+      "name": "A claimant created after census retains the object and recovery evidence",
+      "permanent": true,
+      "regression_id": "FRESH-F01-REGRESSION",
+      "source_finding_id": "FRESH-F01",
+      "test_id": "PublicationRewriteTests.test_ac44_claimant_created_after_census_keeps_object_and_recovery_evidence"
+    },
+    {
+      "category": "race",
+      "evidence_path": ".agentic/tests/test_publication.py",
+      "name": "Fanout created after locked snapshot is never treated as snapshot-present",
+      "permanent": true,
+      "regression_id": "FRESH-F02-REGRESSION",
+      "source_finding_id": "FRESH-F02",
+      "test_id": "PublicationRewriteTests.test_ac44_fanout_created_after_locked_snapshot_is_never_snapshot_present"
+    },
+    {
+      "category": "receipt-replay",
+      "evidence_path": ".agentic/tests/test_publication.py",
+      "name": "Malformed or partially parsed multi-OID pseudorefs fail closed",
+      "permanent": true,
+      "regression_id": "FRESH-F03-REGRESSION",
+      "source_finding_id": "FRESH-F03",
+      "test_id": "PublicationRewriteTests.test_ac44_malformed_or_partially_parsed_multi_oid_pseudoref_fails_closed"
+    },
+    {
+      "category": "race",
+      "evidence_path": ".agentic/tests/test_publication.py",
+      "name": "Windows junction reflog restore refusal is covered before external mutation",
+      "permanent": true,
+      "regression_id": "C26-F01-REGRESSION",
+      "source_finding_id": "C26-F01",
+      "test_id": "PublicationRewriteTests.test_ac44_reflog_restore_refuses_windows_junction_before_external_mutation"
+    },
+    {
+      "category": "replacement-object",
+      "evidence_path": ".agentic/tests/test_publication.py",
+      "name": "Post-CAS proof rejects fanout and object replacement across installed namespaces",
+      "permanent": true,
+      "regression_id": "C26-F02-REGRESSION",
+      "source_finding_id": "C26-F02",
+      "test_id": "PublicationRewriteTests.test_ac44_post_cas_proof_rejects_created_fanout_and_object_replacement"
+    },
+    {
+      "category": "replacement-object",
+      "evidence_path": ".agentic/tests/test_publication.py",
+      "name": "Prove snapshot content by recomputing its object ID.",
+      "permanent": true,
+      "regression_id": "C26-F03-REGRESSION",
+      "source_finding_id": "C26-F03",
+      "test_id": "PublicationRewriteTests.test_ac44_snapshot_present_packed_graph_objects_get_bounded_content_oid_proof"
+    },
+    {
+      "category": "replacement-object",
+      "evidence_path": ".agentic/tests/test_publication.py",
+      "name": "Post-CAS shallow-boundary race refuses and rolls back the exact target ref",
+      "permanent": true,
+      "regression_id": "C26-F04-REGRESSION",
+      "source_finding_id": "C26-F04",
+      "test_id": "PublicationRewriteTests.test_ac44_post_cas_shallow_boundary_race_rolls_back_exact_ref"
+    },
+    {
+      "category": "replacement-object",
+      "evidence_path": ".agentic/tests/test_publication.py",
+      "name": "Use a deterministic fixed fanout and identity fixture.",
+      "permanent": true,
+      "regression_id": "C26-F05-REGRESSION",
+      "source_finding_id": "C26-F05",
+      "test_id": "PublicationRewriteTests.test_ac44_fanout_alias_is_rejected_before_object_installation"
+    },
+    {
+      "category": "replacement-object",
+      "evidence_path": ".agentic/tests/test_publication.py",
+      "name": "Bound rewrite-message and quarantine-object reads.",
+      "permanent": true,
+      "regression_id": "C26-F06-REGRESSION",
+      "source_finding_id": "C26-F06",
+      "test_id": "PublicationRewriteTests.test_ac44_oversized_quarantine_loose_object_rejects_before_content_read"
+    },
+    {
+      "category": "receipt-replay",
+      "evidence_path": ".agentic/tests/test_five_slot_acceleration.py",
+      "name": "Canonical retained findings remain complete with exactly one permanent mapping",
+      "permanent": true,
+      "regression_id": "C26-F08-REGRESSION",
+      "source_finding_id": "C26-F08",
+      "test_id": "FiveSlotAccelerationTests.test_canonical_retained_findings_have_exactly_one_permanent_mapping"
+    },
+    {
+      "category": "alias",
+      "evidence_path": ".agentic/tests/test_publication.py",
+      "name": "Alias collision cannot be reported as unavailable host capability",
+      "permanent": true,
+      "regression_id": "C26-IC-F01-REGRESSION",
+      "source_finding_id": "C26-IC-F01",
+      "test_id": "PublicationRewriteTests.test_ac44_fanout_alias_is_rejected_before_object_installation"
+    },
+    {
+      "category": "provider-identity",
+      "evidence_path": ".agentic/tests/test_rules_activation.py",
+      "name": "Initial and post-owner rules observations bind the configured numeric repository identity",
+      "permanent": true,
+      "regression_id": "PR35-C01-REGRESSION",
+      "source_finding_id": "PR35-C01",
+      "test_id": "RulesActivationTests.test_ac58_numeric_repository_id_is_bound_before_and_after_owner_action"
+    },
+    {
+      "category": "provider-identity",
+      "evidence_path": ".agentic/tests/test_rules_activation.py",
+      "name": "A partial applicable pull-request ruleset cannot disable the configured merge method",
+      "permanent": true,
+      "regression_id": "PR35-C02-REGRESSION",
+      "source_finding_id": "PR35-C02",
+      "test_id": "RulesActivationTests.test_ac46_partial_pull_request_ruleset_merge_method_conflict_blocks"
+    },
+    {
+      "category": "receipt-replay",
+      "evidence_path": "scripts/tests/test_pre_controller_registry.py",
+      "name": "PR35 activation critic regressions resolve exactly once in the pre-controller gate",
+      "permanent": true,
+      "regression_id": "PR35-C03-REGRESSION",
+      "source_finding_id": "PR35-C03",
+      "test_id": "PreControllerRegistryTests.test_pr35_activation_findings_resolve_once_through_pre_controller_registry"
+    },
+    {
+      "category": "replacement-object",
+      "evidence_path": "scripts/tests/test_publish_release.py",
+      "name": "Release publication ignores replacement objects for commit bytes and identity",
+      "permanent": true,
+      "regression_id": "PR22-G001-REGRESSION",
+      "source_finding_id": "G-001",
+      "test_id": "PublishReleaseTests.test_g001_replacement_objects_cannot_substitute_release_bytes_or_identity"
+    },
+    {
+      "category": "alias",
+      "evidence_path": "scripts/tests/test_publish_release.py",
+      "name": "Outer release materialization preserves a concurrent destination winner",
+      "permanent": true,
+      "regression_id": "PR22-B001-REGRESSION",
+      "source_finding_id": "B-001",
+      "test_id": "PublishReleaseTests.test_b001_materialize_commit_preserves_concurrent_destination_winner"
+    },
+    {
+      "category": "replacement-object",
+      "evidence_path": "scripts/tests/test_skill_distribution_ordering.py",
+      "name": "Portable release ordering follows explicit POSIX path order",
+      "permanent": true,
+      "regression_id": "PR22-B002-REGRESSION",
+      "source_finding_id": "B-002",
+      "test_id": "PortableManifestOrderingTests.test_mixed_case_fixture_has_explicit_posix_order"
+    },
+    {
+      "category": "race",
+      "evidence_path": ".agentic/tests/test_model_routing.py",
+      "name": "Routing summary reads runs and dispositions from one snapshot",
+      "permanent": true,
+      "regression_id": "PR22-B003-REGRESSION",
+      "source_finding_id": "B-003",
+      "test_id": "ModelRoutingTests.test_summary_uses_one_read_snapshot_for_runs_and_dispositions"
+    },
+    {
+      "category": "receipt-replay",
+      "evidence_path": ".agentic/tests/test_release_trust.py",
+      "name": "Installed-host receipt closure rejects root Git metadata",
+      "permanent": true,
+      "regression_id": "PR22-K5-001-REGRESSION",
+      "source_finding_id": "K5-001",
+      "test_id": "ReleaseTrustTests.test_k5_root_git_directory_and_file_are_rejected_by_host_receipt_closure"
+    },
+    {
+      "category": "alias",
+      "evidence_path": ".agentic/tests/test_release_trust.py",
+      "name": "Extracted release sources reject root Git metadata",
+      "permanent": true,
+      "regression_id": "PR22-K7-001-REGRESSION",
+      "source_finding_id": "K7-001",
+      "test_id": "ReleaseTrustTests.test_k7_extracted_source_rejects_root_git_directory_and_file"
+    },
+    {
+      "category": "provider-identity",
+      "evidence_path": ".agentic/tests/test_publication.py",
+      "name": "Historical scanner exception binds exact identity and changed-line boundaries",
+      "permanent": true,
+      "regression_id": "PR22-HIST-SCANNER-001-REGRESSION",
+      "source_finding_id": "HIST-SCANNER-001",
+      "test_id": "PublicationScanTests.test_closed_historical_self_reference_has_exact_identity_boundaries"
+    },
+    {
+      "category": "provider-identity",
+      "evidence_path": ".agentic/tests/test_review_loop.py",
+      "name": "CI workflow provenance verifies the exact raw pinned bytes",
+      "permanent": true,
+      "regression_id": "PR22-C22-CV-001-REGRESSION",
+      "source_finding_id": "C22-CV-001",
+      "test_id": "HostTests.test_ci_workflow_pin_and_failed_result"
+    },
+    {
+      "category": "replacement-object",
+      "evidence_path": ".agentic/tests/test_bootstrap_configuration.py",
+      "name": "Authenticated runtime cleanup refuses a replaced cleanup directory",
+      "permanent": true,
+      "regression_id": "C-TRX-001-REGRESSION",
+      "source_finding_id": "C-TRX-001",
+      "test_id": "BootstrapRuntimeTransactionRegressionTests.test_authenticated_cleanup_rejects_replaced_directory_without_deleting_it"
+    },
+    {
+      "category": "replacement-object",
+      "evidence_path": ".agentic/tests/test_bootstrap_configuration.py",
+      "name": "Authenticated runtime cleanup refuses unknown cleanup members",
+      "permanent": true,
+      "regression_id": "C-TRX-002-REGRESSION",
+      "source_finding_id": "C-TRX-002",
+      "test_id": "BootstrapRuntimeTransactionRegressionTests.test_authenticated_cleanup_rejects_unknown_member_without_deleting_it"
+    },
+    {
+      "category": "receipt-replay",
+      "evidence_path": ".agentic/tests/test_five_slot_acceleration.py",
+      "name": "Every retained transaction finding has exactly one permanent regression mapping",
+      "permanent": true,
+      "regression_id": "C-TRX-003-REGRESSION",
+      "source_finding_id": "C-TRX-003",
+      "test_id": "FiveSlotAccelerationTests.test_canonical_retained_findings_have_exactly_one_permanent_mapping"
+    },
+    {
+      "category": "receipt-replay",
+      "evidence_path": ".agentic/tests/test_awf243_review_regressions.py",
+      "name": "Post-merge progress and later lifecycle calls retain the durable unknown reconciliation stop",
+      "permanent": true,
+      "regression_id": "AWF243-R1-REGRESSION",
+      "source_finding_id": "AWF243-R1",
+      "test_id": "AssignmentRegressions.test_r1_unknown_survives_restart_without_second_write"
+    },
+    {
+      "category": "provider-identity",
+      "evidence_path": ".agentic/tests/test_awf243_review_regressions.py",
+      "name": "Observed owner-closure summary or labels hold ordinary lifecycle Done",
+      "permanent": true,
+      "regression_id": "AWF243-R2-REGRESSION",
+      "source_finding_id": "AWF243-R2",
+      "test_id": "AssignmentRegressions.test_r2_observed_summary_or_labels_hold_done"
+    },
+    {
+      "category": "provider-identity",
+      "evidence_path": ".agentic/tests/test_awf243_review_regressions.py",
+      "name": "Assignment label readback mismatch stops before the comment",
+      "permanent": true,
+      "regression_id": "AWF243-R3-REGRESSION",
+      "source_finding_id": "AWF243-R3",
+      "test_id": "AssignmentRegressions.test_r3_ineffective_label_write_stops_before_comment"
+    },
+    {
+      "category": "provider-identity",
+      "evidence_path": ".agentic/tests/test_awf243_review_regressions.py",
+      "name": "Assignment requires every capability before its first mutation",
+      "permanent": true,
+      "regression_id": "AWF243-R4-REGRESSION",
+      "source_finding_id": "AWF243-R4",
+      "test_id": "AssignmentRegressions.test_r4_all_assignment_capabilities_precede_mutation"
+    },
+    {
+      "category": "receipt-replay",
+      "evidence_path": ".agentic/tests/test_awf243_review_regressions.py",
+      "name": "Unknown reconciliation recovers only through its retained operation and transition observer without another write",
+      "permanent": true,
+      "regression_id": "AWF243-ROUND2-RECOVERY-REGRESSION",
+      "source_finding_id": "AWF243-ROUND2-RECOVERY",
+      "test_id": "AssignmentRegressions.test_r2_unknown_recovers_through_original_transition_observer_without_write"
+    },
+    {
+      "category": "provider-identity",
+      "evidence_path": ".agentic/tests/test_awf243_review_regressions.py",
+      "name": "Candidate revisions retain invariant project and repository identities and refuse missing or unknown binding fields",
+      "permanent": true,
+      "regression_id": "AWF243-ROUND2-IDENTITY-REGRESSION",
+      "source_finding_id": "AWF243-ROUND2-IDENTITY",
+      "test_id": "AssignmentRegressions.test_r2_project_and_repository_identity_changes_or_missing_fields_refuse_zero_writes"
+    },
+    {
+      "category": "receipt-replay",
+      "evidence_path": ".agentic/tests/test_awf243_review_regressions.py",
+      "name": "Malformed and stale progress reads preserve success for a later valid read",
+      "permanent": true,
+      "regression_id": "AWF243-PRE3-1",
+      "source_finding_id": "AWF243-PRE3-1",
+      "test_id": "AssignmentRegressions.test_pre3_progress_malformed_stale_and_foreign_reads_preserve_success_then_retry"
+    },
+    {
+      "category": "provider-identity",
+      "evidence_path": ".agentic/tests/test_awf243_review_regressions.py",
+      "name": "Issue-only operations pin historical project and repository identity with additive legacy recovery",
+      "permanent": true,
+      "regression_id": "AWF243-PRE3-2",
+      "source_finding_id": "AWF243-PRE3-2",
+      "test_id": "AssignmentRegressions.test_pre3_issue_only_identity_is_historical_and_legacy_recovery_is_additive"
+    },
+    {
+      "category": "receipt-replay",
+      "evidence_path": ".agentic/tests/test_awf243_review_regressions.py",
+      "name": "Batch closeout defers behind the original unknown operation and completes after transition evidence",
+      "permanent": true,
+      "regression_id": "AWF243-PRE3-3",
+      "source_finding_id": "AWF243-PRE3-3",
+      "test_id": "AssignmentRegressions.test_pre3_batch_closeout_defers_original_unknown_then_completes_after_evidence"
+    },
+    {
+      "category": "receipt-replay",
+      "evidence_path": ".agentic/tests/test_awf243_review_regressions.py",
+      "name": "All lifecycle events require original transition evidence before another write",
+      "permanent": true,
+      "regression_id": "AWF243-PRE3-4",
+      "source_finding_id": "AWF243-PRE3-4",
+      "test_id": "AssignmentRegressions.test_pre3_every_event_requires_transition_evidence_before_next_event"
+    },
+    {
+      "category": "receipt-replay",
+      "evidence_path": ".agentic/tests/test_awf243_review_regressions.py",
+      "name": "A genuine status conflict retains prior success and has an evidence recovery route",
+      "permanent": true,
+      "regression_id": "AWF243-PRE3-CONFLICT",
+      "source_finding_id": "AWF243-PRE3-CONFLICT",
+      "test_id": "AssignmentRegressions.test_pre3_conflict_retains_success_and_recovers_only_with_transition_evidence"
+    },
+    {
+      "category": "receipt-replay",
+      "evidence_path": ".agentic/tests/test_awf243_review_regressions.py",
+      "name": "Batch-owned unknown and failed operations recover through lifecycle transition evidence",
+      "permanent": true,
+      "regression_id": "AWF243-PRE3-BATCH",
+      "source_finding_id": "AWF243-PRE3-BATCH",
+      "test_id": "AssignmentRegressions.test_pre3_batch_owned_unknown_and_failed_have_lifecycle_evidence_route"
+    },
+    {
+      "category": "race",
+      "evidence_path": ".agentic/tests/test_awf243_review_regressions.py",
+      "name": "Proven unattempted claims and deferred batch rows resume without an invented transition",
+      "permanent": true,
+      "regression_id": "AWF243-PRE3-CLAIM",
+      "source_finding_id": "AWF243-PRE3-CLAIM",
+      "test_id": "AssignmentRegressions.test_pre3_unattempted_claim_and_deferred_batch_resume_without_inventing_transition"
+    },
+    {
+      "category": "race",
+      "evidence_path": ".agentic/tests/test_awf243_review_regressions.py",
+      "name": "An ordinary unknown appearing after precheck prevents another ticket write",
+      "permanent": true,
+      "regression_id": "AWF243-PRE3-RACE",
+      "source_finding_id": "AWF243-PRE3-RACE",
+      "test_id": "AssignmentRegressions.test_pre3_unknown_appearing_after_precheck_stops_other_ordinary_write"
+    },
+    {
+      "category": "provider-identity",
+      "evidence_path": ".agentic/tests/test_awf243_review_regressions.py",
+      "name": "Invalid historical identity evidence preserves the journal for a later valid import",
+      "permanent": true,
+      "regression_id": "AWF243-PRE3-LEGACY",
+      "source_finding_id": "AWF243-PRE3-LEGACY",
+      "test_id": "AssignmentRegressions.test_pre3_failed_legacy_identity_observers_preserve_journal_until_valid_history"
+    },
+    {
+      "category": "provider-identity",
+      "evidence_path": ".agentic/tests/test_awf243_review_regressions.py",
+      "name": "Legacy batch provider spelling and historical identity migrate without rewriting operation rows",
+      "permanent": true,
+      "regression_id": "AWF243-PRE3-MIGRATION",
+      "source_finding_id": "AWF243-PRE3-MIGRATION",
+      "test_id": "AssignmentRegressions.test_pre3_legacy_batch_provider_spelling_and_identity_migrate_without_rewriting_rows"
+    },
+    {
+      "category": "receipt-replay",
+      "evidence_path": ".agentic/tests/test_awf243_review_regressions.py",
+      "name": "Batch completion retains actor-bound recovery after a lost POST response",
+      "permanent": true,
+      "regression_id": "AWF243-PRE4-RECOVERED",
+      "source_finding_id": "AWF243-PRE4-1",
+      "test_id": "BatchRecoveryRegressions.test_pre4_lost_batch_response_recovers_once_and_closeout_stays_complete"
+    },
+    {
+      "category": "receipt-replay",
+      "evidence_path": ".agentic/tests/test_awf243_review_regressions.py",
+      "name": "Batch pre-write read failure resumes through BLOCK without transition recovery",
+      "permanent": true,
+      "regression_id": "AWF243-PRE4-PREWRITE-BLOCK",
+      "source_finding_id": "AWF243-PRE4-2",
+      "test_id": "BatchRecoveryRegressions.test_pre4_batch_prewrite_read_failure_retries_without_transition_recovery"
+    },
+    {
+      "category": "receipt-replay",
+      "evidence_path": ".agentic/tests/test_awf243_review_regressions.py",
+      "name": "Batch pre-write read failure retries directly after reopening",
+      "permanent": true,
+      "regression_id": "AWF243-PRE4-PREWRITE-RETRY",
+      "source_finding_id": null,
+      "test_id": "BatchRecoveryRegressions.test_pre4_batch_prewrite_failure_retries_directly_after_reopen"
+    },
+    {
+      "category": "receipt-replay",
+      "evidence_path": ".agentic/tests/test_awf243_review_regressions.py",
+      "name": "Status alone cannot resolve or repeat an attempted batch write",
+      "permanent": true,
+      "regression_id": "AWF243-PRE4-STATUS-ONLY",
+      "source_finding_id": null,
+      "test_id": "BatchRecoveryRegressions.test_pre4_lost_batch_response_status_alone_never_resolves_or_repeats"
+    },
+    {
+      "category": "receipt-replay",
+      "evidence_path": ".agentic/tests/test_awf243_review_regressions.py",
+      "name": "Legacy copied predecessor receipt proves a deferred batch write was unattempted",
+      "permanent": true,
+      "regression_id": "AWF243-PRE4-LEGACY",
+      "source_finding_id": "AWF243-PRE4-3",
+      "test_id": "BatchRecoveryRegressions.test_pre4_legacy_proven_deferred_row_does_not_invent_transition"
+    },
+    {
+      "category": "receipt-replay",
+      "evidence_path": ".agentic/tests/test_awf243_review_regressions.py",
+      "name": "Ambiguous legacy stop preserves valid original recovery and stops further writes",
+      "permanent": true,
+      "regression_id": "AWF243-PRE4-AMBIGUOUS",
+      "source_finding_id": null,
+      "test_id": "BatchRecoveryRegressions.test_pre4_ambiguous_legacy_stop_preserves_original_resolution"
+    },
+    {
+      "category": "provider-identity",
+      "evidence_path": ".agentic/tests/test_awf243_review_regressions.py",
+      "name": "Lifecycle rejects foreign incoming project and repository identities across both journals",
+      "permanent": true,
+      "regression_id": "AWF243-AUX5-LIFECYCLE",
+      "source_finding_id": "AWF243-AUX5-1",
+      "test_id": "IncomingIdentityRegressions.test_pre5_lifecycle_incoming_identity"
+    },
+    {
+      "category": "provider-identity",
+      "evidence_path": ".agentic/tests/test_awf243_review_regressions.py",
+      "name": "Recovery rejects foreign incoming identity before observing or resolving an uncertain write",
+      "permanent": true,
+      "regression_id": "AWF243-AUX5-RECOVERY",
+      "source_finding_id": null,
+      "test_id": "IncomingIdentityRegressions.test_pre5_recovery_incoming_identity"
+    },
+    {
+      "category": "provider-identity",
+      "evidence_path": ".agentic/tests/test_awf243_review_regressions.py",
+      "name": "Assignment rejects foreign project and repository identities without label or comment writes",
+      "permanent": true,
+      "regression_id": "AWF243-AUX5-ASSIGNMENT",
+      "source_finding_id": null,
+      "test_id": "IncomingIdentityRegressions.test_pre5_assignment_incoming_identity"
+    },
+    {
+      "category": "provider-identity",
+      "evidence_path": ".agentic/tests/test_awf243_review_regressions.py",
+      "name": "Retained batch closeout rejects project and repository substitution after either journal",
+      "permanent": true,
+      "regression_id": "AWF243-AUX5-CLOSEOUT",
+      "source_finding_id": null,
+      "test_id": "IncomingIdentityRegressions.test_pre5_batch_closeout_incoming_identity"
+    },
+    {
+      "category": "provider-identity",
+      "evidence_path": ".agentic/tests/test_awf243_review_regressions.py",
+      "name": "Batch reconciliation rejects changed authority before preparing or writing any constituent",
+      "permanent": true,
+      "regression_id": "AWF243-AUX5-RECONCILIATION",
+      "source_finding_id": null,
+      "test_id": "IncomingIdentityRegressions.test_pre5_batch_reconciliation_incoming_identity"
+    },
+    {
+      "category": "provider-identity",
+      "evidence_path": ".agentic/tests/test_awf243_review_regressions.py",
+      "name": "Progress rejects foreign closeout identity and never invokes the legacy mutation callback",
+      "permanent": true,
+      "regression_id": "AWF243-AUX5-PROGRESS",
+      "source_finding_id": null,
+      "test_id": "IncomingIdentityRegressions.test_pre5_progress_incoming_identity"
+    },
+    {
+      "category": "provider-identity",
+      "evidence_path": ".agentic/tests/test_awf243_review_regressions.py",
+      "name": "Production progress shares the cross-journal incoming identity admission",
+      "permanent": true,
+      "regression_id": "AWF243-AUX5-PRODUCTION-PROGRESS",
+      "source_finding_id": null,
+      "test_id": "IncomingIdentityRegressions.test_pre5_production_progress_incoming_identity"
+    },
+    {
+      "category": "provider-identity",
+      "evidence_path": ".agentic/tests/test_awf243_review_regressions.py",
+      "name": "Merge observation cannot count or mutate through foreign Jira closeout authority",
+      "permanent": true,
+      "regression_id": "AWF243-AUX5-MERGE-OBSERVED",
+      "source_finding_id": null,
+      "test_id": "IncomingIdentityRegressions.test_pre5_merge_observed_incoming_identity"
+    },
+    {
+      "category": "provider-identity",
+      "evidence_path": ".agentic/tests/test_awf243_review_regressions.py",
+      "name": "Matching incoming and current identities cannot replace either journal's persisted authority",
+      "permanent": true,
+      "regression_id": "AWF243-AUX5-PERSISTED-IDENTITY",
+      "source_finding_id": null,
+      "test_id": "IncomingIdentityRegressions.test_pre5_configuration_matching_input_cannot_replace_either_journals_identity"
+    },
+    {
+      "category": "provider-identity",
+      "evidence_path": ".agentic/tests/test_awf243_review_regressions.py",
+      "name": "Every writable lifecycle event refuses full foreign bindings after completed batch history",
+      "permanent": true,
+      "regression_id": "AWF243-AUX5-EVENTS",
+      "source_finding_id": null,
+      "test_id": "IncomingIdentityRegressions.test_pre5_every_lifecycle_event_refuses_batch_only_identity_escape"
+    },
+    {
+      "category": "provider-identity",
+      "evidence_path": ".agentic/tests/test_awf243_review_regressions.py",
+      "name": "Assignment uses its adapter's controller journal and accepts a candidate-only revision",
+      "permanent": true,
+      "regression_id": "AWF243-AUX5-ASSIGNMENT-CANDIDATE",
+      "source_finding_id": null,
+      "test_id": "IncomingIdentityRegressions.test_pre5_assignment_with_adapter_journal_accepts_candidate_revision"
+    },
+    {
+      "category": "provider-identity",
+      "evidence_path": ".agentic/tests/test_awf243_review_regressions.py",
+      "name": "Assignment cannot bypass persisted identity checks by omitting its protected journal",
+      "permanent": true,
+      "regression_id": "AWF243-AUX5-ASSIGNMENT-JOURNAL",
+      "source_finding_id": null,
+      "test_id": "IncomingIdentityRegressions.test_pre5_assignment_without_journal_never_assumes_history_is_absent"
+    },
+    {
+      "category": "provider-identity",
+      "evidence_path": ".agentic/tests/test_awf243_review_regressions.py",
+      "name": "Candidate-only lifecycle revisions succeed after ordinary or completed batch history",
+      "permanent": true,
+      "regression_id": "AWF243-AUX5-CANDIDATE",
+      "source_finding_id": null,
+      "test_id": "IncomingIdentityRegressions.test_pre5_candidate_only_revision_after_each_journal_succeeds"
+    },
+    {
+      "category": "race",
+      "evidence_path": ".agentic/tests/test_awf243_review_regressions.py",
+      "name": "Assignment refuses unresolved ordinary and batch operations after reopen",
+      "permanent": true,
+      "regression_id": "AWF243-AUX6-TICKET-STOPS",
+      "source_finding_id": "AWF243-AUX6-1",
+      "test_id": "AssignmentSharedAdmissionRegressions.test_pre6_assignment_refuses_unresolved_lifecycle_and_batch"
+    },
+    {
+      "category": "race",
+      "evidence_path": ".agentic/tests/test_awf243_review_regressions.py",
+      "name": "Assignment uncertainty durably stops ordinary and batch mutations",
+      "permanent": true,
+      "regression_id": "AWF243-AUX6-ASSIGNMENT-STOP",
+      "source_finding_id": null,
+      "test_id": "AssignmentSharedAdmissionRegressions.test_pre6_assignment_unknown_stops_lifecycle_and_batch_after_reopen"
+    },
+    {
+      "category": "provider-identity",
+      "evidence_path": ".agentic/tests/test_awf243_review_regressions.py",
+      "name": "Successful intake pins invariant project and repository identity",
+      "permanent": true,
+      "regression_id": "AWF243-AUX6-IDENTITY",
+      "source_finding_id": "AWF243-AUX6-2",
+      "test_id": "AssignmentSharedAdmissionRegressions.test_pre6_successful_intake_pins_project_and_repository_identity"
+    },
+    {
+      "category": "provider-identity",
+      "evidence_path": ".agentic/tests/test_awf243_review_regressions.py",
+      "name": "Intake and adoption receive the protected store explicitly",
+      "permanent": true,
+      "regression_id": "AWF243-AUX6-CALLERS",
+      "source_finding_id": "AWF243-AUX6-3",
+      "test_id": "AssignmentSharedAdmissionRegressions.test_pre6_real_intake_and_project_start_accept_explicit_protected_store"
+    },
+    {
+      "category": "receipt-replay",
+      "evidence_path": ".agentic/tests/test_awf243_review_regressions.py",
+      "name": "Malformed or foreign assignment recovery evidence preserves durable receipts",
+      "permanent": true,
+      "regression_id": "AWF243-AUX6-RECOVERY-REJECTION",
+      "source_finding_id": null,
+      "test_id": "AssignmentSharedAdmissionRegressions.test_pre6_assignment_recovery_rejects_invalid_evidence_and_never_writes"
+    },
+    {
+      "category": "receipt-replay",
+      "evidence_path": ".agentic/tests/test_awf243_review_regressions.py",
+      "name": "Assignment read-only recovery unblocks ordinary and batch writes without replay",
+      "permanent": true,
+      "regression_id": "AWF243-AUX6-RECOVERY",
+      "source_finding_id": null,
+      "test_id": "AssignmentSharedAdmissionRegressions.test_pre6_assignment_recovery_uses_observer_once_and_unblocks_both_routes"
+    },
+    {
+      "category": "receipt-replay",
+      "evidence_path": ".agentic/tests/test_awf243_review_regressions.py",
+      "name": "Recovery synchronizes the existing intake receipt without another assignment write",
+      "permanent": true,
+      "regression_id": "AWF243-AUX6-INTAKE-RECEIPT",
+      "source_finding_id": null,
+      "test_id": "AssignmentSharedAdmissionRegressions.test_pre6_recovery_synchronizes_existing_intake_receipt_without_reissuing"
+    },
+    {
+      "category": "alias",
+      "evidence_path": ".agentic/tests/test_awf243_review_regressions.py",
+      "name": "Assignment refuses controller storage inside worktrees before mutation",
+      "permanent": true,
+      "regression_id": "AWF243-AUX6-STORAGE",
+      "source_finding_id": null,
+      "test_id": "AssignmentSharedAdmissionRegressions.test_pre6_store_inside_worktree_refuses_before_mutation"
+    },
+    {
+      "category": "provider-identity",
+      "evidence_path": ".agentic/tests/test_awf243_review_regressions.py",
+      "name": "Real bootstrap forwards protected storage through intake, project-start and owner change",
+      "permanent": true,
+      "regression_id": "AWF243-AUX6-BOOTSTRAP",
+      "source_finding_id": null,
+      "test_id": "AssignmentSharedAdmissionRegressions.test_pre6_bootstrap_intake_project_start_and_owner_change_forward_store"
+    },
+    {
+      "category": "receipt-replay",
+      "evidence_path": ".agentic/tests/test_awf243_review_regressions.py",
+      "name": "Only locally proven unattempted assignment reads resume through BLOCK without a mutation",
+      "permanent": true,
+      "regression_id": "AWF243-AUX6-READ-BEFORE",
+      "source_finding_id": null,
+      "test_id": "AssignmentSharedAdmissionRegressions.test_pre6_read_before_failure_recovers_only_locally_proven_unattempted_assignment"
+    },
+    {
+      "category": "receipt-replay",
+      "evidence_path": ".agentic/tests/test_awf243_review_regressions.py",
+      "name": "Protected recovered assignment restores empty or stale intake caches without repeat writes",
+      "permanent": true,
+      "regression_id": "AWF243-AUX7-PROTECTED-CURRENT",
+      "source_finding_id": "AWF243-AUX7-1",
+      "test_id": "AssignmentSharedAdmissionRegressions.test_pre7_protected_current_assignment_restores_empty_and_stale_cache"
+    },
+    {
+      "category": "receipt-replay",
+      "evidence_path": ".agentic/tests/test_awf243_review_regressions.py",
+      "name": "Configured Done hold permits enabled lifecycle and assignment mappings after restart",
+      "permanent": true,
+      "regression_id": "AWF243-AUX7-HELD",
+      "source_finding_id": "AWF243-AUX7-2",
+      "test_id": "AssignmentSharedAdmissionRegressions.test_pre7_done_hold_allows_enabled_lifecycle_and_assignment_after_reopen"
+    },
+    {
+      "category": "provider-identity",
+      "evidence_path": ".agentic/tests/test_awf243_review_regressions.py",
+      "name": "Assignment and ordinary history preserve every full binding invariant and binding form",
+      "permanent": true,
+      "regression_id": "AWF243-AUX7-ASSIGNMENT-BINDING",
+      "source_finding_id": "AWF243-AUX7-3",
+      "test_id": "AssignmentSharedAdmissionRegressions.test_pre7_assignment_and_ordinary_history_retain_full_binding"
+    },
+    {
+      "category": "provider-identity",
+      "evidence_path": ".agentic/tests/test_awf243_review_regressions.py",
+      "name": "Healthy legacy success adopts identity once and refuses later drift",
+      "permanent": true,
+      "regression_id": "AWF243-SECOND-LOOK-ADOPTION",
+      "source_finding_id": null,
+      "test_id": "SecondLookUpgradeRegressions.test_second_look_healthy_legacy_adopts_once_then_refuses_drift"
+    },
+    {
+      "category": "receipt-replay",
+      "evidence_path": ".agentic/tests/test_awf243_review_regressions.py",
+      "name": "Unresolved legacy rows never adopt current authority",
+      "permanent": true,
+      "regression_id": "AWF243-SECOND-LOOK-LEGACY-STOP",
+      "source_finding_id": null,
+      "test_id": "SecondLookUpgradeRegressions.test_second_look_unhealthy_legacy_never_adopts"
+    },
+    {
+      "category": "receipt-replay",
+      "evidence_path": ".agentic/tests/test_awf243_review_regressions.py",
+      "name": "Corrupt legacy success cannot adopt an identity",
+      "permanent": true,
+      "regression_id": "AWF243-SECOND-LOOK-CORRUPT-SUCCESS",
+      "source_finding_id": null,
+      "test_id": "SecondLookUpgradeRegressions.test_second_look_corrupt_success_cannot_adopt"
+    },
+    {
+      "category": "provider-identity",
+      "evidence_path": ".agentic/tests/test_awf243_review_regressions.py",
+      "name": "Disabled Jira accepts legacy custom adapters without Jira operations",
+      "permanent": true,
+      "regression_id": "AWF243-SECOND-LOOK-DISABLED",
+      "source_finding_id": null,
+      "test_id": "SecondLookUpgradeRegressions.test_second_look_disabled_cli_accepts_legacy_adapter_without_jira_calls"
+    },
+    {
+      "category": "receipt-replay",
+      "evidence_path": ".agentic/tests/test_awf243_review_regressions.py",
+      "name": "Owner reassignment restores protected current assignment before command authentication",
+      "permanent": true,
+      "regression_id": "AWF243-SECOND-LOOK-STALE-TIER",
+      "source_finding_id": null,
+      "test_id": "SecondLookAssignmentRegressions.test_second_look_owner_change_restores_current_before_authentication"
+    },
+    {
+      "category": "provider-identity",
+      "evidence_path": ".agentic/tests/test_awf243_review_regressions.py",
+      "name": "Production batch forwards historical identity observation and admits healthy legacy adoption",
+      "permanent": true,
+      "regression_id": "AWF243-SECOND-LOOK-BATCH-OBSERVER",
+      "source_finding_id": null,
+      "test_id": "SecondLookAssignmentRegressions.test_second_look_batch_accepts_historical_observer_and_adopts_legacy_success"
+    },
+    {
+      "category": "receipt-replay",
+      "evidence_path": ".agentic/tests/test_awf243_review_regressions.py",
+      "name": "Production recovery abandons interrupted claims only for its owned issue",
+      "permanent": true,
+      "regression_id": "AWF243-SECOND-LOOK-INTERRUPTED",
+      "source_finding_id": null,
+      "test_id": "SecondLookAssignmentRegressions.test_second_look_interrupted_claim_uses_issue_scoped_production_recovery"
+    },
+    {
+      "category": "provider-identity",
+      "evidence_path": ".agentic/tests/test_awf243_review_regressions.py",
+      "name": "Reference adapter distinguishes adopted authority from retained historical evidence",
+      "permanent": true,
+      "regression_id": "AWF243-SECOND-LOOK-REFERENCE-IDENTITY",
+      "source_finding_id": null,
+      "test_id": "SecondLookReferenceRegressions.test_second_look_reference_adopts_healthy_and_reads_historical_identity"
+    },
+    {
+      "category": "receipt-replay",
+      "evidence_path": ".agentic/tests/test_awf243_review_regressions.py",
+      "name": "Shipped assignment observer recovers a lost comment response without another mutation",
+      "permanent": true,
+      "regression_id": "AWF243-SECOND-LOOK-REFERENCE-ASSIGNMENT",
+      "source_finding_id": null,
+      "test_id": "SecondLookReferenceRegressions.test_second_look_reference_assignment_recovery"
+    },
+    {
+      "category": "receipt-replay",
+      "evidence_path": ".agentic/tests/test_awf243_review_regressions.py",
+      "name": "Provider ordering tolerates both clock-skew directions and rejects earlier transitions across restart",
+      "permanent": true,
+      "regression_id": "AWF243-SECOND-LOOK-CLOCK",
+      "source_finding_id": null,
+      "test_id": "SecondLookReferenceRegressions.test_second_look_clock_skew_and_earlier_transition"
+    },
+    {
+      "category": "receipt-replay",
+      "evidence_path": ".agentic/tests/test_awf243_review_regressions.py",
+      "name": "Post-merge closeout uses the original Jira ordering boundary and rejects older same-actor history",
+      "permanent": true,
+      "regression_id": "AWF243-SECOND-LOOK-CLOCK-CLOSEOUT",
+      "source_finding_id": null,
+      "test_id": "SecondLookReferenceRegressions.test_second_look_closeout_observer_uses_the_original_provider_boundary"
+    },
+    {
+      "category": "race",
+      "evidence_path": ".agentic/tests/test_awf243_review_regressions.py",
+      "name": "Invalidated own claim never invokes the Jira write callback",
+      "permanent": true,
+      "regression_id": "AWF243-PRE8-CLAIM-VALIDITY",
+      "source_finding_id": null,
+      "test_id": "PreEightClaimRegressions.test_pre8_invalidated_own_claim_never_writes"
+    },
+    {
+      "category": "race",
+      "evidence_path": ".agentic/tests/test_awf243_review_regressions.py",
+      "name": "Recovery cannot take over a live waiting writer",
+      "permanent": true,
+      "regression_id": "AWF243-PRE8-LIVE-CLAIM",
+      "source_finding_id": null,
+      "test_id": "PreEightClaimRegressions.test_pre8_live_waiting_writer_blocks_recovery_without_claim_change"
+    },
+    {
+      "category": "provider-identity",
+      "evidence_path": ".agentic/tests/test_awf243_review_regressions.py",
+      "name": "Legacy history requires separate adoption even after foreign configuration changes",
+      "permanent": true,
+      "regression_id": "AWF243-PRE8-EXPLICIT-IDENTITY",
+      "source_finding_id": null,
+      "test_id": "PreEightClaimRegressions.test_pre8_legacy_requires_explicit_adoption_even_after_foreign_config_change"
+    },
+    {
+      "category": "provider-identity",
+      "evidence_path": ".agentic/tests/test_awf243_review_regressions.py",
+      "name": "Explicit adoption is idempotent, durable and never rewrites history",
+      "permanent": true,
+      "regression_id": "AWF243-PRE8-ADOPTION-COMMAND",
+      "source_finding_id": null,
+      "test_id": "PreEightClaimRegressions.test_pre8_explicit_cli_adoption_is_durable_idempotent_and_never_rewrites_history"
+    },
+    {
+      "category": "receipt-replay",
+      "evidence_path": ".agentic/tests/test_awf243_review_regressions.py",
+      "name": "Later external transitions cannot be hidden by from-status filters",
+      "permanent": true,
+      "regression_id": "AWF243-PRE8-LATEST-HISTORY",
+      "source_finding_id": null,
+      "test_id": "PreEightHistoryRegressions.test_pre8_later_external_transition_refuses"
+    },
+    {
+      "category": "receipt-replay",
+      "evidence_path": ".agentic/tests/test_awf243_review_regressions.py",
+      "name": "Jira clock rollback cannot replay an older transition",
+      "permanent": true,
+      "regression_id": "AWF243-PRE8-CLOCK-ROLLBACK",
+      "source_finding_id": null,
+      "test_id": "PreEightHistoryRegressions.test_pre8_clock_rollback_refuses"
+    },
+    {
+      "category": "provider-identity",
+      "evidence_path": ".agentic/tests/test_awf243_review_regressions.py",
+      "name": "Missing updated and mismatched status or identity never POST",
+      "permanent": true,
+      "regression_id": "AWF243-PRE8-PREWRITE-BOUNDARY",
+      "source_finding_id": null,
+      "test_id": "PreEightHistoryRegressions.test_pre8_missing_updated_or_foreign_prewrite_identity_never_posts"
+    },
+    {
+      "category": "receipt-replay",
+      "evidence_path": ".agentic/tests/test_awf243_review_regressions.py",
+      "name": "Historical fallback excludes attempts created after the upgrade",
+      "permanent": true,
+      "regression_id": "AWF243-PRE8-HISTORICAL-FALLBACK",
+      "source_finding_id": null,
+      "test_id": "PreEightHistoryRegressions.test_pre8_fallback_only_for_attempts_durable_before_upgrade"
+    },
+    {
+      "category": "receipt-replay",
+      "evidence_path": ".agentic/tests/test_awf243_review_regressions.py",
+      "name": "Historical UNKNOWN cannot hide later external transitions in either changelog response order",
+      "permanent": true,
+      "regression_id": "AWF243-PRE9-CHANGELOG-ORDER",
+      "source_finding_id": "AWF243-PRE9-F01",
+      "test_id": "PreNineCliRegressions.test_pre9_historical_unknown_never_hides_external_transitions_in_either_order"
+    },
+    {
+      "category": "receipt-replay",
+      "evidence_path": ".agentic/tests/test_awf243_review_regressions.py",
+      "name": "Healthy new transition with prior status history succeeds in both response orders through the CLI",
+      "permanent": true,
+      "regression_id": "AWF243-PRE9-HEALTHY-ORDER",
+      "source_finding_id": null,
+      "test_id": "PreNineCliRegressions.test_pre9_healthy_multistatus_history_succeeds_in_both_response_orders"
+    },
+    {
+      "category": "receipt-replay",
+      "evidence_path": ".agentic/tests/test_awf243_review_regressions.py",
+      "name": "Missing duplicate nonnumeric inconsistent or explicitly truncated changelog remains UNKNOWN",
+      "permanent": true,
+      "regression_id": "AWF243-PRE9-AMBIGUOUS-HISTORY",
+      "source_finding_id": null,
+      "test_id": "PreNineCliRegressions.test_pre9_ambiguous_or_truncated_history_stays_unknown_in_both_orders"
+    },
+    {
+      "category": "provider-identity",
+      "evidence_path": ".agentic/tests/test_awf243_review_regressions.py",
+      "name": "Genuine f71ee70f successful Done reconciles after explicit adoption without another write",
+      "permanent": true,
+      "regression_id": "AWF243-PRE9-ADOPTED-SUCCESS",
+      "source_finding_id": "AWF243-PRE9-F02",
+      "test_id": "PreNineCliRegressions.test_pre9_genuine_f71_success_reconciles_after_explicit_adoption_without_write"
+    },
+    {
+      "category": "provider-identity",
+      "evidence_path": ".agentic/tests/test_awf243_review_regressions.py",
+      "name": "Adoption refuses unsuccessful legacy rows and corrupt retained success receipts",
+      "permanent": true,
+      "regression_id": "AWF243-PRE9-ADOPTION-REFUSAL",
+      "source_finding_id": null,
+      "test_id": "PreNineCliRegressions.test_pre9_adoption_never_clears_unsuccessful_or_corrupt_legacy_success"
+    },
+    {
+      "category": "receipt-replay",
+      "evidence_path": ".agentic/tests/test_awf243_review_regressions.py",
+      "name": "Adopted success still requires unchanged healthy protected receipts and current provider history",
+      "permanent": true,
+      "regression_id": "AWF243-PRE9-ADOPTED-REVALIDATION",
+      "source_finding_id": null,
+      "test_id": "PreNineCliRegressions.test_pre9_adopted_success_revalidates_retained_and_live_evidence"
+    },
+    {
+      "category": "provider-identity",
+      "evidence_path": ".agentic/tests/test_awf243_review_regressions.py",
+      "name": "Jira millisecond colonless mixed offsets complete lifecycle and read-only recovery",
+      "permanent": true,
+      "regression_id": "AWF243-REAL-JIRA-REAL-SHAPE",
+      "source_finding_id": "AWF243-SECOND-LOOK-TIMESTAMP",
+      "test_id": "RealJiraCliRegressions.test_real_shape_full_lifecycle_and_recovery"
+    },
+    {
+      "category": "provider-identity",
+      "evidence_path": ".agentic/tests/test_awf243_review_regressions.py",
+      "name": "Only Jira observation timestamps accept colonless offsets; canonical records remain strict",
+      "permanent": true,
+      "regression_id": "AWF243-REAL-JIRA-STRICT-TIME",
+      "source_finding_id": null,
+      "test_id": "RealJiraCliRegressions.test_jira_timestamp_boundary_does_not_relax_canonical_records"
+    },
+    {
+      "category": "receipt-replay",
+      "evidence_path": ".agentic/tests/test_awf243_review_regressions.py",
+      "name": "Pre-POST read timeout remains unattempted and retryable through real CLI and adapter",
+      "permanent": true,
+      "regression_id": "AWF243-REAL-JIRA-PREPOST-RETRY",
+      "source_finding_id": "AWF243-SECOND-LOOK-PREPOST",
+      "test_id": "RealJiraCliRegressions.test_pre_post_timeout_is_unattempted_and_retryable"
+    },
+    {
+      "category": "receipt-replay",
+      "evidence_path": ".agentic/tests/test_awf243_review_regressions.py",
+      "name": "AWF-175 pre-write limitation reserves one readback entry within the unchanged cap",
+      "permanent": true,
+      "regression_id": "AWF243-REAL-JIRA-CHANGELOG-LIMIT",
+      "source_finding_id": null,
+      "test_id": "RealJiraCliRegressions.test_changelog_limit_reserves_space_before_post"
+    },
+    {
+      "category": "race",
+      "evidence_path": ".agentic/tests/test_awf243_review_regressions.py",
+      "name": "Concurrent changelog growth beyond the cap after POST retains UNKNOWN and never reissues",
+      "permanent": true,
+      "regression_id": "AWF243-REAL-JIRA-POSTPOST-GROWTH",
+      "source_finding_id": null,
+      "test_id": "RealJiraCliRegressions.test_concurrent_changelog_growth_after_post_remains_unknown"
+    },
+    {
+      "category": "receipt-replay",
+      "evidence_path": ".agentic/tests/test_awf243_review_regressions.py",
+      "name": "Response loss after POST remains UNKNOWN until operation-bound recovery without another POST",
+      "permanent": true,
+      "regression_id": "AWF243-REAL-JIRA-POSTPOST-TIMEOUT",
+      "source_finding_id": null,
+      "test_id": "RealJiraCliRegressions.test_after_post_timeout_remains_unknown"
+    },
+    {
+      "category": "provider-identity",
+      "evidence_path": ".agentic/tests/test_awf243_review_regressions.py",
+      "name": "Healthy legacy rows adopt while each unresolved ticket and operation remains independently stopped",
+      "permanent": true,
+      "regression_id": "AWF243-REAL-JIRA-PARTIAL-ADOPTION",
+      "source_finding_id": "AWF243-SECOND-LOOK-ADOPTION",
+      "test_id": "RealJiraCliRegressions.test_adoption_skips_only_unresolved_rows_with_ticket_and_operation"
+    },
+    {
+      "category": "receipt-replay",
+      "evidence_path": ".agentic/tests/test_awf243_review_regressions.py",
+      "name": "Explicit operator abandonment retains provenance and receipts without success inference or event replay",
+      "permanent": true,
+      "regression_id": "AWF243-REAL-JIRA-OPERATOR-RESOLUTION",
+      "source_finding_id": null,
+      "test_id": "RealJiraCliRegressions.test_legacy_operator_resolution_retains_uncertainty_without_replay_or_success"
+    },
+    {
+      "category": "provider-identity",
+      "evidence_path": ".agentic/tests/test_awf243_review_regressions.py",
+      "name": "Missing stream produces clear CLI refusal without traceback",
+      "permanent": true,
+      "regression_id": "AWF243-REAL-JIRA-MISSING-STREAM",
+      "source_finding_id": "AWF243-SECOND-LOOK-STREAM",
+      "test_id": "RealJiraCliRegressions.test_missing_stream_cli_refuses_without_traceback"
+    },
+    {
+      "category": "race",
+      "evidence_path": ".agentic/tests/test_awf243_review_regressions.py",
+      "name": "Issue-lock OSError cannot strand an unattempted IN_FLIGHT operation",
+      "permanent": true,
+      "regression_id": "AWF243-REAL-JIRA-ISSUE-LOCK",
+      "source_finding_id": "AWF243-SECOND-LOOK-LOCK",
+      "test_id": "RealJiraCliRegressions.test_issue_lock_oserror_releases_unattempted_claim"
+    },
+    {
+      "category": "receipt-replay",
+      "evidence_path": ".agentic/tests/test_awf243_review_regressions.py",
+      "name": "Initial status read timeout cannot create a claim or stop before POST",
+      "permanent": true,
+      "regression_id": "AWF243-REAL-JIRA-INITIAL-READ",
+      "source_finding_id": null,
+      "test_id": "RealJiraCliRegressions.test_initial_status_read_timeout_is_unattempted_without_a_claim"
+    },
+    {
+      "category": "receipt-replay",
+      "evidence_path": ".agentic/tests/test_awf243_review_regressions.py",
+      "name": "Operator abandonment never becomes a batch closeout replay or status-only success",
+      "permanent": true,
+      "regression_id": "AWF243-REAL-JIRA-ABANDONED-BATCH",
+      "source_finding_id": null,
+      "test_id": "BatchRecoveryRegressions.test_operator_abandoned_closeout_never_replays_or_counts_in_batch"
+    },
+    {
+      "category": "provider-identity",
+      "evidence_path": ".agentic/tests/test_awf243_operator_recovery.py",
+      "name": "Owner-only closure history refuses counting after invariant identity drift",
+      "permanent": true,
+      "regression_id": "AWF243-OPERATOR-R1-IDENTITY",
+      "source_finding_id": "PR275-R1",
+      "test_id": "OwnerClosureIdentityTests.test_r1_owner_only_history_refuses_count_after_identity_drift"
+    },
+    {
+      "category": "provider-identity",
+      "evidence_path": ".agentic/tests/test_awf243_operator_recovery.py",
+      "name": "Owner-only history refuses another closure after invariant identity drift",
+      "permanent": true,
+      "regression_id": "AWF243-OPERATOR-R1-CLOSURE",
+      "source_finding_id": null,
+      "test_id": "OwnerClosureIdentityTests.test_r1_owner_only_history_refuses_another_closure_after_identity_drift"
+    },
+    {
+      "category": "provider-identity",
+      "evidence_path": ".agentic/tests/test_awf243_operator_recovery.py",
+      "name": "Owner-only history refuses a reopened worker write after invariant identity drift",
+      "permanent": true,
+      "regression_id": "AWF243-OPERATOR-R1-WRITE",
+      "source_finding_id": null,
+      "test_id": "OwnerClosureIdentityTests.test_r1_owner_only_history_refuses_reopened_worker_write_after_identity_drift"
+    },
+    {
+      "category": "receipt-replay",
+      "evidence_path": ".agentic/tests/test_awf243_operator_recovery.py",
+      "name": "Reviewed policy edits and repeated owner closure observations remain idempotent",
+      "permanent": true,
+      "regression_id": "AWF243-OPERATOR-R1-POLICY",
+      "source_finding_id": null,
+      "test_id": "OwnerClosureIdentityTests.test_r1_reviewed_policy_edit_and_repeat_owner_observations_remain_idempotent"
+    },
+    {
+      "category": "race",
+      "evidence_path": "scripts/tests/test_publish_release.py",
+      "name": "Release tag consumes scanned stdin bytes despite a file swap",
+      "permanent": true,
+      "regression_id": "AWF278-R1-TAG-STDIN",
+      "source_finding_id": "R1-01",
+      "test_id": "PublicationBoundaryTests.test_tag_file_swap_at_consumer_cannot_change_scanned_input"
+    },
+    {
+      "category": "race",
+      "evidence_path": "scripts/tests/test_publish_release.py",
+      "name": "Release body consumes scanned stdin bytes despite a file swap",
+      "permanent": true,
+      "regression_id": "AWF278-R1-BODY-STDIN",
+      "source_finding_id": null,
+      "test_id": "PublicationBoundaryTests.test_body_file_swap_at_consumer_cannot_change_scanned_input"
+    },
+    {
+      "category": "replacement-object",
+      "evidence_path": "scripts/tests/test_publish_release.py",
+      "name": "Stored tag message or target mismatch refuses before tag push",
+      "permanent": true,
+      "regression_id": "AWF278-R1-TAG-OBJECT",
+      "source_finding_id": null,
+      "test_id": "PublicationBoundaryTests.test_tag_readback_mismatch_refuses_push_and_names_owner_remedy"
+    },
+    {
+      "category": "race",
+      "evidence_path": "scripts/tests/test_publish_release.py",
+      "name": "Upload read-boundary replacement is denied or detected before draft success",
+      "permanent": true,
+      "regression_id": "AWF278-R1-UPLOAD-READ",
+      "source_finding_id": "R1-02",
+      "test_id": "PublicationBoundaryTests.test_upload_read_boundary_replacement_is_refused_or_detected"
+    },
+    {
+      "category": "race",
+      "evidence_path": "scripts/tests/test_publish_release.py",
+      "name": "Nonmandatory lock model detects same-user substitution in draft asset readback",
+      "permanent": true,
+      "regression_id": "AWF278-R1-POSIX-READBACK",
+      "source_finding_id": null,
+      "test_id": "PublicationBoundaryTests.test_nonmandatory_lock_model_detects_same_user_replacement_in_draft"
+    },
+    {
+      "category": "receipt-replay",
+      "evidence_path": "scripts/tests/test_awf266_round1.py",
+      "name": "Executable custody capture distinguishes absent APIs from unreadable metadata",
+      "permanent": true,
+      "regression_id": "AWF266-R266-R1-M1",
+      "source_finding_id": "R266-R1-M1",
+      "test_id": "RecoveryDocumentationTests.test_posix_capture_handles_absent_apis_without_attribute_error"
+    },
+    {
+      "category": "replacement-object",
+      "evidence_path": ".agentic/tests/test_awf266_runtime.py",
+      "name": "Normalize a pending runtime-stage marker before authenticated quarantine and finish recovery",
+      "permanent": true,
+      "regression_id": "AWF266-R266-R1-M2",
+      "source_finding_id": "R266-R1-M2",
+      "test_id": "RuntimeCreationIdentityTests.test_pending_stage_normalization_then_authenticated_quarantine_finishes"
+    },
+    {
+      "category": "replacement-object",
+      "evidence_path": "scripts/tests/test_awf266_round1.py",
+      "name": "Report publication refuses an occupied destination and still names the retained replica",
+      "permanent": true,
+      "regression_id": "AWF266-R266-R1-M3",
+      "source_finding_id": "R266-R1-M3",
+      "test_id": "ReportPublicationTests.test_destination_occupied_after_probe_preparation_reports_actual_retained_replica"
+    },
+    {
+      "category": "alias",
+      "evidence_path": "scripts/tests/test_path_mutation_guard.py",
+      "name": "Every os.open mutation flag remains visible through module function and flag aliases",
+      "permanent": true,
+      "regression_id": "AWF266-R266-R1-M4",
+      "source_finding_id": "R266-R1-M4",
+      "test_id": "PathMutationGuardTests.test_gap_os_open_mutating_flags_and_aliases"
+    },
+    {
+      "category": "receipt-replay",
+      "evidence_path": "scripts/tests/test_awf266_round1.py",
+      "name": "Shipped qualification commands execute against the real argument parser",
+      "permanent": true,
+      "regression_id": "AWF266-R266-R1-M5",
+      "source_finding_id": "R266-R1-M5",
+      "test_id": "RecoveryDocumentationTests.test_shipped_plan_and_installed_examples_execute_with_real_parser"
+    },
+    {
+      "category": "alias",
+      "evidence_path": "scripts/tests/test_path_mutation_guard.py",
+      "name": "Augmented flags truncate the fixture and must be detected through direct and imported aliases",
+      "permanent": true,
+      "regression_id": "AWF266-R2-AUGMENTED-FLAGS",
+      "source_finding_id": "R266-R2-M1",
+      "test_id": "PathMutationGuardTests.test_gap_augmented_flags_truncation_repro_and_import_alias"
+    },
+    {
+      "category": "alias",
+      "evidence_path": "scripts/tests/test_path_mutation_guard.py",
+      "name": "Function and lambda parameters cannot inherit a module read-only flag proof",
+      "permanent": true,
+      "regression_id": "AWF266-R2-PARAMETER-FLAGS",
+      "source_finding_id": "AWF266-SECOND-LOOK-MAJOR-1",
+      "test_id": "PathMutationGuardTests.test_gap_parameter_shadowing"
+    },
+    {
+      "category": "alias",
+      "evidence_path": "scripts/tests/test_path_mutation_guard.py",
+      "name": "Reassigned imported read-only constants cannot conceal truncating flags",
+      "permanent": true,
+      "regression_id": "AWF266-R2-REBOUND-IMPORT",
+      "source_finding_id": null,
+      "test_id": "PathMutationGuardTests.test_gap_reassigned_imported_flag"
+    },
+    {
+      "category": "alias",
+      "evidence_path": "scripts/tests/test_path_mutation_guard.py",
+      "name": "Loop context tuple walrus comprehension and exception bindings invalidate read-only inference",
+      "permanent": true,
+      "regression_id": "AWF266-R2-UNKNOWN-BINDINGS",
+      "source_finding_id": null,
+      "test_id": "PathMutationGuardTests.test_gap_non_assignment_flag_bindings"
+    },
+    {
+      "category": "alias",
+      "evidence_path": "scripts/tests/test_path_mutation_guard.py",
+      "name": "FileIO truncating constructors remain visible through import and assignment aliases",
+      "permanent": true,
+      "regression_id": "AWF266-R2-FILEIO",
+      "source_finding_id": null,
+      "test_id": "PathMutationGuardTests.test_gap_fileio"
+    },
+    {
+      "category": "alias",
+      "evidence_path": "scripts/tests/test_path_mutation_guard.py",
+      "name": "Native truncate calls remain in the mutation inventory",
+      "permanent": true,
+      "regression_id": "AWF266-R2-TRUNCATE",
+      "source_finding_id": null,
+      "test_id": "PathMutationGuardTests.test_gap_truncate"
+    },
+    {
+      "category": "alias",
+      "evidence_path": "scripts/tests/test_path_mutation_guard.py",
+      "name": "Writing appending and exclusive ZIP constructors remain visible through aliases",
+      "permanent": true,
+      "regression_id": "AWF266-R2-ZIPFILE",
+      "source_finding_id": null,
+      "test_id": "PathMutationGuardTests.test_gap_zipfile"
+    },
+    {
+      "category": "alias",
+      "evidence_path": "scripts/tests/test_path_mutation_guard.py",
+      "name": "Shutil copy calls remain visible through aliases",
+      "permanent": true,
+      "regression_id": "AWF266-R2-COPY",
+      "source_finding_id": null,
+      "test_id": "PathMutationGuardTests.test_gap_copy"
+    },
+    {
+      "category": "alias",
+      "evidence_path": "scripts/tests/test_path_mutation_guard.py",
+      "name": "Recursive renames remain visible through aliases",
+      "permanent": true,
+      "regression_id": "AWF266-R2-RENAMES",
+      "source_finding_id": null,
+      "test_id": "PathMutationGuardTests.test_gap_renames"
+    },
+    {
+      "category": "alias",
+      "evidence_path": "scripts/tests/test_path_mutation_guard.py",
+      "name": "Recursive directory removal remains visible through aliases",
+      "permanent": true,
+      "regression_id": "AWF266-R2-REMOVEDIRS",
+      "source_finding_id": null,
+      "test_id": "PathMutationGuardTests.test_gap_removedirs"
+    },
+    {
+      "category": "alias",
+      "evidence_path": "scripts/tests/test_path_mutation_guard.py",
+      "name": "Both maintainer ZIP outputs have exact reviewed out-of-scope entries",
+      "permanent": true,
+      "regression_id": "AWF266-R2-BUILD-ZIPS",
+      "source_finding_id": null,
+      "test_id": "PathMutationGuardTests.test_build_archives_have_exact_reviewed_entries"
+    },
+    {
+      "category": "receipt-replay",
+      "evidence_path": "scripts/tests/test_awf266_round1.py",
+      "name": "ADS evidence capture selects the supported PowerShell byte switch",
+      "permanent": true,
+      "regression_id": "AWF266-R2-ADS-CAPTURE",
+      "source_finding_id": "AWF266-SECOND-LOOK-MINOR-1",
+      "test_id": "RecoveryDocumentationTests.test_ads_capture_selects_the_supported_byte_switch"
+    },
+    {
+      "category": "receipt-replay",
+      "evidence_path": "scripts/tests/test_awf266_round1.py",
+      "name": "Committed cleanup pending skips quarantine and checks the installed current release",
+      "permanent": true,
+      "regression_id": "AWF266-R2-COMMITTED-RECOVERY",
+      "source_finding_id": "AWF266-SECOND-LOOK-MINOR-2",
+      "test_id": "RecoveryDocumentationTests.test_committed_cleanup_pending_skips_quarantine_and_checks_current_release"
+    },
+    {
+      "category": "receipt-replay",
+      "evidence_path": "scripts/tests/test_awf266_round1.py",
+      "name": "POSIX xattr evidence capture refuses existing owner evidence",
+      "permanent": true,
+      "regression_id": "AWF266-R2-XATTR-CAPTURE",
+      "source_finding_id": "AWF266-SECOND-LOOK-MINOR-3",
+      "test_id": "RecoveryDocumentationTests.test_xattr_shell_capture_refuses_existing_evidence"
+    },
+    {
+      "category": "provider-identity",
+      "evidence_path": ".agentic/tests/test_awf307_jira_production_counts.py",
+      "name": "Shared Jira closure passes production counting under revalidated protected issue ownership",
+      "permanent": true,
+      "regression_id": "AWF307-R315r1-F01-COUNT-CONTEXT",
+      "source_finding_id": "R315r1-F01",
+      "test_id": "ProductionCountsTests.test_shared_closure_counts_through_real_adapter_and_closeout"
+    }
+  ]
+}

@@ -7,3 +7,5 @@ paths supplied below. Do not infer permission from the contract or prompt.
 Return the tested tree and every declared change. Include every ignored or
 untracked path excluded from the tested tree in ignored_untracked. Run only
 focused tests and report the actual commands, exit codes and limitations.
+
+If supplied a standards snapshot, follow [read/adherence/deviation/lint instructions](../docs/coding-standards.md) before writing; report evidence and uncertainty.

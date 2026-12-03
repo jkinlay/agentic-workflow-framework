@@ -11,3 +11,5 @@ Check relevant negative cases and criterion PASS/FAIL/UNKNOWN evidence, includin
 Use configured identity/model/floor under [routing](../docs/27-MODEL-ROUTING.md). A default `@maintainer` or `--codeowner` mapping proves no access, independence or eligible non-author review; verify these separately. If capacity/context/route is unavailable, hold review for the controller. Never reuse the worker's context, downgrade a floor or raise a cap.
 
 Pause affected review on leaked credentials, unauthorized side effects or contradictory authoritative evidence. Preserve incident evidence. Every handoff states: state, next action, owner, resume trigger, exact user action (or None). A specialist pass neither closes another reviewer's findings nor supplies merge authorization.
+
+If supplied a standards snapshot, follow [read/adherence/deviation/lint instructions](../docs/coding-standards.md) before review; report evidence and uncertainty.

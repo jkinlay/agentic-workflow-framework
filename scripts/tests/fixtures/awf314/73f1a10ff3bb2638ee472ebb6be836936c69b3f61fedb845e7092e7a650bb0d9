@@ -1,0 +1,472 @@
+# CI bootstrap for AWF: unit tests plus manifest and release-hygiene checks.
+name: ci
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Configure git identity for local-git fixtures
+        run: |
+          git config --global user.name "awf-ci"
+          git config --global user.email "awf-ci@users.noreply.github.com"
+      - name: Resolve non-alias interpreter (framework refuses symlinked Python)
+        run: |
+          echo "PY=$(python -c 'import os,sys;print(os.path.realpath(sys.executable))')" >> "$GITHUB_ENV"
+      - name: Install hash-locked dependencies
+        run: |
+          "$PY" -m pip install --require-hashes "--only-binary=:all:" -r requirements.txt
+      - name: Manifest is current (regenerate and diff)
+        run: |
+          "$PY" -B scripts/build_release.py --manifest-only
+          git diff --exit-code -- MANIFEST.json MANIFEST.md
+      - name: Release hygiene
+        run: |
+          "$PY" -B scripts/release_hygiene.py > /dev/null
+      - name: Whitespace check (changed lines only)
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          # New-branch pushes report an all-zero "before" SHA; fall back to the parent commit.
+          if [ -z "$BASE" ] || [ "$BASE" = "0000000000000000000000000000000000000000" ]; then BASE="$(git rev-parse HEAD~1)"; fi
+          git diff --check "$BASE" HEAD
+
+  linux_unittests:
+    name: Linux unit tests (Python ${{ matrix.python-version }}, shard ${{ matrix.shard }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12", "3.13"]
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Configure git identity for local-git fixtures
+        run: |
+          git config --global user.name "awf-ci"
+          git config --global user.email "awf-ci@users.noreply.github.com"
+      - name: Resolve non-alias interpreter (framework refuses symlinked Python)
+        run: |
+          echo "PY=$(python -c 'import os,sys;print(os.path.realpath(sys.executable))')" >> "$GITHUB_ENV"
+      - name: Install hash-locked dependencies
+        run: |
+          "$PY" -m pip install --require-hashes "--only-binary=:all:" -r requirements.txt
+      - name: Guard complete module allocation and list this shard
+        run: |
+          "$PY" -B scripts/run_windows_unittests.py --shard ${{ matrix.shard }} --list
+      - name: Run all four suites for this shard
+        run: |
+          "$PY" -B scripts/run_windows_unittests.py --shard ${{ matrix.shard }}
+
+  linux_installed_self_test:
+    name: Linux installed-runtime self-test (Python ${{ matrix.python-version }}, shard ${{ matrix.shard }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12", "3.13"]
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8]
+    steps:
+      - name: Initialize installed-runtime evidence paths
+        run: |
+          echo "AWF_ARTIFACT_DIR=$RUNNER_TEMP/awf-linux-installed-self-test-artifacts" >> "$GITHUB_ENV"
+          echo "AWF_WORK_DIR=$RUNNER_TEMP/awf-linux-installed-self-test-work" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/awf-linux-installed-self-test-artifacts" "$RUNNER_TEMP/awf-linux-installed-self-test-work"
+          echo "Installer did not start." > "$RUNNER_TEMP/awf-linux-installed-self-test-artifacts/installer.log"
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Configure git identity for local-git fixtures
+        run: |
+          git config --global user.name "awf-ci"
+          git config --global user.email "awf-ci@users.noreply.github.com"
+      - name: Resolve non-alias interpreter (framework refuses symlinked Python)
+        run: |
+          echo "PY=$(python -c 'import os,sys;print(os.path.realpath(sys.executable))')" >> "$GITHUB_ENV"
+      - name: Install hash-locked dependencies
+        run: |
+          "$PY" -m pip install --require-hashes "--only-binary=:all:" -r requirements.txt
+      - name: Verify the committed manifest
+        run: |
+          "$PY" -B scripts/build_release.py --check-manifest
+      - name: Plan installed selections in a source-only process
+        run: |
+          "$PY" -B scripts/plan_installed_self_test.py --output "$AWF_ARTIFACT_DIR/selection.json"
+      - name: Run installed-harness regressions once per Python version
+        if: matrix.shard == 0
+        working-directory: scripts/tests
+        run: >-
+          "$PY" -B -m unittest test_installed_self_test.InstallSubprocessTimeoutTests test_installed_self_test.InstalledSelfTestTests.test_unborn_head_guard_rejects_existing_head
+      - name: Build the installation and run the selected installed shard
+        run: |
+          "$PY" -B scripts/run_installed_self_test_shard.py --work-dir "$AWF_WORK_DIR" --artifacts "$AWF_ARTIFACT_DIR" --shard "${{ matrix.shard }}" --selection-file "$AWF_ARTIFACT_DIR/selection.json" --expected-selection-sha256 "$(cat "$AWF_ARTIFACT_DIR/selection.json.sha256")"
+      - name: Preserve self-test evidence after an earlier failure
+        if: always()
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          python -B - <<'PY'
+          import json, os
+          from pathlib import Path
+          path = Path(os.environ['AWF_ARTIFACT_DIR']) / 'self-test.json'
+          try:
+              with path.open('x', encoding='utf-8') as stream:
+                  json.dump(dict(scope='installed-shard', status='FAILED', suite_complete=False,
+                                 release_qualified=False, shard=int(os.environ['SHARD']), shard_count=9,
+                                 selected_modules=[], discovered_modules=[], completed_modules=[],
+                                 tests=dict(skipped=[]), reason='Installed self-test did not produce a report; an earlier step failed.'), stream)
+          except FileExistsError:
+              pass
+          PY
+      - name: Upload installed-runtime evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-installed-runtime-self-test-${{ matrix.python-version }}-shard-${{ matrix.shard }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/awf-linux-installed-self-test-artifacts/self-test.json
+            ${{ runner.temp }}/awf-linux-installed-self-test-artifacts/installer.log
+            ${{ runner.temp }}/awf-linux-installed-self-test-artifacts/selection.json
+            ${{ runner.temp }}/awf-linux-installed-self-test-artifacts/selection.json.sha256
+            ${{ runner.temp }}/awf-linux-installed-self-test-artifacts/capture/
+          if-no-files-found: warn
+
+  linux_installed_runtime_suite:
+    name: Linux installed-runtime suite
+    needs: [linux_installed_self_test]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install hash-locked dependencies
+        run: python -m pip install --require-hashes "--only-binary=:all:" -r requirements.txt
+      - uses: actions/download-artifact@v4
+        if: needs.linux_installed_self_test.result == 'success'
+        with:
+          pattern: linux-installed-runtime-self-test-*
+          path: linux-installed-shard-artifacts
+      - name: Reconcile candidate membership and all Linux shards
+        if: always()
+        env:
+          MATRIX_RESULT: ${{ needs.linux_installed_self_test.result }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: >-
+          python -B scripts/check_installed_self_test_shards.py --os linux
+          --artifacts linux-installed-shard-artifacts --matrix-result "$MATRIX_RESULT"
+          --event-name "$EVENT_NAME" --event-file "$GITHUB_EVENT_PATH" --run-id "$GITHUB_RUN_ID"
+
+  windows_runtime_paths:
+    name: Detect Windows installed-runtime paths
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      runtime_changed: ${{ steps.changes.outputs.runtime_changed }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha }}
+      - name: Detect installed-runtime source or test changes
+        id: changes
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          set +e
+          git diff --quiet "$BASE_SHA...$HEAD_SHA" -- .agentic/lib .agentic/tests
+          diff_status=$?
+          set -e
+          case "$diff_status" in
+            0) echo "runtime_changed=false" >> "$GITHUB_OUTPUT" ;;
+            1) echo "runtime_changed=true" >> "$GITHUB_OUTPUT" ;;
+            *) exit "$diff_status" ;;
+          esac
+
+  installed-runtime-self-test:
+    name: Windows installed-runtime self-test (Python ${{ matrix.python-version }}, shard ${{ matrix.shard }})
+    needs: [windows_runtime_paths]
+    if: >-
+      always() && (github.event_name == 'push' ||
+      (github.event_name == 'pull_request' &&
+      ((github.base_ref == 'main' &&
+      startsWith(github.head_ref, 'release/')) ||
+      github.event.pull_request.draft == false)))
+    runs-on: windows-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.12.10", "3.13.3"]
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8]
+    steps:
+      - name: Initialize installed-runtime evidence paths
+        shell: pwsh
+        run: |
+          $artifactDir = Join-Path $env:RUNNER_TEMP "awf-installed-self-test-artifacts"
+          $workDir = Join-Path $env:RUNNER_TEMP "awf-installed-self-test-work"
+          "AWF_ARTIFACT_DIR=$artifactDir" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "AWF_WORK_DIR=$workDir" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          New-Item -ItemType Directory -Force -Path $artifactDir | Out-Null
+          New-Item -ItemType Directory -Force -Path $workDir | Out-Null
+          "Installer did not start." | Set-Content -Encoding utf8 "$artifactDir\installer.log"
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Install hash-locked dependencies
+        run: |
+          python -m pip install --require-hashes "--only-binary=:all:" -r requirements.txt
+      - name: Plan installed selections in a source-only process
+        shell: pwsh
+        run: |
+          python -B scripts/plan_installed_self_test.py --output "$env:AWF_ARTIFACT_DIR\selection.json"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Build the release template from this commit
+        shell: pwsh
+        run: |
+          $python = (Get-Command python).Source
+          $archive = "$env:AWF_WORK_DIR\agentic-workflow-template.zip"
+          $extracted = "$env:AWF_WORK_DIR\release"
+          & $python -B scripts/build_release.py --output $archive
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Expand-Archive -LiteralPath $archive -DestinationPath $extracted
+          $releaseRoots = @(Get-ChildItem -LiteralPath $extracted -Directory)
+          if ($releaseRoots.Count -ne 1) {
+            throw "Expected one release root in $extracted; found $($releaseRoots.Count)"
+          }
+          "AWF_RELEASE_ROOT=$($releaseRoots[0].FullName)" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+      - name: Prepare the offline runtime wheelhouse
+        shell: pwsh
+        run: |
+          $python = (Get-Command python).Source
+          $wheelhouse = "$env:AWF_WORK_DIR\wheelhouse"
+          New-Item -ItemType Directory -Force -Path $wheelhouse | Out-Null
+          & $python -m pip download --disable-pip-version-check --require-hashes "--only-binary=:all:" --dest $wheelhouse -r "$env:AWF_RELEASE_ROOT\.agentic\requirements.lock"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "AWF_WHEELHOUSE=$wheelhouse" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+      - name: Install into a fresh unborn Git repository
+        shell: pwsh
+        run: |
+          $python = (Get-Command python).Source
+          $project = "$env:AWF_WORK_DIR\project"
+          New-Item -ItemType Directory -Force -Path $project | Out-Null
+          git -C $project init -q -b main
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git -C $project rev-parse --verify --quiet HEAD
+          if ($LASTEXITCODE -eq 0) { throw "Fresh installation fixture unexpectedly has a commit" }
+          $manifestPin = (Get-FileHash -Algorithm SHA256 "$env:AWF_RELEASE_ROOT\MANIFEST.json").Hash.ToLowerInvariant()
+          $installer = "$env:AWF_RELEASE_ROOT\scripts\bootstrap_project.py"
+          $arguments = @(
+            "-B", $installer,
+            "--mode", "install",
+            "--dest", $project,
+            "--expected-manifest-sha256", $manifestPin,
+            "--runtime-wheelhouse", $env:AWF_WHEELHOUSE,
+            "--github-repo", "example-owner/example-project",
+            "--repository-id", "54321",
+            "--project-name", "example-project",
+            "--project-short-name", "EX",
+            "--test-command", "python -m unittest",
+            "--codeowner", "@example-owner",
+            "--default-branch", "main"
+          )
+          & $python @arguments 2>&1 | Tee-Object -FilePath "$env:AWF_ARTIFACT_DIR\installer.log"
+          $installerExit = $LASTEXITCODE
+          if ($installerExit -ne 0) { exit $installerExit }
+          "AWF_INSTALLED_PROJECT=$project" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+      - name: Run the installed self-test
+        shell: pwsh
+        run: |
+          $installedPython = "$env:AWF_INSTALLED_PROJECT\.agentic\.venv\Scripts\python.exe"
+          $selfTest = "$env:AWF_INSTALLED_PROJECT\.agentic\scripts\self_test.py"
+          $reportPath = "$env:AWF_ARTIFACT_DIR\self-test.json"
+          $selectionFile = "$env:AWF_ARTIFACT_DIR\selection.json"
+          $selectionDigest = (Get-Content -Raw -LiteralPath "$selectionFile.sha256").Trim()
+          Get-ChildItem Env: | Where-Object { $_.Name -like 'PYTHON*' } |
+            ForEach-Object { Remove-Item -LiteralPath "Env:$($_.Name)" }
+
+          Push-Location $env:AWF_INSTALLED_PROJECT
+          try {
+            & $installedPython -B -I $selfTest --checks-only --report $reportPath --shard ${{ matrix.shard }} --selection-file $selectionFile --expected-selection-sha256 $selectionDigest
+            $selfTestExit = $LASTEXITCODE
+          } finally {
+            Pop-Location
+          }
+          if ($selfTestExit -ne 0) {
+            if (-not (Test-Path -LiteralPath $reportPath)) {
+              $failureReport = @{ scope = "installed-shard"; status = "FAILED"; suite_complete = $false; shard = ${{ matrix.shard }}; shard_count = 9; selected_modules = @(); discovered_modules = @(); completed_modules = @(); selection_sha256 = $selectionDigest; tests = @{ skipped = @() }; reason = "Installed self-test exited $selfTestExit without producing a report." } | ConvertTo-Json
+              $stream = [System.IO.File]::Open($reportPath, [System.IO.FileMode]::CreateNew)
+              try {
+                $writer = [System.IO.StreamWriter]::new($stream)
+                $writer.Write($failureReport)
+                $writer.Dispose()
+              } finally { $stream.Dispose() }
+            }
+            exit $selfTestExit
+          }
+          $report = Get-Content -Raw -LiteralPath $reportPath | ConvertFrom-Json
+          if ($report.status -ne "SHARD_PASS") { throw "Installed self-test status is $($report.status)" }
+          if ($report.tests.failures -ne 0 -or $report.tests.errors -ne 0) {
+            throw "Installed self-test reported $($report.tests.failures) failures and $($report.tests.errors) errors"
+          }
+          foreach ($skip in $report.tests.skipped) {
+            if (-not $skip.test -or -not $skip.reason) { throw "Installed self-test reported a skip without a test and reason" }
+          }
+          $report.tests.skipped | ConvertTo-Json -Depth 4
+      - name: Preserve self-test evidence after an earlier failure
+        if: always()
+        shell: pwsh
+        run: |
+          $reportPath = "$env:AWF_ARTIFACT_DIR\self-test.json"
+          if (-not (Test-Path -LiteralPath $reportPath)) {
+            $selectionDigest = $null
+            $selectionFile = "$env:AWF_ARTIFACT_DIR\selection.json"
+            if (Test-Path -LiteralPath $selectionFile) {
+              $selectionDigest = (Get-FileHash -Algorithm SHA256 -LiteralPath $selectionFile).Hash.ToLowerInvariant()
+            }
+            $failureReport = @{ scope = "installed-shard"; status = "FAILED"; suite_complete = $false; shard = ${{ matrix.shard }}; shard_count = 9; selected_modules = @(); discovered_modules = @(); completed_modules = @(); selection_sha256 = $selectionDigest; tests = @{ skipped = @() }; reason = "Installed self-test did not run because an earlier job step failed." } | ConvertTo-Json
+            $stream = [System.IO.File]::Open($reportPath, [System.IO.FileMode]::CreateNew)
+            try {
+              $writer = [System.IO.StreamWriter]::new($stream)
+              $writer.Write($failureReport)
+              $writer.Dispose()
+            } finally { $stream.Dispose() }
+          }
+      - name: Upload installed-runtime evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-installed-runtime-self-test-${{ matrix.python-version }}-shard-${{ matrix.shard }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}\awf-installed-self-test-artifacts\self-test.json
+            ${{ runner.temp }}\awf-installed-self-test-artifacts\installer.log
+            ${{ runner.temp }}\awf-installed-self-test-artifacts\selection.json
+            ${{ runner.temp }}\awf-installed-self-test-artifacts\selection.json.sha256
+          if-no-files-found: warn
+
+  windows_installed_runtime_suite:
+    name: Windows installed-runtime suite
+    needs: [installed-runtime-self-test]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install hash-locked dependencies
+        run: python -m pip install --require-hashes "--only-binary=:all:" -r requirements.txt
+      - uses: actions/download-artifact@v4
+        if: needs.installed-runtime-self-test.result == 'success'
+        with:
+          pattern: windows-installed-runtime-self-test-*
+          path: installed-shard-artifacts
+      - name: Reconcile candidate installed membership and all Windows shards
+        if: always()
+        env:
+          MATRIX_RESULT: ${{ needs.installed-runtime-self-test.result }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: >-
+          python -B scripts/check_installed_self_test_shards.py --os windows
+          --artifacts installed-shard-artifacts --matrix-result "$MATRIX_RESULT"
+          --event-name "$EVENT_NAME" --event-file "$GITHUB_EVENT_PATH" --run-id "$GITHUB_RUN_ID"
+
+  windows_unittests:
+    name: Windows unit tests (Python ${{ matrix.python-version }}, shard ${{ matrix.shard }})
+    runs-on: windows-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12", "3.13"]
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8]
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: ${{ github.workspace }}/awf windows
+    steps:
+      - name: Configure production-like Windows Git before checkout
+        working-directory: ${{ github.workspace }}
+        run: |
+          git config --global core.autocrlf true
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git config --global core.longpaths true
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git config --global user.name "awf-ci"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git config --global user.email "awf-ci@users.noreply.github.com"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          path: awf windows
+      - uses: actions/setup-python@v5
+        id: python
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Resolve non-alias interpreter (framework refuses symlinked Python)
+        run: |
+          $python = & "${{ steps.python.outputs.python-path }}" -B -c "import os,sys; print(os.path.realpath(sys.executable))"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "PY=$python" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+      - name: Install hash-locked dependencies
+        run: |
+          & $env:PY -B -m pip install --require-hashes "--only-binary=:all:" -r requirements.txt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Guard complete module allocation and list this shard
+        run: |
+          & $env:PY -B scripts/run_windows_unittests.py --shard ${{ matrix.shard }} --list
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Run all four suites for this shard
+        run: |
+          & $env:PY -B scripts/run_windows_unittests.py --shard ${{ matrix.shard }}
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

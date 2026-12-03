@@ -1,5 +1,7 @@
 """Reproduce the host-loop schemas and configuration example."""
 from pathlib import Path
+from copy import deepcopy
+import argparse
 import json
 import sys
 SOURCE_ROOT = Path(__file__).resolve().parents[1]
@@ -17,7 +19,7 @@ def obj(properties):
     return {'type':'object','properties':properties,'required':list(properties),'additionalProperties':False}
 
 
-def write(name,value):
+def write(name,value, *, check=False):
     replacements = {}
     def prepare(item):
         if isinstance(item, Inline):
@@ -32,10 +34,28 @@ def write(name,value):
     rendered = json.dumps(prepare(value),indent=2)
     for marker, replacement in replacements.items():
         rendered = rendered.replace(json.dumps(marker), replacement)
-    (ROOT / name).write_text(rendered+'\n',encoding='utf-8',newline='\n')
+    raw = (rendered+'\n').encode('utf-8')
+    if check:
+        if (ROOT / name).read_bytes() != raw:
+            raise SystemExit('Stale review-loop generated file: ' + name)
+    else:
+        (ROOT / name).write_bytes(raw)
 
 
-def main():
+def main(check=False):
+    from agentic.coding_standards_schema import report_schema
+
+    def emit(name, value):
+        write(name, value, check=check)
+
+    def standards_report(phase):
+        report = report_schema()
+        # Embed the shared closed shape without a second document identity.
+        report.pop('$schema')
+        report.pop('$id')
+        report['properties']['read_phase'] = {'const': phase}
+        return report
+
     string = {'type':'string'}
     candidate = obj({'repository_id':{'type':'integer'},'pr':{'type':'integer'},'head':string,'base':string,'head_ref':string,'base_ref':string})
     finding = obj({'id':string,'severity':{'type':'string','enum':['BLOCKER','MAJOR','MINOR']},
@@ -91,11 +111,22 @@ def main():
             }),
         },
     })
-    write('critic-result.schema.json',critic)
-    write('worker-result.schema.json',worker)
-    write('first-draft-worker-result.schema.json', first_draft_worker)
-    write('qualification-probe-result.schema.json', qualification_probe)
-    write('host-config.example.json',{'version':1,'automation_default':True,'first_draft':True,'github_host':'github.com','repository':'CHANGE_ME/CHANGE_ME',
+    emit('critic-result.schema.json',critic)
+    emit('worker-result.schema.json',worker)
+    emit('first-draft-worker-result.schema.json', first_draft_worker)
+    for name, result, phase in (('critic', critic, 'BEFORE_REVIEW'),
+                                ('worker', worker, 'BEFORE_WRITE'),
+                                ('first-draft-worker', first_draft_worker, 'BEFORE_WRITE')):
+        enabled = deepcopy(result)
+        enabled['properties']['coding_standards'] = standards_report(phase)
+        enabled['required'].append('coding_standards')
+        if name == 'critic':
+            finding = enabled['properties']['findings']['items']
+            finding['properties']['code'] = {'enum': ['CODING_STANDARDS_NON_ADHERENCE', None]}
+            finding['required'].append('code')
+        emit(name + '-result.standards.schema.json', enabled)
+    emit('qualification-probe-result.schema.json', qualification_probe)
+    emit('host-config.example.json',{'version':1,'automation_default':True,'first_draft':True,'github_host':'github.com','repository':'CHANGE_ME/CHANGE_ME',
         'repository_id':0,'pr':0,'head_branch':'codex/CHANGE_ME','base_branch':'main',
         'state_dir':'/srv/awf/state','worker_checkout':'/srv/awf/worker','critic_checkout':'/srv/awf/critic',
         'contract_path':'/srv/awf/state/contract.md','contract_sha256':'CHANGE_ME','runtime_manifest_sha256':'CHANGE_ME',
@@ -115,4 +146,6 @@ def main():
 
 
 if __name__ == '__main__':
-    main()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--check', action='store_true')
+    main(check=parser.parse_args().check)

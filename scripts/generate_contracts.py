@@ -1382,6 +1382,8 @@ def catalog(*, include_ticket_plan=True):
         "audit": obj({"store_must_be_outside_worktrees": TRUE, "retention_days": integer(1), "redact_secrets": TRUE}),
         "portfolio": obj({"read_only": TRUE, "cross_project_dispatch": FALSE})})
     jira = schemas["project-config"]["properties"]["jira"]
+    schemas["project-config"]["properties"]["validation"]["properties"]["lint_command_indexes"] = arr(
+        integer(0, maximum=255), maxItems=32, uniqueItems=True)
     # Current governance keys are optional for upgraded 1.8.9 configurations; the
     # code applies the documented defaults when they are absent. Bootstrap writes them.
     execution = schemas["project-config"]["properties"]["execution"]

@@ -9,7 +9,7 @@ from . import ValidationError, VERSION
 from .authorization import make_request, parse_text, request_fields, verify_record
 from .canonical import load, load_yaml, loads, now_text, sha256, unique
 from .contracts import Contracts
-from .gates import evaluate
+from .gates import evaluate, final_gate_standards_context
 from .installer import verify_installed
 from .policy import inspect_config, validate_config
 from .output import configure_streams, emit_json, json_text, require_ascii_line
@@ -17,6 +17,80 @@ from .safeio import snapshot_file
 from .child_process import render_bounded_diagnostic
 
 RENDER_INPUT_MAXIMUM = 1_048_576
+
+
+def _coding_standards_warnings(root, *, config_path=None):
+    """Describe proposals and independent accepted observations, without enrolling.
+
+    Only fixed codes and messages leave this boundary. Neither a local filename
+    nor a reader exception is suitable for a command-line diagnostic.
+    """
+    config = None
+    try:
+        config = load(config_path or root / '.agentic/PROJECT_CONFIG.yaml')
+    except (ValidationError, OSError, ValueError, UnicodeError):
+        pass
+    proposed = isinstance(config, dict) and config.get('coding_standards_file') is not None
+    warnings = []
+    if proposed:
+        try:
+            from .configuration import coding_standards_proposal_issue
+            problem = coding_standards_proposal_issue(config, root)
+        except (ImportError, OSError, SyntaxError):
+            problem = True
+        warnings.append({'path': '$.coding_standards_file', 'code': 'CODING_STANDARDS_PROPOSED',
+            'message': ('Local proposal is invalid or unavailable.' if problem else 'Local proposal is valid.') +
+                ' This proposal is not authority and does not enroll coding standards; edit '
+                '$.coding_standards_file in .agentic/PROJECT_CONFIG.yaml through owner review.'})
+    state = 'UNOBSERVED'
+    named_accepted = False
+    comparison = ''
+    try:
+        from .coding_standards_policy import resolve_policy
+    except (ImportError, OSError, SyntaxError):
+        # Optional diagnostics cannot replace primary verification/validation.
+        resolve_policy = None
+    try:
+        # Supplied external configuration cannot select an unrelated repository.
+        associated = config_path is None or Path(config_path).resolve() == (
+            root / '.agentic/PROJECT_CONFIG.yaml').resolve()
+        if associated and resolve_policy is not None:
+            # An invalid proposal/removal must not hide accepted default bytes.
+            # The existing resolver reuses PR 315's isolated accepted-policy readers.
+            context = config if isinstance(config, dict) else {}
+            observation = resolve_policy(root, {key: value for key, value in context.items()
+                                               if key != 'coding_standards_file'})
+            state = observation.accepted_state.value
+            named_accepted = state == 'ENABLED'
+            if named_accepted and proposed:
+                comparison = (' Local proposal matches the accepted setting.'
+                    if observation.standard.path == config['coding_standards_file'] else
+                    ' Local proposal differs from the accepted setting.')
+    except (ValidationError, OSError, ValueError, KeyError, TypeError, AttributeError, UnicodeError) as exc:
+        # A reader refusal may represent a hidden accepted setting. Retain only
+        # UNOBSERVED, never the exception's path, content or a disabled claim.
+        state = 'UNOBSERVED'
+        # A generic failure alone cannot establish a hidden accepted setting.
+        # The resolver's specific refusals can; READ_FAILED cannot prove one.
+        named_accepted = getattr(exc, 'code', None) not in (None, 'CODING_STANDARDS_READ_FAILED')
+    if proposed or named_accepted:
+        warnings.append({'path': '$.coding_standards_file',
+            'code': 'CODING_STANDARDS_ACCEPTED_' + state,
+            'message': {'ENABLED': 'Accepted default-branch setting was observed.',
+                        'DISABLED': 'Accepted default-branch setting is absent or null.',
+                        'UNOBSERVED': 'Accepted default-branch setting is unobserved.'}[state] + comparison +
+                ' This report is not authority and does not enroll coding standards or enable an adapter; '
+                'accepted merged bytes and protected project-scoped history govern enrollment.'})
+    return warnings
+
+
+def _with_coding_standards_lines(output, warnings):
+    if not warnings:
+        return output
+    output = dict(output)
+    output['warnings'] = [*output.get('warnings', []),
+                          *(item['code'] + ': ' + item['message'] for item in warnings)]
+    return output
 
 
 def local_semantics(name, value):
@@ -277,6 +351,8 @@ def main(argv=None, default_root=None):
     visibility = []
     try:
         root = args.root.absolute()
+        if args.command in {'verify-installation', 'validate-config', 'doctor', 'status'}:
+            visibility = _coding_standards_warnings(root, config_path=getattr(args, 'config', None))
         if args.command in {'verify-installation', 'verify-authorization', 'validate-config', 'doctor'}:
             from .shared_owner_policy import shared_owner_warnings
             try:
@@ -285,7 +361,7 @@ def main(argv=None, default_root=None):
             except (ValidationError, OSError, ValueError):
                 # Reporting cannot replace the command's existing diagnostics.
                 pass
-            visibility = jira_owner_warnings(root, config_path=getattr(args, 'config', None))
+            visibility = jira_owner_warnings(root, config_path=getattr(args, 'config', None)) + visibility
         if args.command == 'reporting-status':
             from .operating import read_operating
             from .reporting.observations import inspect_reporting
@@ -376,6 +452,8 @@ def main(argv=None, default_root=None):
         elif args.command == "doctor":
             from .runtime_commands import command_catalog, render_doctor
             output = command_catalog(root)
+            output = _with_coding_standards_lines(output, [item for item in visibility
+                if item['code'].startswith('CODING_STANDARDS_')])
             Contracts(root / ".agentic/schemas").validate("doctor-output", output)
             if args.json:
                 emit_json(output)
@@ -418,6 +496,7 @@ def main(argv=None, default_root=None):
             from .providers.github_status import project_status, render_status
             output = project_status(root, adoption_pr=args.adoption_pr, gh=args.gh,
                                     release_source=args.release_source, expected_manifest_sha256=args.expected_manifest_sha256)
+            output = _with_coding_standards_lines(output, visibility)
             report_result = None
             if args.report:
                 if args.report_input is None or args.report_store is None:
@@ -659,6 +738,7 @@ def main(argv=None, default_root=None):
                         config, workflow, bundle, contracts, args.now or now_text(),
                         posting_collector_registry=posting_collector_registry,
                         repository=root,
+                        standards_context=final_gate_standards_context(config, root),
                     )
                     if posting_collector_reason is not None:
                         gate["residual_risks"].append(

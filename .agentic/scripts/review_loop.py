@@ -16,6 +16,7 @@ from agentic.review_loop import (LoopStore, complete_first_draft,
     confirm_first_draft_publication, enroll, pause, record_first_draft_publication,
     record_first_draft_publication_plan, require_first_draft_config_binding,
     resume, resume_first_draft, tick, require)
+from agentic.coding_standards_host import require_current_admission
 from agentic.review_first_draft import (publish_codex_tested_tree,
     publish_tested_tree, render_first_draft_body, republish_prepared_tree,
     run_first_draft, canonical_first_draft_title,
@@ -55,7 +56,7 @@ def main(argv=None):
         require(config['runtime_manifest_sha256'] == digest, 'Runtime is not the enrolled approved release')
         driver = HostDriver.from_project(config,ROOT)
         if args.command != 'qualify':
-            driver.register_provenance_runtime()
+            require_current_admission(None, driver, effect=lambda: driver.register_provenance_runtime())
         store = LoopStore(config['state_dir'])
         if args.command == 'qualify':
             value = collect_qualification(
@@ -65,13 +66,13 @@ def main(argv=None):
                 'Inspect the retained probes. Only after PASS, pin evidence_sha256 '
                 'and set all four qualification flags true; this command never edits configuration.')
         elif args.command == 'check':
-            candidate = driver.snapshot()
-            driver.preflight(candidate)
+            candidate = require_current_admission(None, driver, effect=lambda: driver.snapshot())
+            require_current_admission(None, driver, effect=lambda: driver.preflight(candidate))
             value = {'status':'PREFLIGHT_PASSED','candidate':candidate,'live_model_tested':False,'scheduler_tested':False,
                 'next_step':next_step('Complete any outstanding host qualification, then enroll the owned PR and schedule bounded ticks within the existing authorized scope.')}
         elif args.command == 'enroll':
-            candidate = driver.snapshot()
-            driver.preflight(candidate)
+            candidate = require_current_admission(None, driver, effect=lambda: driver.snapshot())
+            require_current_admission(None, driver, effect=lambda: driver.preflight(candidate))
             value = enroll(store,config,candidate)
         elif args.command == 'tick':
             value = tick(store,config,driver)
@@ -84,7 +85,7 @@ def main(argv=None):
                     'first-draft requires an unbound first-draft host configuration')
             tier = config.get('risk_tier')
             require(tier in {1, 2, 3, 'Tier 1', 'Tier 2', 'Tier 3'}, 'A reviewed first-draft risk tier is required')
-            contract = driver.verified_contract_text()
+            contract = require_current_admission(None, driver, effect=lambda: driver.verified_contract_text())
             validate_first_draft_body_inputs(
                 contract, risk_tier=tier,
                 worker_model=config['models']['worker'],
@@ -103,7 +104,10 @@ def main(argv=None):
                 git_controls = reserved_state.get('first_draft_git_controls')
                 require(isinstance(git_controls, dict),
                         'Reserved first draft has no durable Git-control baseline')
-                driver.require_first_draft_git_controls(git_controls)
+                inflight = reserved_state.get('inflight')
+                if isinstance(inflight, dict) and reserved_state.get('first_draft_worker_receipt') is not None:
+                    require_current_admission((getattr(driver, 'standards_evidence', None), inflight['id'], 'worker'))
+                require_current_admission(None, driver, effect=lambda: driver.require_first_draft_git_controls(git_controls))
                 prior = reserved_state.get('first_draft_publication')
                 prior_receipt = reserved_state.get('first_draft_worker_receipt')
                 prior_plan = reserved_state.get('first_draft_publication_plan')
@@ -111,43 +115,45 @@ def main(argv=None):
                 if isinstance(inflight, dict):
                     writer_reservation_id = inflight.get('id')
                     if prior_receipt is not None:
-                        writer_codex_run_id = driver.codex_run_id(writer_reservation_id)
+                        writer_codex_run_id = require_current_admission(None, driver, effect=lambda: driver.codex_run_id(writer_reservation_id))
             else:
-                git_controls = driver.first_draft_git_controls()
+                git_controls = require_current_admission(None, driver, effect=lambda: driver.first_draft_git_controls())
                 prior_receipt = None
                 prior_plan = None
-            provider_base = driver.provider_base()
+            provider_base = require_current_admission(None, driver, effect=lambda: driver.provider_base())
             require(prior is None or prior.get('base') == provider_base,
                     'Provider base moved after the recorded first-draft publication')
-            local_base = driver.git(driver.worker, 'rev-parse', config['base_branch'])
+            local_base = require_current_admission(None, driver, effect=lambda: driver.git(driver.worker, 'rev-parse', config['base_branch']))
             require(local_base == provider_base, 'Worker checkout base does not match the provider base snapshot')
             if prior is None and prior_receipt is None:
-                driver.require_clean_first_draft_checkout()
-                require(driver.git(driver.worker, 'symbolic-ref', '--short', 'HEAD')
+                require_current_admission(None, driver, effect=lambda: driver.require_clean_first_draft_checkout())
+                require(require_current_admission(None, driver, effect=lambda: driver.git(driver.worker, 'symbolic-ref', '--short', 'HEAD'))
                         == config['head_branch'],
                         'First-draft worker checkout is not on the configured head branch')
-                require(driver.git(driver.worker, 'rev-parse', 'HEAD') == provider_base,
+                require(require_current_admission(None, driver, effect=lambda: driver.git(driver.worker, 'rev-parse', 'HEAD')) == provider_base,
                         'First-draft worker HEAD does not equal the provider base')
-            driver.bind_reviewed_policy({'base': provider_base})
+            require_current_admission(None, driver, effect=lambda: driver.bind_reviewed_policy({'base': provider_base}))
+            standards_evidence = getattr(driver, 'standards_evidence', lambda *_: {})
             def worker(run_id=None):
                 nonlocal writer_reservation_id, writer_codex_run_id
                 writer_reservation_id = run_id
-                receipt = driver.first_draft_worker(
-                    run_id=run_id, expected_git_controls=git_controls)
-                writer_codex_run_id = driver.codex_run_id(run_id)
+                receipt = require_current_admission(None, driver, effect=lambda: driver.first_draft_worker(
+                    run_id=run_id, expected_git_controls=git_controls))
+                writer_codex_run_id = require_current_admission(None, driver, effect=lambda: driver.codex_run_id(run_id))
                 return receipt
             def git_guard():
-                driver.require_first_draft_git_controls(git_controls)
+                require_current_admission(None, driver, effect=lambda: driver.require_first_draft_git_controls(git_controls))
             def provenance_check(base, head):
                 require(writer_reservation_id is not None,
                         'First-draft provenance has no reserved controller run id')
-                driver.register_commit_run_log(writer_reservation_id, head)
-                return driver.validate_local_provenance(
+                require_current_admission(None, driver, effect=lambda: driver.register_commit_run_log(writer_reservation_id, head))
+                return require_current_admission(None, driver, effect=lambda: driver.validate_local_provenance(
                     base, head,
-                    observation=driver.collect_default_branch_observation())
+                    observation=require_current_admission(None, driver, effect=lambda: driver.collect_default_branch_observation())))
             class GitAdapter:
+                admission_driver = driver
                 def run(self, *git_args):
-                    return driver.git(driver.worker, *git_args)
+                    return require_current_admission(None, driver, effect=lambda: driver.git(driver.worker, *git_args))
             def publisher(receipt):
                 require(writer_reservation_id is not None,
                         'First-draft publisher has no reserved controller run id')
@@ -157,36 +163,38 @@ def main(argv=None):
                     worker_model=config['models']['worker'],
                     reasoning_effort=(config.get('reasoning_effort') or {}).get('worker', 'default'),
                     branch=config['head_branch'], tested_tree=receipt['tested_tree'])
-                git_guard()
-                current_provider_base = driver.provider_base()
+                require_current_admission(None, driver, effect=lambda: git_guard())
+                current_provider_base = require_current_admission(None, driver, effect=lambda: driver.provider_base())
                 require(current_provider_base == provider_base, 'Provider base branch moved during first-draft execution')
-                return publish_codex_tested_tree(driver.worker, provider_base,
+                return require_current_admission(None, driver, effect=lambda: publish_codex_tested_tree(driver.worker, provider_base,
                     config['head_branch'], receipt, body=body, commit_message=args.title,
                     codex_run_id=writer_codex_run_id,
                     git=GitAdapter(), allowed_paths=config['allowed_paths'],
                     mapping_path=Path(config['state_dir']) / 'publication-deny.json',
                     title=args.title, git_guard=git_guard,
+                    **standards_evidence(writer_reservation_id, 'worker'),
                     publication_plan=prior_plan,
                     provenance_check=provenance_check,
                     prepare_plan=lambda plan:
                         record_first_draft_publication_plan(store, config, plan),
                     prepare_publication=lambda publication:
-                        record_first_draft_publication(store, config, publication))
+                        record_first_draft_publication(store, config, publication)))
             def republisher(publication):
-                return republish_prepared_tree(driver.worker, publication,
+                return require_current_admission(None, driver, effect=lambda: republish_prepared_tree(driver.worker, publication,
                     git=GitAdapter(),
                     mapping_path=Path(config['state_dir']) / 'publication-deny.json',
-                    git_guard=git_guard)
+                    git_guard=git_guard))
             def observe(publication):
                 require(publication['title'] == args.title,
                         'Retry title does not match the durably recorded first-draft publication')
-                git_guard()
-                created = driver.create_draft_pr(title=publication['title'], body=publication['body'],
-                    head=config['head_branch'], base=config['base_branch'])
-                return driver.observe_created_pr(created, body=publication['body'], risk_tier=tier)
-            value = run_first_draft(store, config, worker=worker, publisher=publisher,
+                require_current_admission(None, driver, effect=lambda: git_guard())
+                created = require_current_admission(None, driver, effect=lambda: driver.create_draft_pr(title=publication['title'], body=publication['body'],
+                    head=config['head_branch'], base=config['base_branch']))
+                return require_current_admission(None, driver, effect=lambda: driver.observe_created_pr(created, body=publication['body'], risk_tier=tier))
+            value = require_current_admission(None, driver, effect=lambda: run_first_draft(store, config, worker=worker, publisher=publisher,
                                     republisher=republisher, observe_pr=observe,
-                                    git_controls=git_controls)
+                                    git_controls=git_controls,
+                                    standards_evidence=standards_evidence))
         elif args.command == 'pause':
             value = pause(store,config['key'],args.reason)
         else:
@@ -201,11 +209,11 @@ def main(argv=None):
                 git_controls = first_state.get('first_draft_git_controls')
                 require(isinstance(git_controls, dict),
                         'Reserved first draft has no durable Git-control baseline')
-                driver.require_first_draft_git_controls(git_controls)
+                require_current_admission(None, driver, effect=lambda: driver.require_first_draft_git_controls(git_controls))
                 publication = first_state.get('first_draft_publication')
                 expected_body = publication.get('body_sha256') if isinstance(publication, dict) else None
-                reconciled = driver.reconcile_created_pr(
-                    expected_body_sha256=expected_body, publication=publication)
+                reconciled = require_current_admission(None, driver, effect=lambda: driver.reconcile_created_pr(
+                    expected_body_sha256=expected_body, publication=publication))
                 if reconciled is None:
                     value = resume_first_draft(store, config, args.reconciled_run)
                 elif isinstance(reconciled, str):
@@ -218,8 +226,8 @@ def main(argv=None):
                     value = complete_first_draft(store, config, reconciled,
                                                  reconciled_run=args.reconciled_run)
             else:
-                candidate = driver.snapshot()
-                driver.preflight(candidate)
+                candidate = require_current_admission(None, driver, effect=lambda: driver.snapshot())
+                require_current_admission(None, driver, effect=lambda: driver.preflight(candidate))
                 disposition = read_bounded_json(
                     args.disposition, maximum=DISPOSITION_INPUT_MAXIMUM,
                     expected_type=dict) if args.disposition else None
@@ -240,4 +248,4 @@ def main(argv=None):
 
 
 if __name__ == '__main__':
-    raise SystemExit(main())
+    raise SystemExit(require_current_admission(None, None, effect=lambda: main()))

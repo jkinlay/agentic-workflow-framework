@@ -11,6 +11,7 @@ import subprocess
 import uuid
 
 from . import ValidationError
+from .coding_standards_host import AdmissionDriver, require_current_admission
 from .canonical import (canonical, candidate_id, fingerprint, fresh, loads,
                         reject_git_sha_candidate_ids, sha256, timestamp, unique)
 from .closeout import git
@@ -21,6 +22,171 @@ from .review_policy import (blocking_findings, check_tier_declaration, closure_m
                             tier1_specialist_domains, validate_findings)
 from .review_tiers import classify
 from . import provenance
+
+
+def _enrolled_standards(context):
+    if context is None:
+        return False
+    from .coding_standards import AcceptedState
+    if (not isinstance(context, dict)
+            or getattr(context.get('policy'), 'accepted_state', None) is not AcceptedState.ENABLED):
+        return False
+    if context.get('snapshot') is None:
+        raise ValidationError('CODING_STANDARDS_SNAPSHOT_MISSING')
+    from .coding_standards_policy import AcceptedStandardsPolicy
+    return isinstance(context['policy'], AcceptedStandardsPolicy)
+
+
+def final_gate_standards_context(config, root, context=None):
+    """Observe enrollment independently; caller context only supplies evidence."""
+    from .coding_standards_host import (StandardsHost, observe_admission,
+                                        require_observation)
+    enabled, observation = observe_admission(None, root, config)
+    if not enabled:
+        return context
+    if not _enrolled_standards(context):
+        raise ValidationError('CODING_STANDARDS_EVIDENCE_MISSING')
+    driver_ref = context.get('_admission_driver')
+    driver = driver_ref() if callable(driver_ref) else None
+    host = None
+    if type(driver) is StandardsHost:
+        host = driver
+    elif type(driver) is AdmissionDriver:
+        host = (driver.config.get(driver.registration_key)
+                if driver.registration_key is not None else driver.host)
+    if type(host) is not StandardsHost:
+        raise ValidationError('CODING_STANDARDS_HOST_UNAVAILABLE')
+    # Evidence cannot select a different repository/root or an older accepted
+    # snapshot. Reuse the live host observation and accepted-byte resolver.
+    observe_admission(host, root, config)
+    from .coding_standards_policy import resolve_policy
+    if resolve_policy(root, config, previously_enabled=True) != context['policy']:
+        raise ValidationError('CODING_STANDARDS_POLICY_CHANGED')
+
+    def revalidate():
+        require_observation(observation, None, root, config, previously_enabled=True)
+        observe_admission(host, root, config, previously_enabled=True)
+        require_current_admission(context)
+
+    revalidate()
+    return dict(context, _revalidate_admission=revalidate)
+
+
+def validate_standards_review(context, *, role, binding, run_id, paths, findings=()):
+    """Check supplied standards evidence only for an enrolled snapshot.
+
+    This dormant seam neither resolves policy nor authenticates delivery. The
+    host supplies the slice-2 accepted policy, snapshot, explicit limits and
+    lint enrollment (commands and dependency digests), plus read/report sidecars
+    indexed by run ID. No live catalog or adapter is enrolled here. Limits must
+    fit the existing record ceilings; this function approves no owner choice.
+    Deviations retain existing finding authority and never create a boundary.
+    """
+    from .coding_standards_host import AdmissionDriver, require_current_admission
+    require_current_admission(context)
+    if not _enrolled_standards(context):
+        return
+    valid = False
+    try:
+        _standards_review(context, role, binding, run_id, paths, findings)
+        valid = True
+    except (ValidationError, KeyError, TypeError, ValueError, AttributeError,
+            UnicodeError, RecursionError):
+        pass
+    if not valid:
+        # Do not expose owner standards text, parser errors or rejected paths.
+        raise ValidationError('CODING_STANDARDS_REVIEW_INVALID')
+
+
+def _standards_review(context, role, binding, run_id, paths, findings):
+    from .canonical import load_yaml
+    from .coding_standards import Admission, inspect_blob
+    from .coding_standards_schema import MAX_RECORD_BYTES, validate_document
+    from .safeio import relative_parts
+
+    def require(condition):
+        if not condition:
+            raise ValidationError('CODING_STANDARDS_REVIEW_INVALID')
+
+    policy, snapshot = context['policy'], context['snapshot']
+    require(policy.admission is Admission.REQUIRE_ACCEPTED)
+    validate_document('coding-standards-snapshot', snapshot)
+    standard = inspect_blob(policy.standard.path, '100644', policy.standard.raw)
+    require(standard == policy.standard)
+    for key in ('default_branch_ref', 'default_branch_commit', 'config_sha256',
+                'workflow_sha256', 'policy_sha256', 'project_instructions_sha256', 'blob_oid'):
+        require(snapshot[key] == getattr(policy, key))
+    for key in ('path', 'content_sha256', 'byte_count', 'word_count'):
+        require(snapshot[key] == getattr(standard, key))
+    for field in ('config', 'workflow', 'project_instructions'):
+        raw, digest = getattr(policy, field + '_raw'), getattr(policy, field + '_sha256')
+        require((raw is None and digest is None and field == 'project_instructions')
+                or (type(raw) is bytes and sha256(raw) == digest))
+    accepted = load_yaml(policy.config_raw)
+    require(policy.policy_sha256 == fingerprint('policy', {
+        'config': accepted, 'workflow': load_yaml(policy.workflow_raw)}))
+    require(snapshot['project_id'] == binding['project_id'] == accepted['project']['id'])
+    require(snapshot['repository_id'] == binding['repository_id'] == accepted['github']['repository_id'])
+    require(snapshot['policy_sha256'] == binding['policy_hash'])
+    limits = context['limits']
+    for key, ceiling in (('max_bytes', 32768), ('max_words', 4000), ('max_path_chars', 512)):
+        require(type(limits[key]) is int and 1 <= limits[key] <= ceiling)
+    require(standard.byte_count <= limits['max_bytes'] and standard.word_count <= limits['max_words'])
+    require(len(standard.path) <= limits['max_path_chars'])
+    require(isinstance(paths, (list, tuple, set)) and len(paths) == len(set(paths)))
+    for path in paths:
+        require(bool(relative_parts(path)) and len(path) <= limits['max_path_chars'])
+
+    enrollment = context['lint_enrollment']
+    require(isinstance(enrollment, dict) and set(enrollment) == {'commands', 'dependencies'})
+    require(len(canonical(enrollment)) <= MAX_RECORD_BYTES)
+    require(fingerprint('coding-standards-lint', enrollment) == snapshot['lint_declarations_sha256'])
+    require(isinstance(enrollment['dependencies'], dict))
+    for path, digest in enrollment['dependencies'].items():
+        require(bool(relative_parts(path)) and len(path) <= limits['max_path_chars'])
+        require(isinstance(digest, str) and re.fullmatch('[0-9a-f]{64}', digest) is not None)
+    require(isinstance(enrollment['commands'], list) and len(enrollment['commands']) <= 32)
+    commands = {}
+    for command in enrollment['commands']:
+        require(isinstance(command, dict) and set(command) == {
+            'command_index', 'command_sha256', 'covered_paths'})
+        index = command['command_index']
+        require(type(index) is int and 0 <= index <= 255 and index not in commands)
+        require(index < len(accepted['validation']['commands']))
+        require(command['command_sha256'] == sha256(accepted['validation']['commands'][index].encode('utf-8')))
+        covered = command['covered_paths']
+        require(isinstance(covered, list) and len(covered) <= 4096 and len(covered) == len(set(covered)))
+        for path in covered:
+            require(bool(relative_parts(path)) and len(path) <= limits['max_path_chars'])
+        commands[index] = command
+
+    record = context['records'][run_id]
+    read, report = record['read'], record['report']
+    validate_document('coding-standards-read', read)
+    validate_document('coding-standards-report', report)
+    require(role in ('worker', 'amendment', 'critic', 'specialist'))
+    phase = 'BEFORE_WRITE' if role in ('worker', 'amendment') else 'BEFORE_REVIEW'
+    require(read['role'] == role and read['phase'] == report['read_phase'] == phase)
+    require(read['run_id'] == run_id and read['binding'] == binding)
+    require(timestamp(read['delivered_at']) <= timestamp(read['acknowledged_at'])
+            <= timestamp(read['created_at']))
+    require(read['snapshot_sha256'] == report['snapshot_sha256'] == fingerprint('coding-standards', snapshot))
+    require(read['read_content_sha256'] == report['read_content_sha256'] == sha256(standard.raw))
+    require('urn:awf:coding-standards-read:' + sha256(canonical(read)) in report['read_evidence'])
+    require(report['status'] != 'UNVERIFIED' and set(report['assessed_paths']) == set(paths))
+    require(report['status'] != 'NOT_APPLICABLE' or not paths)
+    finding_ids = {finding['id'] for finding in findings}
+    for deviation in report['deviations']:
+        require(deviation['path'] in paths)
+        require(deviation['finding_id'] is None or deviation['finding_id'] in finding_ids)
+    lint = {item['command_index']: item for item in report['lint']}
+    require(len(lint) == len(report['lint']) and set(lint) == set(commands))
+    for index, command in commands.items():
+        item = lint[index]
+        expected = set(command['covered_paths']) & set(paths)
+        require(item['command_sha256'] == command['command_sha256'])
+        require(set(item['covered_paths']) == expected)
+        require(item['status'] == 'PASS' or (not expected and item['status'] == 'NOT_APPLICABLE'))
 
 
 def validate_batch_candidate(generation, candidate, config):
@@ -58,9 +224,9 @@ def evaluate_batch_final_gate(config, workflow, bundle, contracts, now, *,
     """
     from .merge_train import _registered_observation, _require
     validate_batch_candidate(generation, bundle["candidate"], config)
-    final_gate = evaluate(config, workflow, bundle, contracts, now,
+    final_gate = require_current_admission(None, None, effect=lambda: evaluate(config, workflow, bundle, contracts, now,
                           posting_collector_registry=posting_collector_registry,
-                          repository=repository)
+                          repository=repository))
     _require(final_gate["conclusion"] == "READY_FOR_OWNER_AUTHORIZATION",
              "Batch requires a passing normal final gate")
     _require(all(check.get("tested_commit_sha") == bundle["candidate"]["head_sha"]
@@ -263,8 +429,8 @@ def candidate_workflow_blob_sha(repository, integration_tree_sha, workflow_path)
         return None
     try:
         safe_path(workflow_path)
-        raw = git(repository, "ls-tree", "-z", "--full-tree",
-                  integration_tree_sha, "--", workflow_path, binary=True)
+        raw = require_current_admission(None, AdmissionDriver(repository, {}), effect=lambda: git(repository, "ls-tree", "-z", "--full-tree",
+                  integration_tree_sha, "--", workflow_path, binary=True))
     except (OSError, TypeError, UnicodeError, ValueError, ValidationError):
         return None
     records = raw.split(b"\0")
@@ -719,7 +885,7 @@ def cap_disposition_record_id(record):
 
 
 def evaluate(config, workflow, bundle, contracts, now, *, posting_collector_registry=None,
-             repository=None, accepted_policy_root=None):
+             repository=None, accepted_policy_root=None, standards_context=None):
     # Production intentionally has no built-in collector registration.  Only a
     # runtime adapter may pass a registry.  Configuration and environment data
     # can narrow that registry but can never create membership.
@@ -728,6 +894,7 @@ def evaluate(config, workflow, bundle, contracts, now, *, posting_collector_regi
     # observation in provenance. Never substitute the installed library root
     # (the later commit-provenance fallback) for owner identity.
     round_policy_root = accepted_policy_root or repository
+    standards_context = final_gate_standards_context(config, round_policy_root, standards_context)
     validate_config(config, workflow, contracts, accepted_policy_root=accepted_policy_root)
     from .authorization import (_authorization_owner_policy, _retained_authorization_policy,
                                 _recheck_authorization_policy)
@@ -858,6 +1025,12 @@ def evaluate(config, workflow, bundle, contracts, now, *, posting_collector_regi
         safe_path(path)
     if set(worker["files_changed"]) != file_paths:
         raise ValidationError("Worker changed-file manifest does not match PR")
+    standards_records = [('worker', worker), ('critic', critic)] + [
+        ('specialist', item) for item in bundle['specialists']]
+    for role, record in standards_records:
+        require_current_admission(standards_context, None, effect=lambda: validate_standards_review(standards_context, role=role, binding=binding,
+                                 run_id=record['run_id'], paths=file_paths,
+                                 findings=record.get('findings', ())))
     tier = check_tier_declaration(config, contract, file_paths)
     classification = classify(config, file_paths,
                               risk_flags=[key for key, value in contract.get("risk_flags", {}).items() if value])
@@ -1413,8 +1586,8 @@ def evaluate(config, workflow, bundle, contracts, now, *, posting_collector_regi
         if not check:
             ci_ok = False
             continue
-        candidate_blob_sha = (candidate_workflow_blob_sha(
-            repository, candidate["integration_tree_sha"], required.get("workflow_path"))
+        candidate_blob_sha = (require_current_admission(standards_context, effect=lambda: candidate_workflow_blob_sha(
+            repository, candidate["integration_tree_sha"], required.get("workflow_path")))
             if "workflow_blob_sha" in required else None)
         if not ci_workflow_provenance_matches(required, check, candidate_blob_sha):
             ci_ok = False
@@ -1489,6 +1662,12 @@ def evaluate(config, workflow, bundle, contracts, now, *, posting_collector_regi
         inputs["verdict_posting"].append("owner_review")
     refs = {name: ["urn:awf:input:" + key + ":" + fingerprint("gate-input", bundle[key]) for key in keys]
             for name, keys in inputs.items()}
+    if _enrolled_standards(standards_context):
+        refs['review_coverage'].append('urn:awf:input:coding_standards:' + fingerprint(
+            'gate-input', {key: standards_context[key] for key in
+                           ('snapshot', 'limits', 'lint_enrollment')} | {
+                'records': {record['run_id']: standards_context['records'][record['run_id']]
+                            for _, record in standards_records}}))
     if commit_provenance is not None:
         refs["provenance"].append(
             "urn:awf:input:commit_provenance:" + fingerprint("gate-input", commit_provenance))
