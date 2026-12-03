@@ -112,14 +112,12 @@ jobs:
 
   manifest-required:
     name: manifest-required
-    # sync-pull-request is a manual maintenance operation, skipped on PR/push.
-    # It is not validation evidence and cannot satisfy this required check.
-    needs: [manifest]
+    needs: [manifest, sync-pull-request]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Require the complete manifest matrix
+      - name: Require every event-applicable manifest job
         shell: python
         env:
           NEEDS_JSON: ${{ toJSON(needs) }}
@@ -129,15 +127,21 @@ jobs:
           import os
           import sys
 
-          expected_jobs = {"manifest"}
-          allowed_skips = set()
+          expected_jobs = {"manifest", "sync-pull-request"}
+          # Event exclusions and default-success dependents are checked against
+          # the workflow conditions by test_required_ci_aggregates.py.
+          allowed_skips = {
+              "pull_request": {"sync-pull-request"},
+              "push": {"sync-pull-request"},
+              "workflow_dispatch": {"manifest"},
+          }
           event = os.environ["EVENT_NAME"]
           needs = json.loads(os.environ["NEEDS_JSON"])
           print(f"event={event}")
           failed = set(needs) != expected_jobs
           for name, job in sorted(needs.items()):
               result = job.get("result")
-              allowed = event in {"push", "workflow_dispatch"} and name in allowed_skips and result == "skipped"
+              allowed = name in allowed_skips.get(event, set()) and result == "skipped"
               print(f"{name}: result={result} skip_allowed={allowed}")
               if result != "success" and not allowed:
                   failed = True
