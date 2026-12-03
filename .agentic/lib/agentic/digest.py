@@ -53,10 +53,17 @@ def render(state, *, audience="owner", gate=None, findings=(), validation=None, 
     state, gate = snapshot([state, gate])
     if gate and "references" in gate:
         candidate = gate.get("candidate", {})
-        if (not state.get("head_sha") or not state.get("tree_sha") or
-                candidate.get("head_sha") != state["head_sha"] or
-                candidate.get("head_tree_sha") != state["tree_sha"]):
-            raise ValidationError("Cited final gate differs from displayed candidate head/tree")
+        # Every displayed candidate component must come from this gate, even
+        # when its conclusion is NOT_READY. Repository is optional in the
+        # digest input, but an explicit identity must agree as well.
+        fields = {"head_sha": "head_sha", "tree_sha": "head_tree_sha",
+                  "base_sha": "target_base_sha", "pr_number": "pr_number"}
+        if "repository" in state:
+            fields["repository"] = "repository"
+        if (any(not state.get(field) or state[field] != candidate.get(bound)
+                for field, bound in fields.items()) or
+                not state.get("risk_tier") or state["risk_tier"] != gate.get("risk_tier")):
+            raise ValidationError("Cited final gate differs from displayed candidate")
     state = require_record_references("comment-digest-input", state, reference_reader)
     gate = require_record_references("final-gate", gate, reference_reader)
     header = (f"AWF {state['ticket']} | state {state['awf_state']} | PR {state.get('pr_number', '-')} | "
