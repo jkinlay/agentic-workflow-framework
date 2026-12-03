@@ -1153,6 +1153,29 @@
           "minItems": 0,
           "uniqueItems": true
         },
+        "baseline_owner_exclusions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "path",
+              "reason"
+            ],
+            "properties": {
+              "path": {
+                "type": "string",
+                "minLength": 1
+              },
+              "reason": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          },
+          "minItems": 0,
+          "uniqueItems": true
+        },
         "architecture_docs": {
           "type": "array",
           "items": {

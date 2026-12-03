@@ -18,7 +18,7 @@ import inspect
 import uuid
 from urllib.parse import quote
 
-from ..canonical import canonical, candidate_id, loads, sha256
+from ..canonical import canonical, candidate_id, loads, sha256, now_text
 from ..child_process import (CODEX_LOG_RUNNER_POLICY, GIT_RUNNER_POLICY,
                              HOST_PROVIDER_RUNNER_POLICY,
                              ChildProcessPolicyError, child_env,
@@ -1873,6 +1873,10 @@ class HostDriver:
             return None
 
     def _launch_agent(self, role, run, args, prompt, *, enrolled=True, first_draft_run=None):
+        if role == 'worker':
+            from ..baseline_review import worker_status
+            baseline = worker_status(getattr(self, 'baseline_gate', None), self.root, now_text())
+            require(baseline['status'] != 'BLOCKED', baseline['code'] + ': ' + baseline['next_action'])
         launch_directory = args[args.index('--cd') + 1] if '--cd' in args else self.root
         self._budget_launch = (list(args), launch_directory)
         admission, binding = self._agent_admission(role, run, enrolled=enrolled)

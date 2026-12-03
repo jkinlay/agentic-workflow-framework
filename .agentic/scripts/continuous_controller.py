@@ -364,7 +364,7 @@ def main(argv=None, default_root=ROOT):
 			raise ValidationError('Post-merge Jira enablement differs from reviewed configuration')
 		output = production_merge_observed(lifecycle_state=args.lifecycle_state, lifecycle_facts=load(args.lifecycle_facts), jira_progress={**progress, 'store': store, 'config': config, 'count_gate': count_gate, **calls})
 	else:
-		output = {'streams': store.snapshot(), 'execution_authority': False}
+		output = {'streams': store.snapshot(), 'baseline_review': store.baseline_status(), 'execution_authority': False}
 	print(json.dumps(output, indent=2))
 	return 0
 if __name__ == '__main__':

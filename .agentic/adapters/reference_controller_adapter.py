@@ -1586,6 +1586,18 @@ def _build(config):
 			return _invoke(runner, 'observe_overlap_sync_inventory', deepcopy(gate))
 		return production_overlap_sync_inventory(deepcopy(gate))
 
+	baseline_gate = None
+
+	def configure_baseline(gate):
+		nonlocal baseline_gate
+		from agentic.baseline_review import BaselineGate
+		_require(isinstance(gate, BaselineGate), 'BASELINE_REVIEW_REQUIRED: trusted baseline context required')
+		baseline_gate = gate
+
+	def verify_baseline_owner_source(source, expected):
+		# This is a host callback, never selected by candidate or ticket data.
+		return _invoke(runner, 'verify_baseline_owner_source', deepcopy(source), deepcopy(expected))
+
 	def dispatch_ticket(payload):
 		_validated_dispatch_payload(payload)
 		role = payload['role']
@@ -1593,6 +1605,10 @@ def _build(config):
 		expected_stage = 'implementation' if role == 'writer' else 'independent_review'
 		_require(payload['lifecycle_stage'] == expected_stage, 'Dispatch role differs from authenticated lifecycle stage')
 		worktree = _worktree(worktree_root, payload.get('worktree'))
+		if role == 'writer':
+			from agentic.baseline_review import worker_status
+			baseline = worker_status(baseline_gate, worktree, _clock_text(clock))
+			_require(baseline['status'] != 'BLOCKED', baseline['code'] + ': ' + baseline['next_action'])
 		_prepare_codex_home(isolated_home, windows_sandbox)
 		record_dir.mkdir(parents=True, exist_ok=True)
 		record_path = record_dir / (payload['dispatch_id'] + '.json')
@@ -2624,6 +2640,8 @@ def _build(config):
 		return isinstance(url, str) and re.fullmatch(re.escape('https://github.com/' + github['repository'] + '/pull/') + r'[1-9][0-9]*', url) is not None
 
 	dispatch_ticket.configure_budgeting = configure_budgeting
+	dispatch_ticket.configure_baseline = configure_baseline
+	dispatch_ticket.verify_baseline_owner_source = verify_baseline_owner_source
 	# Preserve the legacy default-OFF factory interface. Reporting transport
 	# bindings opt into these additional executable ports; operating mode alone
 	# cannot register them. Missing providers are refused by production.

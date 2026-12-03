@@ -1705,6 +1705,11 @@ class ContinuousControllerStore:
 		with self.connection() as db:
 			return self._snapshot(db)
 
+	def baseline_status(self):
+		with self.connection() as db:
+			row = db.execute("SELECT value FROM controller_meta WHERE key='baseline_review_status'").fetchone()
+			return loads(row[0]) if row else None
+
 	def digest(self, now, *, calendar=None, owner_config=None, accepted_policy_root=None):
 		from .canonical import fingerprint
 		current = timestamp(now)
@@ -1727,7 +1732,12 @@ class ContinuousControllerStore:
 			if pending is not None:
 				body = loads(pending['payload_json'])
 				missing = [item for item in warnings if item not in body.get('owner_policy_warnings', [])]
-				if missing:
+				baseline_row = db.execute("SELECT value FROM controller_meta WHERE key='baseline_review_status'").fetchone()
+				baseline_status = loads(baseline_row[0]) if baseline_row else None
+				baseline_changed = baseline_status is not None and body.get('baseline_review') != baseline_status
+				if missing or baseline_changed:
+					if baseline_changed:
+						body['baseline_review'] = baseline_status
 					# Retain the old immutable delivery and issue a newly bound
 					# snapshot. Never rewrite a delivery already seen by a host.
 					prior_id = body.pop('delivery_id')
@@ -1768,6 +1778,9 @@ class ContinuousControllerStore:
 			kind = 'REGULAR' if regular_due else 'CHANGE'
 			from .canonical import fingerprint
 			body = {'schema_version': 3, 'observed_at': now, 'kind': kind, 'cadence_seconds': cadence, 'all_complete': all_complete, 'streams': streams, 'unresolved_dispatches': unresolved_dispatches, 'review_batching': reviews}
+			baseline = db.execute("SELECT value FROM controller_meta WHERE key='baseline_review_status'").fetchone()
+			if baseline is not None:
+				body['baseline_review'] = loads(baseline[0])
 			if warnings:
 				body['owner_policy_warnings'] = deepcopy(warnings)
 			delivery_id = fingerprint('controller-status-digest', {'revision': revision, **body})
@@ -1918,6 +1931,14 @@ class ContinuousControllerStore:
 			payload['begun_at'] = now
 			db.execute("UPDATE controller_dispatch SET status='IN_FLIGHT',payload_json=?,updated_at=? WHERE dispatch_id=?", (canonical(payload).decode(), now, dispatch_id))
 			return payload
+
+	def record_baseline_status(self, status):
+		encoded = canonical(status).decode()
+		with self.transaction() as db:
+			prior = db.execute("SELECT value FROM controller_meta WHERE key='baseline_review_status'").fetchone()
+			if prior is None or prior[0] != encoded:
+				db.execute("INSERT OR REPLACE INTO controller_meta VALUES('baseline_review_status',?)", (encoded,))
+				db.execute("UPDATE controller_meta SET value=CAST(value AS INTEGER)+1 WHERE key='revision'")
 
 	def record_dispatch_skill_selection(self, dispatch_id, record, now):
 		timestamp(now)
@@ -3836,7 +3857,7 @@ def production_review_batching_cycle(store, *, calendar, repository_root, config
 
 
 @policy_cycle
-def production_controller_cycle(store, *, controller_config, now, host_capacity=None, inventory_binding, repository_root, repository_head_sha, repository_tree_sha, observe_inventory, dispatch_ticket, observe_dispatch, deliver_status, publication_config=None, observe_publication=None, dispatch_role=None, cycle_id=None, overlap_allowance_requests=None, observe_overlap_allowance=None, observe_overlap_conflict=None, sync_writer=None, reconcile_overlap_sync=None, observe_dispatch_quiescence=None, observe_overlap_sync_inventory=None, observe_reservations=None, replan_request=None, observe_replan_trigger=None, controller_clock=None, observe_host_resources=None, verify_host_observation=None, planning_resource_producer_sha256=None, project_config_sha256=None, operating_config_sha256=None, planning_state_store=None, planning_config=None, planning_operating_snapshot=None, planning_provider=None, observe_planning_backlog=None, verify_planning_backlog=None, observe_planning_events=None, verify_planning_events=None, verify_planning_owner=None, configure_budgeting=None, budget_ledger_path=None, observe_owner_ready=None, observe_review_candidate=None, deliver_review_batch=None, observe_review_delivery=None, reporting_providers=None, configure_reporting=None, observe_reporting_sources=None, verify_reporting_sources=None, verify_reporting_link=None, configure_usage=None):
+def production_controller_cycle(store, *, controller_config, now, host_capacity=None, inventory_binding, repository_root, repository_head_sha, repository_tree_sha, observe_inventory, dispatch_ticket, observe_dispatch, deliver_status, publication_config=None, observe_publication=None, dispatch_role=None, cycle_id=None, overlap_allowance_requests=None, observe_overlap_allowance=None, observe_overlap_conflict=None, sync_writer=None, reconcile_overlap_sync=None, observe_dispatch_quiescence=None, observe_overlap_sync_inventory=None, observe_reservations=None, replan_request=None, observe_replan_trigger=None, controller_clock=None, observe_host_resources=None, verify_host_observation=None, planning_resource_producer_sha256=None, project_config_sha256=None, operating_config_sha256=None, planning_state_store=None, planning_config=None, planning_operating_snapshot=None, planning_provider=None, observe_planning_backlog=None, verify_planning_backlog=None, observe_planning_events=None, verify_planning_events=None, verify_planning_owner=None, configure_budgeting=None, budget_ledger_path=None, observe_owner_ready=None, observe_review_candidate=None, deliver_review_batch=None, observe_review_delivery=None, reporting_providers=None, configure_reporting=None, observe_reporting_sources=None, verify_reporting_sources=None, verify_reporting_link=None, configure_usage=None, baseline_gate=None):
 	# Validate before durable recovery or any provider observation. Only bools grant authority.
 	_require(isinstance(controller_config, dict), 'controller must be a mapping')
 	for key in ('dispatch_enabled', 'auto_dispatch', 'auto_request_critic', 'auto_resume_amendments'):
@@ -4085,6 +4106,16 @@ def production_controller_cycle(store, *, controller_config, now, host_capacity=
 				allowance_blocked_tickets.update(planned['binding']['tickets'])
 			reason = str(exc) if isinstance(exc, ValidationError) else type(exc).__name__
 			errors.append({'operation': 'overlap_allowance_inventory', 'state': 'BLOCKED', 'reason': reason})
+	from .baseline_review import BaselineGate
+	if baseline_gate is None:
+		baseline_gate = BaselineGate(policy_root, store.path.with_suffix('.baseline.json'),
+			verify_owner_source=getattr(dispatch_ticket, 'verify_baseline_owner_source', None))
+	store.baseline_gate = baseline_gate
+	from .baseline_review import worker_status
+	store.record_baseline_status(worker_status(baseline_gate, policy_root, now))
+	configure_baseline = getattr(dispatch_ticket, 'configure_baseline', None)
+	if callable(configure_baseline):
+		configure_baseline(baseline_gate)
 	# Preserve the boundary presented by the fresh inventory before policy refusals.
 	cancellation_boundary_ready = store.round_boundary_ready(tickets, observation['inventory_sha256'], owner_config=publication_config, accepted_policy_root=policy_root)
 	for index, item in enumerate(tickets):
@@ -4100,6 +4131,15 @@ def production_controller_cycle(store, *, controller_config, now, host_capacity=
 			tickets[index] = {**item, 'disposition': 'BLOCKED', 'reason': reason, 'next_action': 'Enable the reviewed controller switch after installation', 'resume_trigger': 'controller.' + disabled + ' is true'}
 			errors.append({'operation': 'dispatch_gate', 'ticket': item['ticket'], 'state': 'REFUSED', 'switch': 'controller.' + disabled, 'reason': reason})
 			continue
+		if stage != 'independent_review':
+			from .baseline_review import worker_status
+			baseline = worker_status(baseline_gate, policy_root, now)
+			store.record_baseline_status(baseline)
+			if baseline['status'] == 'BLOCKED':
+				reason = baseline['code'] + ': ' + baseline['reason']
+				tickets[index] = {**item, 'disposition': 'BLOCKED', 'reason': reason, 'next_action': baseline['next_action'], 'resume_trigger': 'authenticated baseline admission passes'}
+				errors.append({'operation': 'baseline_gate', 'ticket': item['ticket'], 'state': 'BLOCKED', 'code': baseline['code'], 'reason': reason})
+				continue
 		try:
 			_require(callable(observe_publication) and isinstance(publication_config, dict), 'PUBLICATION_UNOBSERVED: a reviewed publication observer and accepted configuration are required')
 			_require(str(publication_config.get('github', {}).get('repository_id')) == inventory_binding['repository_id'], 'Publication repository differs from the controller inventory binding')
@@ -4232,6 +4272,14 @@ def production_controller_cycle(store, *, controller_config, now, host_capacity=
 					store.cancel_pending_dispatch(dispatch_id, now, reason)
 					errors.append({'operation': 'dispatch', 'dispatch_id': dispatch_id, 'state': 'REFUSED', 'reason': reason})
 					continue
+				if payload.get('role', dispatch_role) != 'critic':
+					from .baseline_review import worker_status
+					baseline = worker_status(baseline_gate, policy_root, post_provider_time())
+					store.record_baseline_status(baseline)
+					if baseline['status'] == 'BLOCKED':
+						store.cancel_pending_dispatch(dispatch_id, now, baseline['code'] + ': ' + baseline['reason'])
+						errors.append({'operation': 'baseline_gate', 'dispatch_id': dispatch_id, 'state': 'BLOCKED', 'code': baseline['code'], 'reason': baseline['reason']})
+						continue
 				payload = store.begin_dispatch(dispatch_id, now, owner_config=publication_config, accepted_policy_root=policy_root)
 				role = payload.get('role')
 				lifecycle_stage = payload.get('lifecycle_stage')
@@ -4503,7 +4551,7 @@ def production_controller_cycle(store, *, controller_config, now, host_capacity=
 					before_send=lambda: _readmit_reporting(operating_root, report_binding, report_policy)))
 			except Exception as exc:
 				errors.append({'operation': 'reporting_delivery', 'state': 'UNAVAILABLE', 'reason': type(exc).__name__})
-		return {'schema_version': 3, 'observed_at': now, 'streams': streams, 'dispatch_receipts': dispatches, 'status_delivery': delivery, 'publication_readiness': publication_reports, 'overlap_allowances': allowance_audit, 'operating_calendar': calendar, 'reporting': reporting, 'review_batching': review_batching, 'errors': errors, 'execution_authority': False}
+		return {'schema_version': 3, 'observed_at': now, 'streams': streams, 'dispatch_receipts': dispatches, 'status_delivery': delivery, 'baseline_review': store.baseline_status(), 'publication_readiness': publication_reports, 'overlap_allowances': allowance_audit, 'operating_calendar': calendar, 'reporting': reporting, 'review_batching': review_batching, 'errors': errors, 'execution_authority': False}
 	finally:
 		finish_periodic_observations()
 

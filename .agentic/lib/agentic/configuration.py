@@ -242,6 +242,11 @@ def inspect_config(config, workflow, contracts, project_instructions=None, proje
                 '$.critic.blocking_severities', 'BLOCKER and MAJOR must always block')
         require(set(PROTECTED_PATHS).issubset(config['scope']['protected_paths']),
                 '$.scope.protected_paths', 'baseline protected paths cannot be removed')
+        from .baseline_review import validate_exclusions
+        try:
+            validate_exclusions(config)
+        except ValidationError as exc:
+            problems.append(issue('$.scope.baseline_owner_exclusions', str(exc)))
         jira = config['jira']
         enabled = jira.get('enabled', True)
         if not enabled:

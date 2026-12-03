@@ -1,0 +1,55 @@
+{
+  "format": "awf-baseline-1",
+  "repository": {
+    "project_id": "1388f667-e5ca-5793-a8f6-e5ebfbcc28bf",
+    "repository_id": 101,
+    "repository": "example/project",
+    "host": "https://github.com",
+    "default_branch": "main"
+  },
+  "commit": "1111111111111111111111111111111111111111",
+  "tree": "2222222222222222222222222222222222222222",
+  "created_at": "2026-09-09T12:00:00Z",
+  "execution_authority": false,
+  "inventory": [
+    {
+      "path": "src/app.py",
+      "mode": "100644",
+      "object_sha": "3333333333333333333333333333333333333333"
+    }
+  ],
+  "kind": "baseline-review",
+  "coverage": [
+    {
+      "path": "src/app.py",
+      "status": "reviewed",
+      "category": null,
+      "reason": ""
+    }
+  ],
+  "reconciliation": {
+    "inventory_count": 1,
+    "reviewed_count": 1,
+    "excluded_count": 0
+  },
+  "findings": [
+    {
+      "id": "BASE-1",
+      "file": "src/app.py",
+      "line": 1,
+      "severity": "MAJOR",
+      "basis": {
+        "criterion_id": "AC2"
+      },
+      "text": "Synthetic missing input validation"
+    }
+  ],
+  "dispositions": [
+    {
+      "finding_id": "BASE-1",
+      "decision": "ticket",
+      "notes": "Owner to authorize a remediation ticket separately"
+    }
+  ],
+  "record_sha256": "3f1444ea7db03452acdca4d5bcea284ce46ffc85c3356d7d33a8c70efb7bd428"
+}

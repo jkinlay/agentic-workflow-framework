@@ -328,6 +328,7 @@
       "scripts/bootstrap_project.py"
     ],
     "generated_paths": [],
+    "baseline_owner_exclusions": [],
     "architecture_docs": [],
     "product_docs": []
   },

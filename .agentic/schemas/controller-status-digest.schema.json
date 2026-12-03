@@ -482,6 +482,65 @@
       "minItems": 1,
       "uniqueItems": true
     },
+    "baseline_review": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "status",
+        "code",
+        "reason",
+        "next_action"
+      ],
+      "properties": {
+        "status": {
+          "enum": [
+            "BLOCKED",
+            "ACCEPTED",
+            "WAIVED",
+            "NOT_REQUIRED"
+          ]
+        },
+        "code": {
+          "type": "string",
+          "minLength": 1
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 0
+        },
+        "next_action": {
+          "type": "string",
+          "minLength": 1
+        },
+        "record_sha256": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "commit": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$"
+        },
+        "owner": {
+          "oneOf": [
+            {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "recorded_at": {
+          "type": "string",
+          "minLength": 1,
+          "format": "date-time"
+        }
+      }
+    },
     "owner_policy_warnings": {
       "type": "array",
       "items": {

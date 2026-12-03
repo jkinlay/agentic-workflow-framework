@@ -76,6 +76,27 @@ def uid(name):
     return str(uuid.uuid5(uuid.NAMESPACE_URL, "https://example.invalid/awf/" + name))
 
 
+def baseline_examples():
+    """Synthetic records demonstrate seals, never observed owner acceptance."""
+    from agentic.baseline_review import seal
+    common = {'format': 'awf-baseline-1', 'repository': {
+        'project_id': uid('baseline-project'), 'repository_id': 101,
+        'repository': 'example/project', 'host': 'https://github.com', 'default_branch': 'main'},
+        'commit': '1' * 40, 'tree': '2' * 40, 'created_at': NOW, 'execution_authority': False,
+        'inventory': [{'path': 'src/app.py', 'mode': '100644', 'object_sha': '3' * 40}]}
+    review = seal({**common, 'kind': 'baseline-review',
+        'coverage': [{'path': 'src/app.py', 'status': 'reviewed', 'category': None, 'reason': ''}],
+        'reconciliation': {'inventory_count': 1, 'reviewed_count': 1, 'excluded_count': 0},
+        'findings': [{'id': 'BASE-1', 'file': 'src/app.py', 'line': 1, 'severity': 'MAJOR',
+                      'basis': {'criterion_id': 'AC2'}, 'text': 'Synthetic missing input validation'}],
+        'dispositions': [{'finding_id': 'BASE-1', 'decision': 'ticket',
+                          'notes': 'Owner to authorize a remediation ticket separately'}]})
+    waiver = seal({**common, 'kind': 'baseline-waiver', 'reason': 'Synthetic owner waiver example'})
+    empty = seal({**common, 'kind': 'no-baseline-required', 'inventory': [], 'coverage': [],
+                  'reconciliation': {'inventory_count': 0, 'reviewed_count': 0, 'excluded_count': 0}})
+    return {'baseline-review': review, 'baseline-waiver': waiver, 'no-baseline-required': empty}
+
+
 def write(path, value):
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(value, indent=2, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n")
@@ -280,7 +301,7 @@ def config(example=True, routing_policy=None, *, fresh_defaults=False):
         "validation": {"commands": ["python -m unittest discover -s tests" if example else "CHANGE_ME_TEST_COMMAND"], "ci_candidate_policy": "synthetic_merge_required", "require_candidate_bound_ci_evidence": True,
             "required_ci_checks": [{"name": "unit-tests", "app_id": 42, "workflow_path": ".github/workflows/test.yml", "workflow_sha": "a" * 40, "min_tests_executed": 1, "verifies_history": False}] if example else [],
             "max_evidence_age_seconds": 1800, "test_timeout_seconds": 1800},
-        "scope": {"protected_paths": PROTECTED_PATHS, "generated_paths": [], "architecture_docs": [], "product_docs": []},
+        "scope": {"protected_paths": PROTECTED_PATHS, "generated_paths": [], "baseline_owner_exclusions": [], "architecture_docs": [], "product_docs": []},
         "critic": {"required": True, "independent_context": True, "blocking_severities": ["BLOCKER", "MAJOR"],
             "require_re_review_after_any_head_change": True, "require_re_review_after_any_target_base_change": True, "require_full_final_review": True},
         "specialist_reviews": domains,
@@ -709,6 +730,8 @@ def generate(output_root, source_root=ROOT):
     write(output_root / '.agentic/examples/specification-review.json', specification_review_example(
         specification_path.read_bytes(), mechanical, policy_path.read_bytes(),
         (source_root / '.agentic/docs/53-SPECIFICATION-REVIEW.md').read_bytes()))
+    for name, record in baseline_examples().items():
+        write(output_root / '.agentic/examples' / (name + '.json'), record)
     for name, schema in schemas.items():
         # Dedicated configuration and operating surfaces own these forms;
         # generic UNFILLED sampling cannot populate their open objects.

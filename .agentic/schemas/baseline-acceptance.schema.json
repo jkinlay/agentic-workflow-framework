@@ -1,0 +1,69 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "record",
+    "owner_source"
+  ],
+  "properties": {
+    "record": {
+      "oneOf": [
+        {
+          "$ref": "urn:awf:1.2:baseline-review"
+        },
+        {
+          "$ref": "urn:awf:1.2:baseline-waiver"
+        },
+        {
+          "$ref": "urn:awf:1.2:no-baseline-required"
+        }
+      ]
+    },
+    "owner_source": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "actor_id",
+            "source_id",
+            "created_at",
+            "updated_at",
+            "raw_body"
+          ],
+          "properties": {
+            "actor_id": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            },
+            "source_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "created_at": {
+              "type": "string",
+              "minLength": 1,
+              "format": "date-time"
+            },
+            "updated_at": {
+              "type": "string",
+              "minLength": 1,
+              "format": "date-time"
+            },
+            "raw_body": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:awf:1.2:baseline-acceptance",
+  "title": "Agentic Workflow 1.2 \u2014 baseline-acceptance"
+}

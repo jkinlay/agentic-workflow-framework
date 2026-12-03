@@ -92,6 +92,35 @@ def reference_schemas():
     return {"reference-record": record, "acceptance-decision": decision}
 
 
+def baseline_schemas():
+    """Whole-repository review and explicit alternatives; seals are semantic."""
+    repository = obj({'project_id': UUID, 'repository_id': integer(1),
+                      'repository': GIT_REPOSITORY, 'host': text(format='uri'), 'default_branch': text()})
+    files = arr(obj({'path': text(), 'mode': enum('100644', '100755', '120000', '160000'),
+                     'object_sha': OBJECT_ID}), uniqueItems=True)
+    coverage = arr(obj({'path': text(), 'status': enum('reviewed', 'excluded'),
+                        'category': nullable(enum('generated', 'vendored', 'binary', 'owner_excluded')),
+                        'reason': text(0)}), uniqueItems=True)
+    counts = obj({'inventory_count': integer(), 'reviewed_count': integer(), 'excluded_count': integer()})
+    common = {'format': const('awf-baseline-1'), 'repository': repository,
+              'commit': OBJECT_ID, 'tree': OBJECT_ID, 'created_at': TIME,
+              'inventory': files, 'record_sha256': DIGEST, 'execution_authority': FALSE}
+    review = obj({**common, 'kind': const('baseline-review'), 'coverage': coverage,
+                  'reconciliation': counts,
+                  'findings': arr(obj({'id': text(), 'file': text(), 'line': integer(1),
+                      'severity': enum('BLOCKER', 'MAJOR', 'MINOR', 'NIT'), 'basis': BASIS, 'text': text()})),
+                  'dispositions': arr(obj({'finding_id': text(), 'decision': enum('fix_first', 'ticket', 'accept_risk'),
+                                          'notes': text()}))})
+    return {'baseline-review': review,
+            'baseline-waiver': obj({**common, 'kind': const('baseline-waiver'), 'reason': text()}),
+            'no-baseline-required': obj({**common, 'kind': const('no-baseline-required'),
+                                        'coverage': coverage, 'reconciliation': counts}),
+            'baseline-acceptance': obj({'record': {'oneOf': [ref(name) for name in
+                ('baseline-review', 'baseline-waiver', 'no-baseline-required')]},
+                'owner_source': nullable(obj({'actor_id': integer(1), 'source_id': text(),
+                    'created_at': TIME, 'updated_at': TIME, 'raw_body': text()}))})}
+
+
 def enum(*values):
     return {"enum": list(values)}
 
@@ -937,6 +966,11 @@ def catalog(*, include_ticket_plan=True):
              "then": {"properties": {"streams": {"contains": {"properties": {"state": {"not": const("COMPLETE")}}}}}}}])
     controller_status_digest["required"].remove("unresolved_dispatches")
     controller_status_digest["required"].remove("review_batching")
+    controller_status_digest['properties']['baseline_review'] = obj({
+        'status': enum('BLOCKED', 'ACCEPTED', 'WAIVED', 'NOT_REQUIRED'), 'code': text(),
+        'reason': text(0), 'next_action': text(), 'record_sha256': DIGEST,
+        'commit': OBJECT_ID, 'owner': nullable(integer(1)), 'recorded_at': TIME},
+        required=['status', 'code', 'reason', 'next_action'])
     controller_status_digest['properties']['owner_policy_warnings'] = arr({'oneOf': [
         obj({'path': const('$.merge_gate.shared_owner_automation_actor_id'),
              'code': const('SHARED_OWNER_AUTOMATION_ACCOUNT'), 'message': text()}),
@@ -1363,6 +1397,7 @@ def catalog(*, include_ticket_plan=True):
             required=["name", "app_id", "workflow_path", "workflow_sha", "min_tests_executed"]), 0),
           "max_evidence_age_seconds": integer(1), "test_timeout_seconds": integer(1)}),
         "scope": obj({"protected_paths": arr(text(), 1, uniqueItems=True), "generated_paths": STRINGS,
+            "baseline_owner_exclusions": arr(obj({"path": text(), "reason": text()}), uniqueItems=True),
             "architecture_docs": STRINGS, "product_docs": STRINGS}),
         "critic": obj({"required": TRUE, "independent_context": TRUE, "blocking_severities": arr(enum("BLOCKER", "MAJOR", "MINOR", "NIT"), 2, uniqueItems=True),
             "require_re_review_after_any_head_change": TRUE, "require_re_review_after_any_target_base_change": TRUE,
@@ -1382,6 +1417,7 @@ def catalog(*, include_ticket_plan=True):
         "audit": obj({"store_must_be_outside_worktrees": TRUE, "retention_days": integer(1), "redact_secrets": TRUE}),
         "portfolio": obj({"read_only": TRUE, "cross_project_dispatch": FALSE})})
     jira = schemas["project-config"]["properties"]["jira"]
+    schemas['project-config']['properties']['scope']['required'].remove('baseline_owner_exclusions')
     # Current governance keys are optional for upgraded 1.8.9 configurations; the
     # code applies the documented defaults when they are absent. Bootstrap writes them.
     execution = schemas["project-config"]["properties"]["execution"]
@@ -1557,6 +1593,7 @@ def catalog(*, include_ticket_plan=True):
     for name in ("work-dispatch", "specialist-dispatch"):
         schemas[name]["properties"]["operating_hash"] = nullable(DIGEST)
     schemas.update(reference_schemas())
+    schemas.update(baseline_schemas())
     schemas.update(status_report_schemas())
     schemas.update(usage_schemas())
     for name in ('estimate_ref', 'forecast_ref'):
