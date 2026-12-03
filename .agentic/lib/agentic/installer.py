@@ -17,7 +17,7 @@ from .canonical import MAX_DOCUMENT_BYTES, load_yaml, loads, now_text, sha256, v
 from .safeio import (Tree as _Tree, relative_parts, validate_windows_metadata,
                      object_key,
                      windows_directory_identity as _windows_directory_identity)
-from .providers.github import load_observation_report, validate_codeowner
+from .providers.github import load_observation_report, ruleset_for_config, validate_codeowner
 
 MANIFEST = "MANIFEST.json"
 LOCK = ".agentic-install/lock"
@@ -2868,8 +2868,13 @@ def install(source, destination, expected_digest, mode="install", conflict="erro
         config = load_yaml(planned[CONFIG])
         github = config.get("github") if isinstance(config, dict) else None
         repository = github.get("repository") if isinstance(github, dict) else None
-        return load_observation_report(rules_observation, expected_rules_observation_sha256,
-            repository=repository, default_branch=default_branch, review_app_id=review_app_id)
+        validation = config.get("validation") if isinstance(config, dict) else None
+        report = load_observation_report(rules_observation, expected_rules_observation_sha256,
+            repository=repository, default_branch=default_branch, review_app_id=review_app_id,
+            required_ci_checks=validation.get("required_ci_checks", []) if isinstance(validation, dict) else [])
+        if configuration_report is not None and configuration_report["status"] == "ACCEPTED":
+            report["offered_ruleset"] = ruleset_for_config(config, configuration_status="ACCEPTED")
+        return report
     configuration_report = None
     governance_proposal = None
     upgrade_report = None
