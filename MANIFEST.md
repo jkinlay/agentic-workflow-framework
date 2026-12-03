@@ -183,7 +183,7 @@ The machine manifest excludes itself and this human-readable file to avoid recur
 | `.agentic/lib/agentic/providers/github.py` | `5a66937471197750734a366e4765e5e4359b575ffd861a28fbe2558b76b4afc6` |
 | `.agentic/lib/agentic/providers/github_review_host.py` | `fb087efc30ef8f6b3d30cd0d2b64abbcbf668e5265f63431f16c671a23836a6c` |
 | `.agentic/lib/agentic/providers/github_reviewer_removal.py` | `6bdbe9065e3ffe29561113e5c267b4cb033b9e01855b4597e09ec8056f3cbf8e` |
-| `.agentic/lib/agentic/providers/github_status.py` | `4bda12a823ed5756679ddf398339a8e177d3ad4b5c261740064fe9e655e093f1` |
+| `.agentic/lib/agentic/providers/github_status.py` | `92787b02162d5debc88a1d35cb603177e54e85ba85d41d00bdc05e10b5749aa1` |
 | `.agentic/lib/agentic/publication.py` | `efee34da1076a136ebeea5a7baf2364dba533a3b727070c380689c2bfa65f9cb` |
 | `.agentic/lib/agentic/publication_readiness.py` | `cbc0a38cb74bc646bd77b81d914c088b7d2088ded6944c7d4a4cd631ca1e466e` |
 | `.agentic/lib/agentic/publication_sqlite_fixture.py` | `5d652443163f6ff2072b14eeb1c3ecf0b7b9a17cd81964cde66bb217261d4e0e` |
@@ -633,7 +633,7 @@ The machine manifest excludes itself and this human-readable file to avoid recur
 | `.agentic/tests/test_git_isolation_safe_directory.py` | `0efa4e12dbc83d81c38fa6be075b28a2f75d4b39fd93d34ef875e3a0c1a16b58` |
 | `.agentic/tests/test_github_review_host_observed_inputs.py` | `80cee0bee25c50d6a11ba5c81ab62e62a9b16f8e32b5a6c7d2c8aa4d5ec6d4cb` |
 | `.agentic/tests/test_github_review_host_provenance.py` | `93547b8b24762384e39f53f984bca4befcac77bdbfc86ebd05d5fbb351a98d98` |
-| `.agentic/tests/test_github_status_command_limits.py` | `9d8f849fb9bfbea9e9aa0f3fd38c1a52ebda57ab6c893202b2c5726e2afc46b3` |
+| `.agentic/tests/test_github_status_command_limits.py` | `9937579fb7c0b94ddcc510c885c7bb5f29c7ebe298b46d0ae5d2c22f9e23a789` |
 | `.agentic/tests/test_gittree.py` | `0e0ad6e18da3cc1638f66df688c87f8be729f041ad51d6f59824be1990e3da95` |
 | `.agentic/tests/test_handoff.py` | `215757c1acc347ce0a458ee1b915591115255d8a1aec673abf712ef6084eac9f` |
 | `.agentic/tests/test_heavy_validation.py` | `e7c467eb3c6b7cadee76a074e53201c2b52aba45ed37fb6460158db3bb29c0c0` |
