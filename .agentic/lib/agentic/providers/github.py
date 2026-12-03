@@ -301,6 +301,8 @@ def _baseline(rules):
     for check in required_checks:
         require(isinstance(check, dict) and isinstance(check.get("context"), str) and 0 < len(check["context"]) <= 255
                 and (check.get("integration_id") is None or type(check["integration_id"]) is int and check["integration_id"] > 0), "Invalid check/App binding")
+    require(len({check["context"] for check in required_checks}) == len(required_checks),
+            "Duplicate observed check contexts make App bindings ambiguous")
     adequate = (pr["dismiss_stale_reviews_on_push"] and pr["required_review_thread_resolution"]
                 and set(methods) <= set(MERGE_METHODS) and checks["strict_required_status_checks_policy"]
                 and not checks["do_not_enforce_on_create"])
