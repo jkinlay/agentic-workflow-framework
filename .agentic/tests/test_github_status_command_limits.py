@@ -12,6 +12,8 @@ sys.path.insert(0, str(ROOT / '.agentic/lib'))
 from agentic import ValidationError
 from agentic.installer import CODEOWNERS, CONFIG, INSTALLED, PROVENANCE, managed
 from agentic.providers import github_status as status
+from agentic.providers.github_status import (WINDOWS_COMMAND_LINE_LIMIT,
+                                              WINDOWS_COMMAND_LINE_SAFETY_MARGIN)
 from source_only import skip_unless_source_repo
 
 
@@ -28,7 +30,7 @@ class WindowsStatusInventoryTests(unittest.TestCase):
         observation.total = 0
         return observation
 
-    def read_paths(self, observation, prefix, paths, margin=0):
+    def read_paths(self, observation, prefix, paths, margin=WINDOWS_COMMAND_LINE_SAFETY_MARGIN):
         seen = []
         launches = []
         case = self
@@ -38,7 +40,7 @@ class WindowsStatusInventoryTests(unittest.TestCase):
 
             def __init__(self, command, *, stdin, stdout, stderr, env):
                 units = command_units(command)
-                case.assertLessEqual(units, 32767 - margin)
+                case.assertLessEqual(units, WINDOWS_COMMAND_LINE_LIMIT - margin)
                 launches.append(units)
                 split = command.index('--')
                 case.assertEqual(tuple(command[split-len(prefix):split]), prefix)
@@ -97,18 +99,18 @@ class WindowsStatusInventoryTests(unittest.TestCase):
         for factor in (1, 2):
             with self.subTest(inventory_factor=factor):
                 observation = self.observation()
-                observation.git_exe = status.host_executable('git', ROOT)
+                # The inventory comes from the manifest; all Git launches are mocked.
                 command = [observation.git_exe, '--no-replace-objects', '-c',
                            'core.fsmonitor=false', '-c', 'core.hooksPath=' + status.os.devnull,
                            '-C', str(ROOT), *prefix, '--', *(paths * factor)]
                 units = command_units(command)
-                launches = self.read_paths(observation, prefix, paths * factor, margin=512)
+                launches = self.read_paths(observation, prefix, paths * factor)
                 if factor == 2:
-                    self.assertGreater(units, 32767)
+                    self.assertGreater(units, WINDOWS_COMMAND_LINE_LIMIT)
                     self.assertGreater(len(launches), 1)
                 print(f'Inventory x{factor}: paths={len(paths) * factor}, '
                       f'unbatched_utf16_units={units}, launches={launches}, '
-                      f'minimum_margin={32767 - max(launches)}')
+                      f'minimum_margin={WINDOWS_COMMAND_LINE_LIMIT - max(launches)}')
 
 
 if __name__ == '__main__':

@@ -28,6 +28,8 @@ from ..safeio import Tree, relative_parts
 MAX_BYTES = 1024 * 1024
 MAX_TOTAL = 8 * MAX_BYTES
 MAX_SECONDS = 60
+WINDOWS_COMMAND_LINE_LIMIT = 32767
+WINDOWS_COMMAND_LINE_SAFETY_MARGIN = 512
 SHA = re.compile(r'[0-9a-f]{40}')
 MERGE_IDENTITY_QUERY = '''query($owner:String!,$name:String!,$number:Int!){
   repository(owner:$owner,name:$name){
@@ -128,8 +130,9 @@ class Observation:
         # Installed inventories grow with the release. Bound the actual quoted
         # UTF-16 command, including its NUL, on every host so Windows receives
         # the same complete observation rather than CreateProcessW error 206.
+        # Reserve launch headroom below the Windows limit, even for long roots.
         units = len(subprocess.list2cmdline(command).encode('utf-16-le')) // 2 + 1
-        if units > 32767:
+        if units > WINDOWS_COMMAND_LINE_LIMIT - WINDOWS_COMMAND_LINE_SAFETY_MARGIN:
             require(arguments and arguments[0] in ('ls-tree', 'ls-files', 'check-attr')
                     and '--' in arguments, 'Git acceptance command line exceeds limit')
             split = arguments.index('--') + 1
