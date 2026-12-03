@@ -304,6 +304,69 @@ class PortTests(unittest.TestCase):
         self.assertEqual("UNVERIFIED", result["status"])
         self.assertEqual({}, self.journal.signoffs)
 
+    def test_final_checks_do_not_consume_signoff(self):
+        for failure in ("revoked", "expired", "config"):
+            with self.subTest(failure=failure):
+                self.setUp()
+                request = self.prepare()
+                decisions = iter([True, failure != "revoked"])
+                times = iter([NOW, NOW, LATER if failure == "expired" else NOW])
+                configs = iter([self.config] * 4 + [dict(self.config, changed=True)])
+                apply = build_controller_apply(self.adapters, self.journal,
+                    accepted_config=(lambda: deepcopy(next(configs))) if failure == "config"
+                        else lambda: deepcopy(self.config), clock=lambda: next(times),
+                    approve=lambda operation, locator: next(decisions), observe_signoff=self.observe)
+                result = apply(reference(), CONTENT, "approved", signoff=request, source_id="source-1")
+                self.assertEqual("VALIDATION_REFUSED", result["reason_code"])
+                self.assertEqual({}, self.journal.operations)
+                self.assertEqual({}, self.journal.signoffs)
+                self.assertEqual([], self.backend.calls)
+                # A fresh system-clock observation inside the original window,
+                # with approval restored, can use the exact same request/source.
+                result = self.apply(reference(), CONTENT, "approved", signoff=request, source_id="source-1")
+                self.assertEqual("VERIFIED", result["status"])
+                result = self.apply(reference(), CONTENT, "approved", signoff=request, source_id="source-1")
+                self.assertEqual("VALIDATION_REFUSED", result["reason_code"])
+                self.assertEqual(["write", "read"], self.backend.calls)
+
+    def test_adapter_presend_refusal_closes_intent_without_fence(self):
+        for failure in ("capability", "argument"):
+            with self.subTest(failure=failure):
+                self.setUp()
+                adapter = self.adapters["evidence"]
+                original = adapter.write
+                def refuse(request, content, *, capability):
+                    if failure == "capability":
+                        request["operation_id"] = "0" * 64
+                    else:
+                        request["reference"]["system"] = "document"
+                    return original(request, content, capability=capability)
+                adapter.write = refuse
+                result = self.write(reference("evidence"))
+                self.assertEqual("VALIDATION_REFUSED", result["reason_code"])
+                self.assertEqual([], self.backend.calls)
+                retained = next(iter(self.journal.operations.values()))
+                self.assertEqual("NOT_SENT", retained["status"])
+                adapter.write = original
+                self.assertEqual("VERIFIED", self.write(reference("evidence"))["status"])
+                self.assertEqual(["write", "read"], self.backend.calls)
+
+    def test_typed_refusal_after_effect_is_unknown_and_never_reissued(self):
+        from agentic.document_evidence import PreSendRefused
+        original = self.backend.publish
+        def publish(request, content):
+            original(request, content)
+            raise PreSendRefused("private backend diagnostic")
+        self.adapters["evidence"]._write = publish
+        result = self.write(reference("evidence"))
+        self.assertEqual("UNKNOWN_OUTCOME", result["reason_code"])
+        self.assertNotIn("private", str(result))
+        self.assertEqual(["write", "read"], self.backend.calls)
+        self.assertEqual("STOPPED", next(iter(self.journal.operations.values()))["status"])
+        with self.assertRaises(ValidationError):
+            self.write(reference("evidence"))
+        self.assertEqual(["write", "read"], self.backend.calls)
+
     def test_apply_uses_verified_expiry_despite_caller_mutation(self):
         request = self.prepare()
         def observe(source_id):

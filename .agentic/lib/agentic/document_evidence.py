@@ -14,6 +14,14 @@ from .canonical import canonical, loads, sha256, timestamp
 from . import references
 
 
+class PreSendRefused(ValidationError):
+    """Pure adapter preflight refusal; valid only before capability consumption.
+
+    Ports must consume the capability immediately before ANY backend/effect.
+    Once consumed, even this exception means UNKNOWN_OUTCOME to the core.
+    """
+
+
 class DocumentPort(Protocol):
     def read(self, reference: dict) -> dict | None: ...
     def write(self, request: dict, content: bytes, *, capability: object) -> dict: ...
@@ -28,7 +36,8 @@ class Journal(Protocol):
     """Protected host state; methods must be durable, atomic and fail closed.
 
     begin refuses any prior in-flight/stopped operation in scope; an identical
-    OBSERVED operation returns its retained result. finish changes only an INTENT.
+    OBSERVED operation returns its retained result. finish changes only an INTENT;
+    NOT_SENT closes a pure refusal and permits another attempt without a fence.
     consume_signoff atomically claims BOTH request and source IDs, once forever.
     A process crash after begin leaves INTENT, blocking the whole adapter scope.
     """
@@ -151,13 +160,13 @@ def signoff_text(request):
     return "AWF1.2 APPROVE_REVISION digest=" + sha256(canonical(request))
 
 
-def verify_signoff(request, source_id, reference, *, accepted_config, observe, clock, journal):
-    """Authenticate exact unedited human approval, then atomically reject replay.
+def _check_signoff(request, source_id, reference, *, accepted_config, observe, clock):
+    """Authenticate exact unedited human approval without consuming its IDs.
 
     Like authorization.verify_record, bind raw text/digest, identity, revision,
-    policy and a pre-issued expiring request. Unlike offline consistency alone,
-    VERIFIED also requires a host-authenticated observation, system clock and
-    replay ledger. Candidate-supplied observation/time/acceptance is never read.
+    policy and a pre-issued expiring request. Requires a host-authenticated
+    observation and system clock; callers atomically consume the returned claim.
+    Candidate-supplied observation/time/acceptance is never read.
     """
     try:
         request, reference = _snapshot(request), _reference(reference)
@@ -191,13 +200,24 @@ def verify_signoff(request, source_id, reference, *, accepted_config, observe, c
         # Source identity is provider/configuration-bound; request IDs remain global
         # to prevent moving a consumed request between configured adapters.
         source_key = sha256(canonical([options["document"]["adapter_id"], source_id]))
-        _require(journal.consume_signoff(request["request_id"], source_key,
-            dict(request=request, source=source, observed_at=now.isoformat())) is True,
-                 "Sign-off replay refused")
+        claim = (request["request_id"], source_key,
+                 dict(request=request, source=source, observed_at=now.isoformat()))
         return _result(request_id=request["request_id"], source_id=source_id,
                        actor_id=source["actor_id"], reference=reference,
                        configuration_sha256=request["configuration_sha256"],
-                       expires_at=request["expires_at"], observed_at=now.isoformat())
+                       expires_at=request["expires_at"], observed_at=now.isoformat()), claim
+    except Exception:
+        return _result("SIGNOFF_UNVERIFIED"), None
+
+
+def verify_signoff(request, source_id, reference, *, accepted_config, observe, clock, journal):
+    """Authenticate and atomically consume both IDs; no execution authority."""
+    verified, claim = _check_signoff(request, source_id, reference,
+        accepted_config=accepted_config, observe=observe, clock=clock)
+    try:
+        _require(claim is not None and journal.consume_signoff(*claim) is True,
+                 "Sign-off replay refused")
+        return verified
     except Exception:
         return _result("SIGNOFF_UNVERIFIED")
 
@@ -211,11 +231,15 @@ class _Capability:
 
 def require_write_capability(capability, request, content):
     try:
-        binding = _CAPABILITIES.pop(capability, None)
+        binding = _CAPABILITIES.get(capability)
     except TypeError:
         binding = None
-    _require(binding is not None and binding[0] == canonical(request)
-             and binding[1] == sha256(content), "Controller apply capability required")
+    if not (binding is not None and binding[0] == canonical(request)
+            and binding[1] == sha256(content)):
+        raise PreSendRefused("Controller apply capability required")
+    # The one-way effect boundary: adapters perform all pure checks first and
+    # cannot classify a backend exception as a pre-send refusal after this pop.
+    _CAPABILITIES.pop(capability)
 
 
 def build_controller_apply(adapters, journal: Journal, *, accepted_config, clock,
@@ -248,14 +272,15 @@ def build_controller_apply(adapters, journal: Journal, *, accepted_config, clock
             request = dict(operation_id=identity, reference=record)
             references._shape("document-evidence-write", request)
             if system == "document":
-                verified = verify_signoff(signoff, source_id, record, accepted_config=accepted_config,
-                    observe=observe_signoff, clock=clock, journal=journal)
+                verified, claim = _check_signoff(signoff, source_id, record,
+                    accepted_config=accepted_config, observe=observe_signoff, clock=clock)
                 _require(verified["status"] == "VERIFIED", "Document sign-off UNVERIFIED")
             _require(_snapshot(accepted_config()) == config, "Accepted write configuration changed")
             _require(approve(identity, approval_locator) is True, "Controller approval revoked")
             if system == "document":
                 _require(timestamp(clock()) < timestamp(verified["expires_at"]),
                          "Sign-off expired before publication")
+                _require(journal.consume_signoff(*claim) is True, "Sign-off replay refused")
         except Exception:
             # No backend call or retained intent exists: a later valid approval
             # can proceed. Only post-send uncertainty fences the adapter scope.
@@ -283,7 +308,11 @@ def build_controller_apply(adapters, journal: Journal, *, accepted_config, clock
                     result.update(uri=record["identity"]["uri"], sha256=record["digest_sha256"])
             journal.finish(identity, "OBSERVED" if result["status"] == "VERIFIED" else "STOPPED", result)
             return _snapshot(result)
-        except Exception:
+        except Exception as error:
+            if isinstance(error, PreSendRefused) and capability in _CAPABILITIES:
+                result = _result("VALIDATION_REFUSED")
+                journal.finish(identity, "NOT_SENT", result)
+                return result
             if sent and not observed:
                 # Even a throwing write receives a pinned read-back attempt.
                 # It remains UNKNOWN regardless of that observation; never retry.

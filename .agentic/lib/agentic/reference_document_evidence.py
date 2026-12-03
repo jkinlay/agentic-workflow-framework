@@ -8,7 +8,7 @@ from copy import deepcopy
 from threading import RLock
 
 from . import ValidationError
-from .document_evidence import require_write_capability
+from .document_evidence import PreSendRefused, require_write_capability
 
 
 class ReferenceDocumentAdapter:
@@ -23,10 +23,16 @@ class ReferenceDocumentAdapter:
         return self._read(deepcopy(reference))
 
     def write(self, request, content, *, capability=None):
+        # Only this pure block can report a pre-send refusal. Consume the
+        # capability last, before entering the backend; never translate its errors.
+        try:
+            if request["reference"]["system"] != self.system:
+                raise ValidationError("Wrong write adapter")
+            prepared = deepcopy(request)
+        except Exception as error:
+            raise PreSendRefused("Invalid write arguments") from error
         require_write_capability(capability, request, content)
-        if request["reference"]["system"] != self.system:
-            raise ValidationError("Wrong write adapter")
-        return self._write(deepcopy(request), content)
+        return self._write(prepared, content)
 
 
 class ReferenceEvidenceAdapter(ReferenceDocumentAdapter):
@@ -44,11 +50,11 @@ class MemoryJournal:
     def begin(self, operation_id, scope, intent):
         with self._lock:
             existing = self.operations.get(operation_id)
-            if existing is not None:
+            if existing is not None and existing["status"] != "NOT_SENT":
                 if existing["status"] == "OBSERVED" and existing["scope"] == scope:
                     return deepcopy(existing["result"])
                 raise ValidationError("Retained write intent; reconcile without reissue")
-            if any(record["scope"] == scope and record["status"] != "OBSERVED"
+            if any(record["scope"] == scope and record["status"] not in {"OBSERVED", "NOT_SENT"}
                    for record in self.operations.values()):
                 raise ValidationError("Adapter stopped; reconcile without reissue")
             self.operations[operation_id] = deepcopy(intent)
@@ -57,7 +63,7 @@ class MemoryJournal:
     def finish(self, operation_id, status, result):
         with self._lock:
             record = self.operations[operation_id]
-            if record["status"] != "INTENT" or status not in {"OBSERVED", "STOPPED"}:
+            if record["status"] != "INTENT" or status not in {"OBSERVED", "STOPPED", "NOT_SENT"}:
                 raise ValidationError("Invalid write journal transition")
             record.update(status=status, result=deepcopy(result))
 

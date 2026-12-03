@@ -38,6 +38,14 @@ read back and compared by value, including recomputed content SHA-256; a provide
 write response alone is insufficient. Retained evidence contains metadata and
 digests, never document contents, bundles or raw provider diagnostics.
 
+Adapters raise `PreSendRefused` only for pure preflight failures while the capability
+remains unconsumed; apply closes INTENT as NOT_SENT, returns VALIDATION_REFUSED and
+leaves the scope available. The reference adapter checks arguments and copies the
+request before `require_write_capability` consumes the capability immediately before
+the backend callback. It never translates backend exceptions: even `PreSendRefused`
+after consumption is UNKNOWN_OUTCOME, with pinned read-back and no reissue. Every
+port implementation must consume the capability before any backend access or effect.
+
 A mismatch or unknown outcome returns UNVERIFIED and stops the configured adapter
 scope. A crash leaves INTENT, which also stops subsequent writes. Never reissue,
 even under another operation ID. An observed identical operation returns its
@@ -59,6 +67,12 @@ request/source replay ledger. It rechecks accepted configuration. Stale revision
 edits, untrusted actors, expired requests and replay return UNVERIFIED. Verification
 confers no execution authority. Document apply requires this verification itself;
 a caller-provided VERIFIED label cannot substitute.
+
+Apply completes pure sign-off, configuration, approval and expiry checks before
+atomically consuming both sign-off IDs, then retains intent; a refused pure check
+leaves the original sign-off usable within its validity window.
+Approval, configuration or time can change between the last check and journal.begin;
+the guarantee is admission at the last check, not a transaction across host callbacks.
 
 ## Offline fallback and tests
 
