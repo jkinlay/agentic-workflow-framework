@@ -47,16 +47,25 @@ def render(state, *, audience="owner", gate=None, findings=(), validation=None, 
     for key in ("awf_state", "ticket"):
         if not state.get(key):
             raise ValidationError(f"Digest needs {key}")
-    from .references import citation_lines, require_record_references
-    require_record_references("comment-digest-input", state, reference_reader)
-    require_record_references("final-gate", gate, reference_reader)
+    from .references import citation_lines, require_record_references, snapshot
+    # Capture both records before either reader can mutate caller aliases.
+    gate_names = tuple(gate.get("gates", ())) if gate else ()
+    state, gate = snapshot([state, gate])
+    if gate and "references" in gate:
+        candidate = gate.get("candidate", {})
+        if (not state.get("head_sha") or not state.get("tree_sha") or
+                candidate.get("head_sha") != state["head_sha"] or
+                candidate.get("head_tree_sha") != state["tree_sha"]):
+            raise ValidationError("Cited final gate differs from displayed candidate head/tree")
+    state = require_record_references("comment-digest-input", state, reference_reader)
+    gate = require_record_references("final-gate", gate, reference_reader)
     header = (f"AWF {state['ticket']} | state {state['awf_state']} | PR {state.get('pr_number', '-')} | "
               f"head {state.get('head_sha', '-')} | base {state.get('base_sha', '-')} | tree {state.get('tree_sha', '-')} | "
               f"tier {state.get('risk_tier', '-')}")
     lines = [header, ""]
     if gate:
         lines += ["| Gate | Result |", "| --- | --- |"]
-        lines += [f"| {name} | {value['result']} |" for name, value in gate["gates"].items()]
+        lines += [f"| {name} | {gate['gates'][name]['result']} |" for name in gate_names]
         lines.append(f"| conclusion | {gate['conclusion']} |")
     else:
         lines.append("Gate: no gate yet")

@@ -1268,6 +1268,9 @@ def integration_status(state, pr_number, gate_bundle, final_gate,
                        build_producer_registry=None,
                        now=None, accepted_policy_root=None, reference_reader=None):
     """Enforce front-only readiness using the existing gate and authorization contracts."""
+    from .references import snapshot
+    state, gate_bundle, final_gate, authorization_request, authorization = snapshot(
+        [state, gate_bundle, final_gate, authorization_request, authorization])
     _pr(pr_number)
     now = now or now_text()
     timestamp(now)
@@ -1330,7 +1333,7 @@ def integration_status(state, pr_number, gate_bundle, final_gate,
                    if accepted_policy_root is not None else {}))
         contracts.validate("final-gate", final_gate)
         from .references import require_record_references
-        require_record_references("final-gate", final_gate, reference_reader)
+        final_gate = require_record_references("final-gate", final_gate, reference_reader)
         if "references" in final_gate:
             # Citations supplement the evaluated bindings. Revalidate them
             # against current artifact digests before comparing the full gate.

@@ -65,6 +65,46 @@ class ReferenceTests(unittest.TestCase):
                 self.assertEqual({"status": "VERIFIED", "reason_code": None,
                                   "execution_authority": False}, verify(record, self.reader))
 
+    def test_trailing_lf_is_refused_in_every_identity_form(self):
+        records = list(self.records.values())
+        provisional = deepcopy(self.records["jira"])
+        provisional.update(identity={"provisional_id": "urn:awf:provisional:example-7"}, provisional=True)
+        records.append(provisional)
+        for record in records:
+            for key in record["identity"]:
+                bad = deepcopy(record)
+                bad["identity"][key] += "\n"
+                for check in (validate, lambda r: self.contracts.validate("reference-record", r),
+                              lambda r: verify(r, self.reader)):
+                    with self.subTest(system=record["system"], field=key, check=check), self.assertRaises(ValidationError):
+                        check(bad)
+
+    def test_credentials_refuse_all_identity_and_revision_string_fields(self):
+        from agentic.references import citation_lines
+        token = "".join(("gh", "p_", "x" * 36))
+        for system, original in self.records.items():
+            for section in ("identity", "revision"):
+                for key, value in original[section].items():
+                    if not isinstance(value, str):
+                        continue
+                    bad = deepcopy(original)
+                    bad[section][key] = value.replace("project", token) if key == "repository" else token
+                    for check in (validate, lambda r: verify(r, self.reader),
+                                  lambda r: citation_lines({"references": [r]})):
+                        with self.subTest(system=system, section=section, field=key), self.assertRaises(ValidationError):
+                            check(bad)
+
+    def test_reference_list_is_snapshotted_before_any_reader_runs(self):
+        records = [deepcopy(self.records["git"]), deepcopy(self.records["git"])]
+        expected = deepcopy(records)
+        seen = []
+        def replace_later(record):
+            seen.append(deepcopy(record))
+            records[1]["identity"]["repository"] = "other/project"
+            return self.reader(record)
+        self.assertEqual(2, len(require_verified(records, replace_later)))
+        self.assertEqual(expected, seen)
+
     def test_each_required_field_is_refused_by_schema_and_validator(self):
         for system, record in self.records.items():
             for key in record:

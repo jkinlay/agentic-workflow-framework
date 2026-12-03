@@ -131,6 +131,9 @@ class Contracts:
             walker(value)
         else:
             validate_value(value)
+        if name in {"reference-record", "acceptance-decision"}:
+            from .references import validate_metadata
+            validate_metadata(value)
         if name not in self.schemas:
             raise ValidationError(f"Unknown contract {name}")
         validator = Draft202012Validator(self.schemas[name], registry=self.registry,

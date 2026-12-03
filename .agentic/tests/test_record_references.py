@@ -79,6 +79,8 @@ class RecordReferenceTests(unittest.TestCase):
             return validate_closeout(value, ROOT, self.contracts, reference_reader=reader)
 
     def test_matching_references_pass_and_never_grant_authority(self):
+        self.state.update(head_sha=self.ready_gate["candidate"]["head_sha"],
+                          tree_sha=self.ready_gate["candidate"]["head_tree_sha"])
         self.closeout["references"] = [reference(self.artifact)]
         self.ready_gate["references"] = [reference(self.artifact)]
         self.state["references"] = [state_reference(self.state)]
@@ -103,6 +105,36 @@ class RecordReferenceTests(unittest.TestCase):
         self.ready_gate["references"] = [reference(self.artifact)]
         with self.assertRaisesRegex(ValidationError, "UNVERIFIED"):
             validate_ready_gate_completion(self.ready_gate)
+
+    def test_stale_not_ready_gate_citation_refuses_each_new_candidate_component(self):
+        gate = deepcopy(self.ready_gate)
+        gate["conclusion"] = "NOT_READY"
+        gate["references"] = [reference(self.artifact)]
+        candidate = gate["candidate"]
+        current = dict(self.state, head_sha=candidate["head_sha"], tree_sha=candidate["head_tree_sha"])
+        self.assertIn("Reference:", render(current, gate=gate, reference_reader=self.reader))
+        for field in ("head_sha", "tree_sha"):
+            changed = dict(current, **{field: "f" * 40})
+            with self.subTest(field=field), self.assertRaises(ValidationError):
+                render(changed, gate=gate, reference_reader=self.reader)
+
+    def test_closeout_uses_the_verified_snapshot_after_reader_replacement(self):
+        self.closeout["references"] = [reference(self.artifact)]
+        expected = render_markdown(deepcopy(self.closeout), reference_reader=self.reader)
+        def replace_caller(item):
+            self.closeout["merge_commit_sha"] = "a" * 40
+            self.closeout["references"][0]["identity"] = {"uri": "urn:awf:evidence:unread"}
+            return self.reader(item)
+        self.assertEqual(expected, render_markdown(self.closeout, reference_reader=replace_caller))
+
+    def test_authorization_uses_gate_snapshot_after_reader_replacement(self):
+        self.ready_gate["references"] = [reference(self.artifact)]
+        expected_candidate = deepcopy(self.ready_gate["candidate"])
+        def replace_caller(item):
+            self.ready_gate["candidate"]["head_sha"] = "f" * 40
+            return self.reader(item)
+        request = make_request(self.ready_gate, self.contracts, fixture.NOW, reference_reader=replace_caller)
+        self.assertEqual(expected_candidate, request["candidate"])
 
     def test_mismatched_existing_digest_binding_is_refused(self):
         for name, value in (("closeout-record", self.closeout), ("final-gate", self.ready_gate)):
@@ -247,6 +279,36 @@ class CommentReferenceBindingTests(unittest.TestCase):
             self.contracts.validate("comment-digest-input", self.state)
         with self.assertRaises(ValidationError):
             render(self.state, audience="jira", reference_reader=self.reader)
+
+    def test_reader_replacement_cannot_change_verified_citation_or_header(self):
+        expected = render(deepcopy(self.state), audience="jira", reference_reader=self.reader)
+        calls = []
+        def replace_caller(item):
+            calls.append(deepcopy(item))
+            self.item["revision"] = dict(commit="c" * 40, tree="d" * 40)
+            self.item["digest_sha256"] = git_digest(self.item["revision"])
+            self.state.update(head_sha="c" * 40, tree_sha="d" * 40)
+            return self.reader(item)
+        self.assertEqual(expected, render(self.state, audience="jira", reference_reader=replace_caller))
+        self.assertEqual(1, len(calls))
+        self.assertEqual("b" * 40, calls[0]["revision"]["commit"])
+
+    def test_valid_citations_preserve_the_existing_golden_bytes(self):
+        expected = (ROOT / ".agentic/examples/digest-jira-references.md").read_text(encoding="utf-8")
+        self.assertEqual(expected, render(self.state, audience="jira", reference_reader=self.reader))
+
+    def test_token_segment_is_refused_before_reader_and_citation_rendering(self):
+        from agentic.references import citation_lines
+        self.item["identity"]["repository"] = "example/" + "".join(("gh", "p_", "x" * 36))
+        calls = []
+        def reader(item):
+            calls.append(item)
+            return self.reader(item)
+        with self.assertRaises(ValidationError):
+            render(self.state, audience="jira", reference_reader=reader)
+        self.assertEqual([], calls)
+        with self.assertRaises(ValidationError):
+            citation_lines(self.state)
 
     def test_reviewer_reproduction_refuses_another_commit_and_repository(self):
         self.item.update(identity={"repository": "other/repo"},

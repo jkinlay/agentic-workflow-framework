@@ -16,6 +16,35 @@ from .canonical import canonical, loads, sha256
 from .contracts import Contracts
 
 
+def snapshot(record):
+    """Detach ordinary JSON from callers through immutable canonical bytes.
+
+    Consumers retain this private copy across verification and subsequent use;
+    neither caller aliases nor the separately detached reader request can edit it.
+    """
+    try:
+        return loads(canonical(record).decode("utf-8"))
+    except (ValueError, TypeError, RecursionError):
+        raise ValidationError("Reference consumer requires canonical JSON") from None
+
+
+def validate_metadata(record):
+    """Refuse the existing host credential grammars in decoded metadata."""
+    from .child_process import contains_credentials, contains_machine_log_credentials
+    def check(value):
+        if isinstance(value, str):
+            if contains_credentials(value) or contains_machine_log_credentials(value):
+                raise ValidationError("Reference metadata contains refused credentials")
+        elif isinstance(value, dict):
+            for key, child in value.items():
+                check(key)
+                check(child)
+        elif isinstance(value, list):
+            for child in value:
+                check(child)
+    check(record)
+
+
 class Reader(Protocol):
     """Trusted host port: read only at the supplied identity and pinned revision."""
 
@@ -113,7 +142,7 @@ def _result(reason=None):
 
 def verify(record, reader: Reader):
     """Re-read a pinned revision through the port; fail closed without copying."""
-    record = deepcopy(validate(record))
+    record = validate(snapshot(record))
     if record["provisional"] and "adopted_key" not in record:
         return _result("PROVISIONAL_UNADOPTED")
     try:
@@ -140,7 +169,7 @@ def verify(record, reader: Reader):
 
 def require_verified(records, reader: Reader):
     """Block the dependent step if any reference fails; empty input also refuses."""
-    records = list(records)
+    records = snapshot(list(records))
     if not records:
         raise ValidationError("Dependent step requires verified references")
     results = [verify(record, reader) for record in records]
@@ -187,6 +216,7 @@ def validate_record_references(name, record):
 
 def require_record_references(name, record, reader: Reader):
     """Re-read optional citations before use; absent citations keep the legacy path."""
+    record = snapshot(record)
     if isinstance(record, dict) and "references" in record:
         validate_record_references(name, record)
         require_verified(record["references"], reader)
@@ -195,6 +225,9 @@ def require_record_references(name, record, reader: Reader):
 
 def citation_lines(record):
     """Render already verified identities/revisions, never source content."""
+    record = snapshot(record)
+    for item in record.get("references", []):
+        validate(item)
     return ["Reference: " + item["system"] + " " + canonical(item["identity"]).decode("utf-8")
             + " revision=" + canonical(item["revision"]).decode("utf-8")
             + " sha256=" + item["digest_sha256"] for item in record.get("references", [])]
