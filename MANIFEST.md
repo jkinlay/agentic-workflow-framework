@@ -73,7 +73,7 @@ The machine manifest excludes itself and this human-readable file to avoid recur
 | `.agentic/docs/53-SPECIFICATION-REVIEW.md` | `1396c39e50dc4bce17f1a188a1afdcc9c719f22ffc9282da99bb0bc805b15132` |
 | `.agentic/docs/54-SPECIFICATION-FORMAT.md` | `aa8d8635540024ec30a843101a3a90be52b39201677c8e2cd8d2636cca5796fc` |
 | `.agentic/docs/56-REVISION-PINNED-REFERENCES.md` | `d04b945926715d11aec4d481ca5a035aafd36809d61b40ecb140afe787757d85` |
-| `.agentic/docs/57-DOCUMENT-EVIDENCE-PORTS.md` | `7c80c51912c1b0f63c1478e5996fde352d149c749c2acfac14e6d2f295c38a5a` |
+| `.agentic/docs/57-DOCUMENT-EVIDENCE-PORTS.md` | `7e3421cb744a397fc2ba0d4589f5aa3e49fd52a72a5beae69d6f08a58f3bc809` |
 | `.agentic/docs/JIRA-WRITE-SCOPE.md` | `0e613dab6288b420210b87d088d38dbebc9a5d43faaa4640d703952a045193f9` |
 | `.agentic/docs/REFERENCE-JIRA-ADAPTER.md` | `6f26fd81e5525178084e22995863f61579a0ed4d960ca5ef28d488e2bca70e9a` |
 | `.agentic/docs/REPORTING-196.md` | `5f6f2f2ee0751e2efa5c49c5c781e28eb60e4f4283e8fb33786cb115832f2696` |
@@ -132,7 +132,7 @@ The machine manifest excludes itself and this human-readable file to avoid recur
 | `.agentic/lib/agentic/contracts.py` | `9ba00d3ebc7694c4e94251a54a4224623b0789a8a1d676dc7f54036de24a972a` |
 | `.agentic/lib/agentic/controller_state.py` | `71cf3884ba8a309b049d37c203c5ce3c84b8d14d4ba6078b8b898c0f03eb4b50` |
 | `.agentic/lib/agentic/digest.py` | `8a3ed13e43ad09230b27a45de08afa65655cb7f87a5044123564345fe8ed28d4` |
-| `.agentic/lib/agentic/document_evidence.py` | `f48b60ca9af55197dc59b3f369e04f3d85262e27dabdd727000d22596c319bcc` |
+| `.agentic/lib/agentic/document_evidence.py` | `b4c973d114d6b5170cb6bc35bcf301d720390954d4c0fead2660b58ac484ef55` |
 | `.agentic/lib/agentic/external_resources.py` | `f3fdfa2b1933d34a321a84668de93fe2b999168c0486063a797cc54287bc7747` |
 | `.agentic/lib/agentic/five_slot_acceleration.py` | `7fed880d1828ece267592e357313cc08fbb15279310479da8e60c5139acebbee` |
 | `.agentic/lib/agentic/gates.py` | `76d309e937b030a1702599cdadd758e9ad8ad46f1544d5f1ff4632062e81d1a6` |
@@ -603,7 +603,7 @@ The machine manifest excludes itself and this human-readable file to avoid recur
 | `.agentic/tests/test_continuous_controller_planning.py` | `eee557af7eda09f72c62e652cc2d8b98171d09aeb0be706afd77e2b0dcc06daf` |
 | `.agentic/tests/test_controller_state_sidecars.py` | `a43b48d4468b89970ce9fe706c6d4cc8d445c0172c757ad6f4fb500e25020ca0` |
 | `.agentic/tests/test_controller_switches_195.py` | `de8fddd23abfa45c1d9e5e81d58c3a643f0d0c3719db92ffb736163e8cfbd800` |
-| `.agentic/tests/test_document_evidence_ports.py` | `c950314e3eba2e95dfd6c80d63b832e440a0b7c9c1ded2fd00d076adb2f5e315` |
+| `.agentic/tests/test_document_evidence_ports.py` | `1c7f8b01263de71ea869a26a02904ddd5ae29e92c0d46cd6c4657d32b9434dbe` |
 | `.agentic/tests/test_external_resources.py` | `fd70b11e804bb3a07c4f8adab48e0a9674bea5ac83718925ff6181530c8f371e` |
 | `.agentic/tests/test_external_resources_cli.py` | `73aca73427ab8e45e856a124850a66e1c59e023ebe1093ab9a2148e02c1a522c` |
 | `.agentic/tests/test_five_slot_acceleration.py` | `35b3f99410481c16f91e5be438d44ccb6e61e429e1b869fd18ac184a238bbb98` |

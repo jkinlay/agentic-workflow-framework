@@ -139,8 +139,9 @@ class PortTests(unittest.TestCase):
                     accepted_config=lambda: deepcopy(self.config), clock=lambda: NOW,
                     approve=lambda operation, locator: True, observe_signoff=self.observe)
                 request = self.prepare(reference(version=3), request_id="request-2", source_id="source-2")
-                with self.assertRaises(ValidationError):
-                    self.apply(reference(version=3), CONTENT, "approved", signoff=request, source_id="source-2")
+                result = self.apply(reference(version=3), CONTENT, "approved",
+                                    signoff=request, source_id="source-2")
+                self.assertEqual("VALIDATION_REFUSED", result["reason_code"])
                 self.assertEqual(1, self.backend.calls.count("write"))
 
     def test_ac2_completed_operation_is_not_reissued(self):
@@ -149,6 +150,110 @@ class PortTests(unittest.TestCase):
         second = self.write(ref)
         self.assertEqual(first, second)
         self.assertEqual(1, self.backend.calls.count("write"))
+
+    def test_document_journal_fences_refuse_without_consuming_signoff(self):
+        for status in ("INTENT", "STOPPED"):
+            for same_operation in (True, False):
+                with self.subTest(status=status, same_operation=same_operation):
+                    self.setUp()
+                    retained = reference(version=2 if same_operation else 3)
+                    identity = operation_id(retained, self.config)
+                    scope = sha256(canonical(["document", "fixture-doc"]))
+                    self.journal.begin(identity, scope, dict(operation_id=identity,
+                        scope=scope, reference=retained, status="INTENT"))
+                    if status == "STOPPED":
+                        self.journal.finish(identity, "STOPPED", {"status": "UNVERIFIED"})
+                    before = deepcopy(self.journal.operations)
+                    result = self.write()
+                    self.assertEqual("VALIDATION_REFUSED", result["reason_code"])
+                    self.assertEqual({}, self.journal.signoffs)
+                    self.assertEqual(before, self.journal.operations)
+                    self.assertEqual([], self.backend.calls)
+
+    def test_observed_document_replay_does_not_consume_presented_signoff(self):
+        first = self.write()
+        before = deepcopy(self.journal.signoffs)
+        request = self.prepare(request_id="request-2", source_id="source-2")
+        replay = self.apply(reference(), CONTENT, "approved",
+                            signoff=request, source_id="source-2")
+        self.assertEqual(first, replay)
+        self.assertEqual(before, self.journal.signoffs)
+        self.assertEqual(["write", "read"], self.backend.calls)
+
+    def test_consume_replay_refusal_closes_intent_not_sent(self):
+        request = self.prepare()
+        self.assertEqual("VERIFIED", self.verify(request)["status"])
+        before = deepcopy(self.journal.signoffs)
+        result = self.apply(reference(), CONTENT, "approved",
+                            signoff=request, source_id="source-1")
+        self.assertEqual("VALIDATION_REFUSED", result["reason_code"])
+        identity = operation_id(reference(), self.config)
+        self.assertEqual("NOT_SENT", self.journal.operations[identity]["status"])
+        self.assertEqual(before, self.journal.signoffs)
+        self.assertEqual([], self.backend.calls)
+
+    def test_document_adapter_preflight_refusal_preserves_same_signoff_for_retry(self):
+        for failure in ("capability", "argument"):
+            with self.subTest(failure=failure):
+                self.setUp()
+                adapter = self.adapters["document"]
+                original = adapter.write
+                def refuse(request, content, *, capability):
+                    if failure == "capability":
+                        request["operation_id"] = "0" * 64
+                    else:
+                        request["reference"]["system"] = "evidence"
+                    return original(request, content, capability=capability)
+                adapter.write = refuse
+                request = self.prepare()
+                result = self.apply(reference(), CONTENT, "approved",
+                                    signoff=request, source_id="source-1")
+                self.assertEqual("VALIDATION_REFUSED", result["reason_code"])
+                self.assertEqual({}, self.journal.signoffs)
+                self.assertEqual([], self.backend.calls)
+                self.assertEqual("NOT_SENT", next(iter(self.journal.operations.values()))["status"])
+                adapter.write = original
+                result = self.apply(reference(), CONTENT, "approved",
+                                    signoff=request, source_id="source-1")
+                self.assertEqual("VERIFIED", result["status"])
+                self.assertEqual(["write", "read"], self.backend.calls)
+
+    def test_wrong_document_adapter_refused_before_consumption_or_adapter_call(self):
+        self.adapters["document"].system = "evidence"
+        with patch.object(self.adapters["document"], "write",
+                          side_effect=AssertionError("wrong adapter called")) as write:
+            result = self.write()
+            self.assertEqual("VALIDATION_REFUSED", result["reason_code"])
+            write.assert_not_called()
+        self.assertEqual({}, self.journal.signoffs)
+        self.assertEqual({}, self.journal.operations)
+        self.assertEqual([], self.backend.calls)
+        self.adapters["document"].system = "document"
+        self.assertEqual("VERIFIED", self.write()["status"])
+
+    def test_unconsumed_capability_return_stops_scope_even_with_matching_readback(self):
+        for system in ("document", "evidence"):
+            for effect in (False, True):
+                with self.subTest(system=system, effect=effect):
+                    self.setUp()
+                    ref = reference(system)
+                    # Even pre-existing exact content cannot prove whether this
+                    # protocol-violating call performed an effect.
+                    self.backend.values[canonical([ref["identity"], ref["revision"]])] = CONTENT
+                    def write(request, content, *, capability):
+                        if effect:
+                            return self.backend.publish(request, content)
+                        return {key: request["reference"][key]
+                                for key in ("identity", "revision", "digest_sha256")}
+                    self.adapters[system].write = write
+                    result = self.write(ref)
+                    self.assertEqual("UNKNOWN_OUTCOME", result["reason_code"])
+                    self.assertEqual("UNVERIFIED", result["status"])
+                    self.assertEqual("STOPPED", next(iter(self.journal.operations.values()))["status"])
+                    before = list(self.backend.calls)
+                    self.assertEqual(["write", "read"] if effect else ["read"], before)
+                    self.assertEqual("VALIDATION_REFUSED", self.write(ref)["reason_code"])
+                    self.assertEqual(before, self.backend.calls)
 
     def test_ac2_operation_id_binds_settings_reference_and_content(self):
         ref = reference()
@@ -197,12 +302,10 @@ class PortTests(unittest.TestCase):
         scope = sha256(canonical(["evidence", "fixture-evidence"]))
         self.journal.begin(identity, scope, dict(operation_id=identity, scope=scope,
                                                reference=ref, status="INTENT"))
-        with self.assertRaises(ValidationError):
-            self.write(ref)
+        self.assertEqual("VALIDATION_REFUSED", self.write(ref)["reason_code"])
         other = deepcopy(ref)
         other["identity"]["uri"] = "urn:awf:evidence:other"
-        with self.assertRaises(ValidationError):
-            self.write(other)
+        self.assertEqual("VALIDATION_REFUSED", self.write(other)["reason_code"])
         self.assertEqual([], self.backend.calls)
 
     def test_capability_cannot_be_reused_by_backend(self):
@@ -326,7 +429,7 @@ class PortTests(unittest.TestCase):
                 result = self.apply(reference(), CONTENT, "approved", signoff=request, source_id="source-1")
                 self.assertEqual("VERIFIED", result["status"])
                 result = self.apply(reference(), CONTENT, "approved", signoff=request, source_id="source-1")
-                self.assertEqual("VALIDATION_REFUSED", result["reason_code"])
+                self.assertEqual("VERIFIED", result["status"])
                 self.assertEqual(["write", "read"], self.backend.calls)
 
     def test_adapter_presend_refusal_closes_intent_without_fence(self):
@@ -363,8 +466,7 @@ class PortTests(unittest.TestCase):
         self.assertNotIn("private", str(result))
         self.assertEqual(["write", "read"], self.backend.calls)
         self.assertEqual("STOPPED", next(iter(self.journal.operations.values()))["status"])
-        with self.assertRaises(ValidationError):
-            self.write(reference("evidence"))
+        self.assertEqual("VALIDATION_REFUSED", self.write(reference("evidence"))["reason_code"])
         self.assertEqual(["write", "read"], self.backend.calls)
 
     def test_apply_uses_verified_expiry_despite_caller_mutation(self):

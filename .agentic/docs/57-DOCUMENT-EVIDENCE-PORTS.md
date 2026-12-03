@@ -68,11 +68,20 @@ edits, untrusted actors, expired requests and replay return UNVERIFIED. Verifica
 confers no execution authority. Document apply requires this verification itself;
 a caller-provided VERIFIED label cannot substitute.
 
-Apply completes pure sign-off, configuration, approval and expiry checks before
-atomically consuming both sign-off IDs, then retains intent; a refused pure check
-leaves the original sign-off usable within its validity window.
+Apply completes pure sign-off, adapter identity, configuration, approval and expiry
+checks, then atomically admits intent before consuming either sign-off ID. Fenced
+or in-flight operations return VALIDATION_REFUSED without consumption; an observed
+identical operation returns its cached result without consuming the presented
+sign-off. The adapter completes pure preflight before `require_write_capability`
+atomically consumes both sign-off IDs at the effect boundary. A refused pure check
+leaves the original sign-off usable within its validity window; a consumption replay
+refusal closes the admitted intent as NOT_SENT.
 Approval, configuration or time can change between the last check and journal.begin;
 the guarantee is admission at the last check, not a transaction across host callbacks.
+Every adapter must consume the capability immediately before any backend access or
+effect, and before returning. Returning with an unconsumed capability is a protocol
+violation: apply attempts pinned read-back, records STOPPED/UNKNOWN_OUTCOME and fences
+the scope without reissue, even if the receipt and read-back match.
 
 ## Offline fallback and tests
 

@@ -237,6 +237,13 @@ def require_write_capability(capability, request, content):
     if not (binding is not None and binding[0] == canonical(request)
             and binding[1] == sha256(content)):
         raise PreSendRefused("Controller apply capability required")
+    # Pure adapter checks and journal admission precede the single-use claim.
+    # A replay refusal leaves this capability unconsumed and closes NOT_SENT.
+    if binding[2] is not None:
+        try:
+            _require(binding[2]() is True, "Sign-off replay refused")
+        except Exception as error:
+            raise PreSendRefused("Sign-off consumption refused") from error
     # The one-way effect boundary: adapters perform all pure checks first and
     # cannot classify a backend exception as a pre-send refusal after this pop.
     _CAPABILITIES.pop(capability)
@@ -267,6 +274,7 @@ def build_controller_apply(adapters, journal: Journal, *, accepted_config, clock
         identity = operation_id(record, config)
         scope = sha256(canonical([system, option["adapter_id"]]))
         try:
+            _require(adapters[system].system == system, "Wrong write adapter")
             _require(approve(identity, approval_locator) is True, "Controller approval not verified")
             _require(_snapshot(accepted_config()) == config, "Accepted write configuration changed")
             request = dict(operation_id=identity, reference=record)
@@ -280,22 +288,26 @@ def build_controller_apply(adapters, journal: Journal, *, accepted_config, clock
             if system == "document":
                 _require(timestamp(clock()) < timestamp(verified["expires_at"]),
                          "Sign-off expired before publication")
-                _require(journal.consume_signoff(*claim) is True, "Sign-off replay refused")
         except Exception:
             # No backend call or retained intent exists: a later valid approval
             # can proceed. Only post-send uncertainty fences the adapter scope.
             return _result("VALIDATION_REFUSED")
         intent = dict(operation_id=identity, scope=scope, reference=record, status="INTENT")
-        cached = journal.begin(identity, scope, _snapshot(intent))
+        try:
+            cached = journal.begin(identity, scope, _snapshot(intent))
+        except ValidationError:
+            return _result("VALIDATION_REFUSED")
         if cached is not None:
             return _snapshot(cached)
         capability = _Capability()
         observed = False
         sent = False
         try:
-            _CAPABILITIES[capability] = (canonical(request), sha256(content))
+            consume = (lambda: journal.consume_signoff(*claim)) if system == "document" else None
+            _CAPABILITIES[capability] = (canonical(request), sha256(content), consume)
             sent = True
             receipt = adapters[system].write(deepcopy(request), content, capability=capability)
+            _require(capability not in _CAPABILITIES, "Adapter did not consume write capability")
             expected_receipt = {key: record[key] for key in ("identity", "revision", "digest_sha256")}
             matched = canonical(receipt) == canonical(expected_receipt)
             result = references.verify(record, adapters[system].read)
