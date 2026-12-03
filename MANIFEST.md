@@ -111,7 +111,7 @@ The machine manifest excludes itself and this human-readable file to avoid recur
 | `.agentic/examples/status-report.json` | `f29307d27985e040a9d4dc017cba0789a35199d4dfcf424844c9e78c83149b8c` |
 | `.agentic/examples/stream-input.json` | `37097f3c73d5de9941dbd049fa29c7e9f659b7fb02b882b2978916f7d3c9cc33` |
 | `.agentic/examples/unconfigured-project.yaml` | `69b50df647d980e4de85ef87cd2517ed220c81d557e1508415576cd3238b6b23` |
-| `.agentic/examples/workflow-content-binding-project.yaml` | `662388199d939a10acd06138a4cbe8bf71dbdd80caf978c8fa8e46ae9357c2dd` |
+| `.agentic/examples/workflow-content-binding-project.yaml` | `a00c867ea9f0ed21ad053b28aa3336686db87b4f7d16c2d893317bc88baef36b` |
 | `.agentic/launch-surfaces.json` | `10a85af93c9b5e224b30e37232cc6e30e265e10e54dd46f74db739293ce86e8b` |
 | `.agentic/lib/agentic/__init__.py` | `88b32f93f1bb5d80292b4996f85a8bd2c4b6f56defc8673bef0306876395034e` |
 | `.agentic/lib/agentic/activation.py` | `ebb73dee3a03be049b46cb11787c77ace16965e938bb2fc371e07851ad00deb7` |
@@ -759,7 +759,7 @@ The machine manifest excludes itself and this human-readable file to avoid recur
 | `.gitattributes` | `12b23d685554569302fe6352e4d00f07fe7105a8bad5c8ab32d9687e2fcd6355` |
 | `.github/CODEOWNERS` | `84e1f8ae33c4914a7171818c8e4c76aa8fb89a669bb36c1c2c8449f24d05610a` |
 | `.github/PULL_REQUEST_TEMPLATE.md` | `412d8a2f6759770df76f215782d9fae9be06805ae046041f8447e0f32fc06d72` |
-| `.github/workflows/ci.yml` | `2bb1d6795fb80001b2aefca985f418a87b70d89f4bfac7e43dae8eac3d1b4280` |
+| `.github/workflows/ci.yml` | `4dfc3433b27d6da3ed4c88a961cd5934c34076f5ce3cccc5efa0619726fc0fb3` |
 | `.github/workflows/manifest-check.yml` | `6cff4f7c49921560a90b63ebdf0c2c69a5dffc1c91ca34655bf5af779f821c96` |
 | `ADR-DESIGN-FIRST-TRIAL.md` | `6702007630ee25d4e8cc64b9913ee0b86e7eaf03ecf8dba0632e124bbe179e16` |
 | `ADR-LANE-MODEL-ROUTING.md` | `c713ee7cb72d5d504674bdd5cfaf7437a9cbb122f738ab49dbac3e70f79bff52` |
@@ -979,7 +979,7 @@ The machine manifest excludes itself and this human-readable file to avoid recur
 | `scripts/tests/test_release_hygiene.py` | `758d2bf6303658ac5de3652b9d14df93d42c1cb6383835bd1f9311ae21ed4c49` |
 | `scripts/tests/test_release_review.py` | `83e200b350b22ec835a2386215ec2586ee0a671da3fc822a786021c943d09b26` |
 | `scripts/tests/test_release_self_test.py` | `f40c2212c9512d126a269dc88f6d3d79203bb067ab0f6ca9281330c9c8e364f9` |
-| `scripts/tests/test_required_ci_aggregates.py` | `6d335b770bbb4fe4ae5903290015361850ccfdb45654a307aad387cf1f7730ff` |
+| `scripts/tests/test_required_ci_aggregates.py` | `0de426c836e21e356e48c66b1d24330eceaebea93901d0f7455c17bf466e558d` |
 | `scripts/tests/test_self_test_review.py` | `41b61961dc5d12a097065261ce88a2c1f204348dd381045c5de5e9f3b0bc1869` |
 | `scripts/tests/test_skill_distribution_launcher.py` | `26fcfe891d4be5a7fbaa638f0b6dbbfe418f6831d1973f889ebc97fe6a6dc64c` |
 | `scripts/tests/test_skill_distribution_ordering.py` | `4897f1406db51a786ccf4179363c93b50e1d99578c28f51a947154e448366955` |
