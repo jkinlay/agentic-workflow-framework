@@ -18,7 +18,7 @@ from pathlib import Path, PurePosixPath
 import zlib
 
 ROOT = Path(__file__).resolve().parents[2]
-FIXTURE_SHA256 = 'ee882b8eea9eb3c14b71513c36612541679c475596647f3b0c0f13ec5ccac085'
+FIXTURE_SHA256 = '1ea69ac54aaac278bc63b731307cfb70ca37beb760e3c9cd4694b36ac1232c43'
 FIXTURE = 'scripts/tests/fixtures/awf314/' + FIXTURE_SHA256
 
 

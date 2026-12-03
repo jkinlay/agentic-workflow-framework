@@ -9,7 +9,7 @@ from . import ValidationError, VERSION
 from .authorization import make_request, parse_text, request_fields, verify_record
 from .canonical import load, load_yaml, loads, now_text, sha256, unique
 from .contracts import Contracts
-from .gates import evaluate
+from .gates import evaluate, final_gate_standards_context
 from .installer import verify_installed
 from .policy import inspect_config, validate_config
 from .output import configure_streams, emit_json, json_text, require_ascii_line
@@ -738,6 +738,7 @@ def main(argv=None, default_root=None):
                         config, workflow, bundle, contracts, args.now or now_text(),
                         posting_collector_registry=posting_collector_registry,
                         repository=root,
+                        standards_context=final_gate_standards_context(config, root),
                     )
                     if posting_collector_reason is not None:
                         gate["residual_risks"].append(

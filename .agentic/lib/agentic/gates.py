@@ -37,6 +37,41 @@ def _enrolled_standards(context):
     return isinstance(context['policy'], AcceptedStandardsPolicy)
 
 
+def final_gate_standards_context(config, root, context=None):
+    """Observe enrollment independently; caller context only supplies evidence."""
+    from .coding_standards_host import (StandardsHost, observe_admission,
+                                        require_observation)
+    enabled, observation = observe_admission(None, root, config)
+    if not enabled:
+        return context
+    if not _enrolled_standards(context):
+        raise ValidationError('CODING_STANDARDS_EVIDENCE_MISSING')
+    driver_ref = context.get('_admission_driver')
+    driver = driver_ref() if callable(driver_ref) else None
+    host = None
+    if type(driver) is StandardsHost:
+        host = driver
+    elif type(driver) is AdmissionDriver:
+        host = (driver.config.get(driver.registration_key)
+                if driver.registration_key is not None else driver.host)
+    if type(host) is not StandardsHost:
+        raise ValidationError('CODING_STANDARDS_HOST_UNAVAILABLE')
+    # Evidence cannot select a different repository/root or an older accepted
+    # snapshot. Reuse the live host observation and accepted-byte resolver.
+    observe_admission(host, root, config)
+    from .coding_standards_policy import resolve_policy
+    if resolve_policy(root, config, previously_enabled=True) != context['policy']:
+        raise ValidationError('CODING_STANDARDS_POLICY_CHANGED')
+
+    def revalidate():
+        require_observation(observation, None, root, config, previously_enabled=True)
+        observe_admission(host, root, config, previously_enabled=True)
+        require_current_admission(context)
+
+    revalidate()
+    return dict(context, _revalidate_admission=revalidate)
+
+
 def validate_standards_review(context, *, role, binding, run_id, paths, findings=()):
     """Check supplied standards evidence only for an enrolled snapshot.
 
@@ -859,6 +894,7 @@ def evaluate(config, workflow, bundle, contracts, now, *, posting_collector_regi
     # observation in provenance. Never substitute the installed library root
     # (the later commit-provenance fallback) for owner identity.
     round_policy_root = accepted_policy_root or repository
+    standards_context = final_gate_standards_context(config, round_policy_root, standards_context)
     validate_config(config, workflow, contracts, accepted_policy_root=accepted_policy_root)
     from .authorization import (_authorization_owner_policy, _retained_authorization_policy,
                                 _recheck_authorization_policy)

@@ -247,6 +247,10 @@ def inspect_config(config, workflow, contracts, project_instructions=None, proje
         def require(condition, path, reason):
             if not condition:
                 problems.append(issue(path, reason))
+        for position, index in enumerate(config['validation'].get('lint_command_indexes', [])):
+            require(index < len(config['validation']['commands']),
+                    f'$.validation.lint_command_indexes[{position}]',
+                    'lint command index must refer to an existing validation command')
         from .shared_owner_policy import (configured_shared_owner_actor_id, SETTING_PATH,
                                          configured_shared_jira_actor_id, JIRA_SETTING_PATH)
         for validator, setting_path in ((configured_shared_owner_actor_id, SETTING_PATH),

@@ -716,8 +716,11 @@ class StandardsHost:
                 and len(enrollment['commands']) <= 32
                 and isinstance(enrollment['dependencies'], dict), 'LINT_INVALID')
             indexes = accepted.get('validation', {}).get('lint_command_indexes', [])
-            _require(isinstance(indexes, list) and len(indexes) == len(set(indexes)), 'LINT_INVALID')
             commands = accepted['validation']['commands']
+            _require(isinstance(indexes, list) and len(indexes) <= 32
+                and all(type(index) is int and 0 <= index <= 255 and index < len(commands)
+                    for index in indexes)
+                and len(indexes) == len(set(indexes)), 'LINT_INVALID')
             seen = set()
             for item in enrollment['commands']:
                 _require(set(item) == {'command_index', 'command_sha256', 'covered_paths'}, 'LINT_INVALID')
