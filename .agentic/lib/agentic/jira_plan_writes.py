@@ -128,11 +128,16 @@ def value_sha256(value):
 def safe_retained(value, jira):
     """Apply the existing diagnostic redactors at every retention boundary.
 
-    Preserve safe approved multiline text. Unsafe strings become digests of
+    Preserve safe approved multiline text. Unsafe strings and keys become digests of
     their entire original value, rather than partially disclosing diagnostics.
     """
     if isinstance(value, dict):
-        return {name: safe_retained(item, jira) for name, item in value.items()}
+        result = {}
+        for name, item in value.items():
+            retained_name = safe_retained(name, jira) if isinstance(name, str) else name
+            require(retained_name not in result, 'Retained diagnostic key collision')
+            result[retained_name] = safe_retained(item, jira)
+        return result
     if isinstance(value, list):
         return [safe_retained(item, jira) for item in value]
     if isinstance(value, str):

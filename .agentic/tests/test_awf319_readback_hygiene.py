@@ -1,6 +1,8 @@
 """SEC-1: unapproved provider data never crosses the retention boundary."""
 from copy import deepcopy
+import contextlib
 from hashlib import sha256
+import io
 import json
 import os
 from pathlib import Path
@@ -12,6 +14,8 @@ import uuid
 
 import test_awf319_join as joined
 import test_awf319_jira_write_ports as writes
+from agentic import ValidationError
+from agentic.jira_plan_writes import safe_retained, value_sha256
 
 
 class ReadbackHygieneTests(unittest.TestCase):
@@ -130,6 +134,60 @@ class ReadbackHygieneTests(unittest.TestCase):
         for record in stopped:
             self.assertEqual(digest, record['read_back']['fields']['summary']['sha256'])
         self.assert_clean(markers, report)
+
+    def test_admission_parsing_errors_disclose_no_provider_values(self):
+        from agentic.cli import main
+        self.authorize()
+        for error_type in (KeyError, TypeError, ValueError, AttributeError, OverflowError, ValidationError):
+            with self.subTest(error_type=error_type.__name__):
+                markers = self.markers()
+                provider_value = '\n'.join(markers)
+                issue = self.http.issue('EX-10', 'Epic')
+                issue['fields']['summary'] = provider_value
+                self.http.issues['EX-10'] = issue
+                def prepare(steps, *, capability=None):
+                    # A provider read succeeds, but its parser cannot use the
+                    # returned value. None of that value may become a reason.
+                    _, raw = self.http.respond('GET', '/rest/api/3/issue/EX-10', body=None)
+                    raise error_type(json.loads(raw)['fields']['summary'])
+                ports = dict(self.ports, prepare_plan_apply=prepare)
+                with patch.dict(os.environ, {'AWF_JIRA_TOKEN': markers[0]}), \
+                        patch('agentic.canonical.now_text', return_value=joined.NOW), \
+                        patch('agentic.jira_plan_commands._apply_ports', return_value=ports), \
+                        contextlib.redirect_stderr(io.StringIO()) as stderr, \
+                        contextlib.redirect_stdout(io.StringIO()) as stdout:
+                    with patch.object(self, 'ports', ports):
+                        with self.assertRaises(ValidationError) as caught:
+                            self.deliver()
+                    code = main(['--root', str(self.root), 'jira-plan', 'apply',
+                                 '--plan', 'plan.json', '--approval', 'approval.json'])
+                self.assertIs(type(caught.exception), ValidationError)
+                self.assertEqual(2, code)
+                self.assertEqual('', stdout.getvalue())
+                self.assert_clean(markers, stderr.getvalue())
+                self.assert_clean(markers, str(caught.exception))
+                self.assertIn('PLAN_APPLY_ADMISSION_REFUSED', str(caught.exception))
+                self.assertIn('PLAN_APPLY_ADMISSION_REFUSED', stderr.getvalue())
+                self.assertEqual([], self.http.posts)
+
+    def test_credential_bearing_keys_are_sanitized_recursively(self):
+        markers = self.markers()
+        unsafe = '\n'.join(markers)
+        with patch.dict(os.environ, {'AWF_JIRA_TOKEN': markers[0]}):
+            result = safe_retained({'safe': [{unsafe: 'approved'}]}, self.c['jira'])
+            with self.assertRaisesRegex(ValidationError, 'Retained diagnostic key collision'):
+                safe_retained({unsafe: 'approved', 'sha256:' + value_sha256(unsafe): 'other'}, self.c['jira'])
+        self.assertEqual({'safe': [{'sha256:' + value_sha256(unsafe): 'approved'}]}, result)
+        self.assert_clean(markers, result)
+
+    def test_safe_current_reports_and_records_remain_byte_identical(self):
+        self.authorize()
+        report = self.deliver()
+        self.assertEqual('APPLIED', report['status'])
+        values = [report] + [json.loads(path.read_bytes()) for path in
+                             Path(self.c['codex']['run_record_directory']).glob('plan-write-*.json')]
+        for value in values:
+            self.assertEqual(json.dumps(value), json.dumps(safe_retained(value, self.c['jira'])))
 
 
 if __name__ == '__main__':

@@ -20,6 +20,7 @@ import time
 from weakref import WeakKeyDictionary
 
 from agentic import ValidationError
+from agentic.child_process import render_bounded_diagnostic
 from agentic.jira_plan_writes import (PlanWriteStopped, require_sprint_dates,
                                      validate_write_request, normalized_observation,
                                      safe_retained, stop_reason, value_sha256)
@@ -280,7 +281,15 @@ def apply_plan(plan, verified_approval, ports, config, now):
             _APPLY_CAPABILITIES.pop(capability, None)
         if not isinstance(exc, (KeyError, TypeError, ValueError, AttributeError, OverflowError)):
             raise
-        raise ValidationError('Plan apply admission refused: ' + str(exc)) from None
+        # Native parsing exceptions can quote arbitrary provider values. Keep
+        # only a static reason; governed validation messages use the same
+        # retention redactor as records and reports.
+        reason = 'Plan apply admission refused'
+        if isinstance(exc, ValidationError):
+            jira = config.get('jira') if isinstance(config, dict) else None
+            reason += ': ' + safe_retained(str(exc), jira if isinstance(jira, dict) else {})
+        raise ValidationError(render_bounded_diagnostic(
+            reason, code='PLAN_APPLY_ADMISSION_REFUSED')) from None
 
     try:
         results = {}
