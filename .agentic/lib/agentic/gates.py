@@ -96,6 +96,8 @@ def evaluate_batch_final_gate(config, workflow, bundle, contracts, now, *,
 def validate_batch_final_gate(record, generation, candidate, config, contracts,
                               observer_registry, *, now, reference_reader=None):
     """Recheck retained normal-gate bytes and registered full-batch observation."""
+    from .references import snapshot
+    record, generation, candidate = snapshot([record, generation, candidate])
     from .merge_train import _require, _validate_registered_observation
     from .review_completion import validate_ready_gate_completion
     validate_batch_candidate(generation, candidate, config)

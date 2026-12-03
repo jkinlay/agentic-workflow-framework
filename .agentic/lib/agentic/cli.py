@@ -14,7 +14,25 @@ from .installer import verify_installed
 from .policy import inspect_config, validate_config
 from .output import configure_streams, emit_json, json_text, require_ascii_line
 from .safeio import snapshot_file
-from .child_process import render_bounded_diagnostic
+from .child_process import render_bounded_diagnostic, sanitize_validation_message
+
+
+class _DiagnosticParser(argparse.ArgumentParser):
+    def error(self, message):
+        super().error(sanitize_validation_message(message))
+
+
+def _sanitize_cli_diagnostics(value):
+    """Cover exception fields, warning values and keys before JSON escaping."""
+    if isinstance(value, str):
+        return sanitize_validation_message(value)
+    if isinstance(value, dict):
+        return {_sanitize_cli_diagnostics(key): _sanitize_cli_diagnostics(child)
+                for key, child in value.items()}
+    if isinstance(value, list):
+        return [_sanitize_cli_diagnostics(child) for child in value]
+    return value
+
 
 RENDER_INPUT_MAXIMUM = 1_048_576
 
@@ -130,7 +148,7 @@ def _load_cli_disposition_context(config, workflow, contracts, bundle_path,
 
 def main(argv=None, default_root=None):
     configure_streams()
-    parser = argparse.ArgumentParser(description=f"Agentic Workflow {VERSION} offline evidence tools; native streams use the host's delegation tools and PR automation uses review_loop.py")
+    parser = _DiagnosticParser(description=f"Agentic Workflow {VERSION} offline evidence tools; native streams use the host's delegation tools and PR automation uses review_loop.py")
     parser.add_argument("--root", type=Path, default=default_root or Path.cwd())
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("verify-installation")
@@ -693,5 +711,5 @@ def main(argv=None, default_root=None):
         if diagnostic_warnings:
             output['warnings'] = diagnostic_warnings
         output = with_jira_owner_warnings(output, visibility)
-        emit_json(output, stream=sys.stderr)
+        emit_json(_sanitize_cli_diagnostics(output), stream=sys.stderr)
         return 2

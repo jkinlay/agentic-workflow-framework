@@ -19,6 +19,10 @@ from .canonical import load, timestamp, validate_value
 class _SanitizedSchemaError(SchemaError, ValidationError):
     """Retain both schema and AWF refusal interfaces without owner contents."""
 
+    def __init__(self, message):
+        from .child_process import sanitize_validation_message
+        super().__init__(sanitize_validation_message(message))
+
 
 def schema_inventory(schema_dir: Path):
     """Return generated schema names from the on-disk closed catalog."""
@@ -131,6 +135,10 @@ class Contracts:
             walker(value)
         else:
             validate_value(value)
+        from .references import precheck_nested_metadata, validate_metadata
+        if name in {"reference-record", "acceptance-decision"}:
+            validate_metadata(value)
+        precheck_nested_metadata(value)
         if name not in self.schemas:
             raise ValidationError(f"Unknown contract {name}")
         validator = Draft202012Validator(self.schemas[name], registry=self.registry,

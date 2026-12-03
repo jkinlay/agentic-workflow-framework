@@ -47,16 +47,32 @@ def render(state, *, audience="owner", gate=None, findings=(), validation=None, 
     for key in ("awf_state", "ticket"):
         if not state.get(key):
             raise ValidationError(f"Digest needs {key}")
-    from .references import citation_lines, require_record_references
-    require_record_references("comment-digest-input", state, reference_reader)
-    require_record_references("final-gate", gate, reference_reader)
+    from .references import citation_lines, require_record_references, snapshot
+    # Capture both records before either reader can mutate caller aliases.
+    gate_names = tuple(gate.get("gates", ())) if gate else ()
+    state, gate = snapshot([state, gate])
+    if gate and "references" in gate:
+        candidate = gate.get("candidate", {})
+        # Every displayed candidate component must come from this gate, even
+        # when its conclusion is NOT_READY. Repository is optional in the
+        # digest input, but an explicit identity must agree as well.
+        fields = {"head_sha": "head_sha", "tree_sha": "head_tree_sha",
+                  "base_sha": "target_base_sha", "pr_number": "pr_number"}
+        if "repository" in state:
+            fields["repository"] = "repository"
+        if (any(not state.get(field) or state[field] != candidate.get(bound)
+                for field, bound in fields.items()) or
+                not state.get("risk_tier") or state["risk_tier"] != gate.get("risk_tier")):
+            raise ValidationError("Cited final gate differs from displayed candidate")
+    state = require_record_references("comment-digest-input", state, reference_reader)
+    gate = require_record_references("final-gate", gate, reference_reader)
     header = (f"AWF {state['ticket']} | state {state['awf_state']} | PR {state.get('pr_number', '-')} | "
               f"head {state.get('head_sha', '-')} | base {state.get('base_sha', '-')} | tree {state.get('tree_sha', '-')} | "
               f"tier {state.get('risk_tier', '-')}")
     lines = [header, ""]
     if gate:
         lines += ["| Gate | Result |", "| --- | --- |"]
-        lines += [f"| {name} | {value['result']} |" for name, value in gate["gates"].items()]
+        lines += [f"| {name} | {gate['gates'][name]['result']} |" for name in gate_names]
         lines.append(f"| conclusion | {gate['conclusion']} |")
     else:
         lines.append("Gate: no gate yet")
