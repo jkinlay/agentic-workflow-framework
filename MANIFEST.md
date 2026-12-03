@@ -173,7 +173,7 @@ The machine manifest excludes itself and this human-readable file to avoid recur
 | `.agentic/lib/agentic/providers/__init__.py` | `5734fc333fbc07016e01b8f7c1ecc8e1159f27a9a69f8736e4b9479506c58012` |
 | `.agentic/lib/agentic/providers/codex_subprocess_limiter.py` | `9a3266d4db725d94fcb43110743d91afa33adf165fc51343765eac2b12b219b6` |
 | `.agentic/lib/agentic/providers/codex_token_limiter.py` | `409c9ee726fb320da04e98415acd8c4709b32a637e8fd0b7f0ae16acbf9b526f` |
-| `.agentic/lib/agentic/providers/github.py` | `5a66937471197750734a366e4765e5e4359b575ffd861a28fbe2558b76b4afc6` |
+| `.agentic/lib/agentic/providers/github.py` | `daed54dee8f30b172e9568e8559126e1ca02ab216dc11e17e7d1f953543ef80e` |
 | `.agentic/lib/agentic/providers/github_review_host.py` | `4263cf4fa8cb51413e90362da60768fa6279bb887f06363b85525384c8af4e27` |
 | `.agentic/lib/agentic/providers/github_reviewer_removal.py` | `6bdbe9065e3ffe29561113e5c267b4cb033b9e01855b4597e09ec8056f3cbf8e` |
 | `.agentic/lib/agentic/providers/github_status.py` | `4bda12a823ed5756679ddf398339a8e177d3ad4b5c261740064fe9e655e093f1` |
@@ -694,7 +694,7 @@ The machine manifest excludes itself and this human-readable file to avoid recur
 | `.agentic/tests/test_reporting_timing.py` | `5218f37e1d9dde77075ab8a98e7e3452056bad40ca8de0f3d45a24f45db44227` |
 | `.agentic/tests/test_reporting_wiring.py` | `1cdcc2eee1a11007da964593cc84edd96c4f86fb5542e140f609803fbef15eb1` |
 | `.agentic/tests/test_repository_rules.py` | `c7618e2deb63bff0b9f33d3347d351264eafd6a8968a7eab8a2213b9cbc9df68` |
-| `.agentic/tests/test_required_ci_rulesets.py` | `7063cac94f8f3c6eeb8e40af5a54760c35dda59f36c7b8e4593679ca343644c9` |
+| `.agentic/tests/test_required_ci_rulesets.py` | `0202f428cff4ad97b0be467979edb376ca0fe86d84cdc543dd24d883a03b2643` |
 | `.agentic/tests/test_retry_authority.py` | `f70839c477e6ada7cf574bd9a324a4002adeadf454fce5645e9c5876ef976c3a` |
 | `.agentic/tests/test_review_completion.py` | `c20268b5ba4f0d6e0ab1c3191bcf72b5815a0ef445a8cbb1495b52ef7f9244ef` |
 | `.agentic/tests/test_review_first_draft194.py` | `caf55f4fdbb35647979fe3f810af041ea7ec043114db90bd5906f2773d11b54f` |
@@ -760,7 +760,7 @@ The machine manifest excludes itself and this human-readable file to avoid recur
 | `.github/CODEOWNERS` | `84e1f8ae33c4914a7171818c8e4c76aa8fb89a669bb36c1c2c8449f24d05610a` |
 | `.github/PULL_REQUEST_TEMPLATE.md` | `412d8a2f6759770df76f215782d9fae9be06805ae046041f8447e0f32fc06d72` |
 | `.github/workflows/ci.yml` | `2bb1d6795fb80001b2aefca985f418a87b70d89f4bfac7e43dae8eac3d1b4280` |
-| `.github/workflows/manifest-check.yml` | `e44b7f6af7d6164fd1075dceb5734bcf7cf5ec92885de88f1f3c9c05de27ebf5` |
+| `.github/workflows/manifest-check.yml` | `6cff4f7c49921560a90b63ebdf0c2c69a5dffc1c91ca34655bf5af779f821c96` |
 | `ADR-DESIGN-FIRST-TRIAL.md` | `6702007630ee25d4e8cc64b9913ee0b86e7eaf03ecf8dba0632e124bbe179e16` |
 | `ADR-LANE-MODEL-ROUTING.md` | `c713ee7cb72d5d504674bdd5cfaf7437a9cbb122f738ab49dbac3e70f79bff52` |
 | `ADR-RETRY-CEILING.md` | `d5780054178fd9f3511dfddd636c8185b15a98adb2066f45b4436594d67d9b00` |
@@ -979,7 +979,7 @@ The machine manifest excludes itself and this human-readable file to avoid recur
 | `scripts/tests/test_release_hygiene.py` | `758d2bf6303658ac5de3652b9d14df93d42c1cb6383835bd1f9311ae21ed4c49` |
 | `scripts/tests/test_release_review.py` | `83e200b350b22ec835a2386215ec2586ee0a671da3fc822a786021c943d09b26` |
 | `scripts/tests/test_release_self_test.py` | `f40c2212c9512d126a269dc88f6d3d79203bb067ab0f6ca9281330c9c8e364f9` |
-| `scripts/tests/test_required_ci_aggregates.py` | `109467e18f5e50ad32b1debda1780aab5af4018ee07e5c8fa7f65fa82bb7b329` |
+| `scripts/tests/test_required_ci_aggregates.py` | `6d335b770bbb4fe4ae5903290015361850ccfdb45654a307aad387cf1f7730ff` |
 | `scripts/tests/test_self_test_review.py` | `41b61961dc5d12a097065261ce88a2c1f204348dd381045c5de5e9f3b0bc1869` |
 | `scripts/tests/test_skill_distribution_launcher.py` | `26fcfe891d4be5a7fbaa638f0b6dbbfe418f6831d1973f889ebc97fe6a6dc64c` |
 | `scripts/tests/test_skill_distribution_ordering.py` | `4897f1406db51a786ccf4179363c93b50e1d99578c28f51a947154e448366955` |
