@@ -16,23 +16,6 @@ from .canonical import canonical, loads, sha256
 from .contracts import Contracts
 
 
-def validate_metadata(record):
-    """Use the shared credential grammar for decoded reference metadata."""
-    from .child_process import contains_credentials, contains_machine_log_credentials
-    def check(value):
-        if isinstance(value, str):
-            if contains_credentials(value) or contains_machine_log_credentials(value):
-                raise ValidationError("Reference metadata contains refused credentials")
-        elif isinstance(value, dict):
-            for key, child in value.items():
-                check(key)
-                check(child)
-        elif isinstance(value, list):
-            for child in value:
-                check(child)
-    check(record)
-
-
 class Reader(Protocol):
     """Trusted host port: read only at the supplied identity and pinned revision."""
 

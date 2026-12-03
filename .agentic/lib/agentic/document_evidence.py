@@ -51,6 +51,24 @@ def _result(reason=None, **extra):
                 execution_authority=False, **extra)
 
 
+def validate_metadata(record):
+    """Apply the existing shared credential grammar to decoded port metadata."""
+    from .child_process import contains_credentials, contains_machine_log_credentials
+
+    def check(value):
+        if isinstance(value, str):
+            if contains_credentials(value) or contains_machine_log_credentials(value):
+                raise ValidationError("Reference metadata contains refused credentials")
+        elif isinstance(value, dict):
+            for key, child in value.items():
+                check(key)
+                check(child)
+        elif isinstance(value, list):
+            for child in value:
+                check(child)
+    check(record)
+
+
 def settings(config):
     value = _snapshot(config.get("document_evidence", {}))
     defaults = dict(document=dict(enabled=False, adapter_id=None),
@@ -63,7 +81,7 @@ def settings(config):
                  and type(item.get("enabled", False)) is bool, "Invalid adapter setting")
         item = dict(defaults[name], **item)
         if item["adapter_id"] is not None:
-            references.validate_metadata(item["adapter_id"])
+            validate_metadata(item["adapter_id"])
             import re
             _require(isinstance(item["adapter_id"], str) and
                      re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", item["adapter_id"]),
@@ -83,7 +101,7 @@ def settings(config):
 def _reference(record):
     record = _snapshot(record)
     references.validate(record)
-    references.validate_metadata(record)
+    validate_metadata(record)
     _require(record["system"] in {"document", "evidence"}, "Unsupported port system")
     return record
 
@@ -122,7 +140,7 @@ def signoff_request(reference, request_id, config, issued_at, expires_at):
     request = dict(request_id=request_id, reference=record, issued_at=issued_at,
         expires_at=expires_at, configuration_sha256=sha256(canonical(config)), execution_authority=False)
     references._shape("document-signoff-request", request)
-    references.validate_metadata(request)
+    validate_metadata(request)
     duration = (timestamp(expires_at) - timestamp(issued_at)).total_seconds()
     _require(0 < duration <= settings(config)["signoff_ttl_seconds"], "Invalid sign-off request window")
     return request
@@ -153,7 +171,7 @@ def verify_signoff(request, source_id, reference, *, accepted_config, observe, c
                  "Sign-off request expired or from future")
         source = _snapshot(observe(source_id))
         references._shape("document-signoff-observation", source)
-        references.validate_metadata(source)
+        validate_metadata(source)
         now = timestamp(clock())
         _require(timestamp(request["issued_at"]) <= now < timestamp(request["expires_at"]),
                  "Sign-off expired during observation")
@@ -224,18 +242,11 @@ def build_controller_apply(adapters, journal: Journal, *, accepted_config, clock
         _require(not record["provisional"], "Adopt provisional record explicitly before publication")
         identity = operation_id(record, config)
         scope = sha256(canonical([system, option["adapter_id"]]))
-        _require(approve(identity, approval_locator) is True, "Controller approval not verified")
-        _require(_snapshot(accepted_config()) == config, "Accepted write configuration changed")
-        request = dict(operation_id=identity, reference=record)
-        references._shape("document-evidence-write", request)
-        intent = dict(operation_id=identity, scope=scope, reference=record, status="INTENT")
-        cached = journal.begin(identity, scope, _snapshot(intent))
-        if cached is not None:
-            return _snapshot(cached)
-        capability = _Capability()
-        observed = False
-        sent = False
         try:
+            _require(approve(identity, approval_locator) is True, "Controller approval not verified")
+            _require(_snapshot(accepted_config()) == config, "Accepted write configuration changed")
+            request = dict(operation_id=identity, reference=record)
+            references._shape("document-evidence-write", request)
             if system == "document":
                 verified = verify_signoff(signoff, source_id, record, accepted_config=accepted_config,
                     observe=observe_signoff, clock=clock, journal=journal)
@@ -245,6 +256,18 @@ def build_controller_apply(adapters, journal: Journal, *, accepted_config, clock
             if system == "document":
                 _require(timestamp(clock()) < timestamp(verified["expires_at"]),
                          "Sign-off expired before publication")
+        except Exception:
+            # No backend call or retained intent exists: a later valid approval
+            # can proceed. Only post-send uncertainty fences the adapter scope.
+            return _result("VALIDATION_REFUSED")
+        intent = dict(operation_id=identity, scope=scope, reference=record, status="INTENT")
+        cached = journal.begin(identity, scope, _snapshot(intent))
+        if cached is not None:
+            return _snapshot(cached)
+        capability = _Capability()
+        observed = False
+        sent = False
+        try:
             _CAPABILITIES[capability] = (canonical(request), sha256(content))
             sent = True
             receipt = adapters[system].write(deepcopy(request), content, capability=capability)

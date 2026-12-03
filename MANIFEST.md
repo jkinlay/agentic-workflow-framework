@@ -122,7 +122,7 @@ The machine manifest excludes itself and this human-readable file to avoid recur
 | `.agentic/lib/agentic/budget_enrollment.py` | `2812e66849da2a18f694df06bb3d463eff1748bfa265d2a82b2dc0075781b532` |
 | `.agentic/lib/agentic/budgeting.py` | `51e763d37b459b353fbc4c3f1287dbb08a1156e31e26f673249ddc920a97ab39` |
 | `.agentic/lib/agentic/canonical.py` | `7904e88f0b78cbb0aca973c85e73e36a5d33d6eb8ae311799cd0b61ca1bff567` |
-| `.agentic/lib/agentic/child_process.py` | `b3e9bf89f29270b793485dcf30244019e9828fb6998aa423a389eab775585b34` |
+| `.agentic/lib/agentic/child_process.py` | `85ffd76c4c103c98c3a75f407a8a88b85df4997b94ade132839d8aaee6fd7b93` |
 | `.agentic/lib/agentic/cli.py` | `d05ce869d80ee13ed0466c0a164f0a50471917c3c3e550554c3383c18df907c7` |
 | `.agentic/lib/agentic/closeout.py` | `58066e61e976b77fed76988286f5ce5c56a7ba3596b3f2c52c175bbf03451484` |
 | `.agentic/lib/agentic/codex_skill.py` | `e48178498d561215482d0c11b5da26d1b7d39912dd40eae96478d4e34a6d3ec9` |
@@ -132,7 +132,7 @@ The machine manifest excludes itself and this human-readable file to avoid recur
 | `.agentic/lib/agentic/contracts.py` | `9ba00d3ebc7694c4e94251a54a4224623b0789a8a1d676dc7f54036de24a972a` |
 | `.agentic/lib/agentic/controller_state.py` | `71cf3884ba8a309b049d37c203c5ce3c84b8d14d4ba6078b8b898c0f03eb4b50` |
 | `.agentic/lib/agentic/digest.py` | `8a3ed13e43ad09230b27a45de08afa65655cb7f87a5044123564345fe8ed28d4` |
-| `.agentic/lib/agentic/document_evidence.py` | `d8ae0ba6f3aa175daae8619bc0ae180149a1d1b862499a8480d9cff739ac2ff2` |
+| `.agentic/lib/agentic/document_evidence.py` | `0c9c6a8143c01141e19fed251496c8402271b283aa714f0816517eb8814e88bb` |
 | `.agentic/lib/agentic/external_resources.py` | `f3fdfa2b1933d34a321a84668de93fe2b999168c0486063a797cc54287bc7747` |
 | `.agentic/lib/agentic/five_slot_acceleration.py` | `7fed880d1828ece267592e357313cc08fbb15279310479da8e60c5139acebbee` |
 | `.agentic/lib/agentic/gates.py` | `76d309e937b030a1702599cdadd758e9ad8ad46f1544d5f1ff4632062e81d1a6` |
@@ -183,7 +183,7 @@ The machine manifest excludes itself and this human-readable file to avoid recur
 | `.agentic/lib/agentic/publication_readiness.py` | `cbc0a38cb74bc646bd77b81d914c088b7d2088ded6944c7d4a4cd631ca1e466e` |
 | `.agentic/lib/agentic/publication_sqlite_fixture.py` | `5d652443163f6ff2072b14eeb1c3ecf0b7b9a17cd81964cde66bb217261d4e0e` |
 | `.agentic/lib/agentic/reference_document_evidence.py` | `ab75df18a13998e62ba50df971308efaaea4dbda95d858d00b2d1e49a602abf7` |
-| `.agentic/lib/agentic/references.py` | `f11b18e33a9ea4249b6ba4e6c28279f2d75c7acf953b68dae2372fe924517d46` |
+| `.agentic/lib/agentic/references.py` | `04ffcf3019cb6cb3280a85e60dc527d122e1162107c91a094243ecb614221abf` |
 | `.agentic/lib/agentic/release_trust.py` | `a8d468759d1c974b5a06ae3855b7bf17ea2e1a937edf4d0c1c76a7bef8988896` |
 | `.agentic/lib/agentic/reporting/__init__.py` | `723e4874b32aaae6b5cd307a53c6d62b78af2524dbb8c2eb5ec1f54dd9df7aae` |
 | `.agentic/lib/agentic/reporting/analysis.py` | `906617702da477fbd1aa9b3fa644acdef86d99dd1001ae4d36d34384c93b2c68` |
@@ -603,7 +603,7 @@ The machine manifest excludes itself and this human-readable file to avoid recur
 | `.agentic/tests/test_continuous_controller_planning.py` | `eee557af7eda09f72c62e652cc2d8b98171d09aeb0be706afd77e2b0dcc06daf` |
 | `.agentic/tests/test_controller_state_sidecars.py` | `a43b48d4468b89970ce9fe706c6d4cc8d445c0172c757ad6f4fb500e25020ca0` |
 | `.agentic/tests/test_controller_switches_195.py` | `de8fddd23abfa45c1d9e5e81d58c3a643f0d0c3719db92ffb736163e8cfbd800` |
-| `.agentic/tests/test_document_evidence_ports.py` | `b18a5ad80009cb26802db1a3ffb89412d27f1fcf6369754cae1d94123a3afab3` |
+| `.agentic/tests/test_document_evidence_ports.py` | `c9eafb94d55b5745623ffdfcaba5941079b6423b374dc30616dedbec65d872f9` |
 | `.agentic/tests/test_external_resources.py` | `fd70b11e804bb3a07c4f8adab48e0a9674bea5ac83718925ff6181530c8f371e` |
 | `.agentic/tests/test_external_resources_cli.py` | `73aca73427ab8e45e856a124850a66e1c59e023ebe1093ab9a2148e02c1a522c` |
 | `.agentic/tests/test_five_slot_acceleration.py` | `35b3f99410481c16f91e5be438d44ccb6e61e429e1b869fd18ac184a238bbb98` |

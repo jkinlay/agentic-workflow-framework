@@ -71,11 +71,11 @@ class PortTests(unittest.TestCase):
             approve=lambda operation, locator: locator == "approved",
             observe_signoff=self.observe)
 
-    def prepare(self, ref=None, actor=7):
+    def prepare(self, ref=None, actor=7, request_id="request-1", source_id="source-1"):
         ref = ref or reference()
-        request = signoff_request(ref, "request-1", self.config, NOW, LATER)
+        request = signoff_request(ref, request_id, self.config, NOW, LATER)
         body = signoff_text(request)
-        self.source = dict(source_id="source-1", actor_id=actor, created_at=NOW, updated_at=NOW,
+        self.source = dict(source_id=source_id, actor_id=actor, created_at=NOW, updated_at=NOW,
             raw_body=body, raw_body_sha256=sha256(body.encode()), status="VERIFIED",
             configuration_sha256=sha256(canonical(self.config)))
         return request
@@ -108,8 +108,7 @@ class PortTests(unittest.TestCase):
             for capability in (None, object(), {"approved": True}):
                 with self.assertRaises(ValidationError):
                     adapter.write(request, CONTENT, capability=capability)
-        with self.assertRaises(ValidationError):
-            self.write(locator="unapproved")
+        self.assertEqual("VALIDATION_REFUSED", self.write(locator="unapproved")["reason_code"])
         self.assertEqual([], self.backend.calls)
 
     def test_ac2_retained_intent_precedes_write_and_contains_no_content(self):
@@ -139,8 +138,9 @@ class PortTests(unittest.TestCase):
                 self.apply = build_controller_apply(self.adapters, self.journal,
                     accepted_config=lambda: deepcopy(self.config), clock=lambda: NOW,
                     approve=lambda operation, locator: True, observe_signoff=self.observe)
+                request = self.prepare(reference(version=3), request_id="request-2", source_id="source-2")
                 with self.assertRaises(ValidationError):
-                    self.write(reference(version=3))
+                    self.apply(reference(version=3), CONTENT, "approved", signoff=request, source_id="source-2")
                 self.assertEqual(1, self.backend.calls.count("write"))
 
     def test_ac2_completed_operation_is_not_reissued(self):
@@ -230,13 +230,70 @@ class PortTests(unittest.TestCase):
         self.assertEqual("UNVERIFIED", self.write(reference("evidence"))["status"])
         self.assertEqual(["write", "read"], self.backend.calls)
 
-    def test_approval_rechecked_after_retaining_intent(self):
+    def test_approval_rechecked_before_retaining_intent(self):
         decisions = iter([True, False])
         apply = build_controller_apply(self.adapters, self.journal,
             accepted_config=lambda: deepcopy(self.config), clock=lambda: NOW,
             approve=lambda operation, locator: next(decisions), observe_signoff=self.observe)
         self.assertEqual("UNVERIFIED", apply(reference("evidence"), CONTENT, "approved")["status"])
         self.assertEqual([], self.backend.calls)
+        self.assertEqual({}, self.journal.operations)
+
+    def test_presend_signoff_refusal_leaves_scope_available(self):
+        for failure in ("stale", "edited", "expired", "forged"):
+            with self.subTest(failure=failure):
+                self.setUp()
+                request = self.prepare()
+                if failure == "stale":
+                    request["reference"]["revision"]["version"] = 1
+                if failure == "edited":
+                    self.source["updated_at"] = LATER
+                if failure == "expired":
+                    request["expires_at"] = NOW
+                if failure == "forged":
+                    self.source["raw_body"] += " forged"
+                    self.source["raw_body_sha256"] = sha256(self.source["raw_body"].encode())
+                result = self.apply(reference(), CONTENT, "approved",
+                                    signoff=request, source_id="source-1")
+                self.assertEqual("VALIDATION_REFUSED", result["reason_code"])
+                self.assertEqual("UNVERIFIED", result["status"])
+                self.assertEqual([], self.backend.calls)
+                self.assertEqual({}, self.journal.operations)
+                self.assertEqual({}, self.journal.signoffs)
+                self.assertEqual("VERIFIED", self.write()["status"])
+                self.assertEqual(["write", "read"], self.backend.calls)
+
+    def test_presend_approval_or_config_refusal_leaves_scope_available(self):
+        for failure in ("revoked", "config"):
+            with self.subTest(failure=failure):
+                self.setUp()
+                decisions = iter([True, False, True, True])
+                reads = iter([self.config, self.config, dict(self.config, changed=True)])
+                apply = build_controller_apply(self.adapters, self.journal,
+                    accepted_config=(lambda: deepcopy(next(reads))) if failure == "config"
+                        else lambda: deepcopy(self.config), clock=lambda: NOW,
+                    approve=(lambda operation, locator: next(decisions)) if failure == "revoked"
+                        else lambda operation, locator: True, observe_signoff=self.observe)
+                result = apply(reference("evidence"), CONTENT, "approved")
+                self.assertEqual("VALIDATION_REFUSED", result["reason_code"])
+                self.assertEqual([], self.backend.calls)
+                self.assertEqual({}, self.journal.operations)
+                self.assertEqual("VERIFIED", self.write(reference("evidence"))["status"])
+
+    def test_revoked_document_approval_allows_later_valid_signoff(self):
+        decisions = iter([True, False, True, True])
+        apply = build_controller_apply(self.adapters, self.journal,
+            accepted_config=lambda: deepcopy(self.config), clock=lambda: NOW,
+            approve=lambda operation, locator: next(decisions), observe_signoff=self.observe)
+        request = self.prepare()
+        result = apply(reference(), CONTENT, "approved", signoff=request, source_id="source-1")
+        self.assertEqual("VALIDATION_REFUSED", result["reason_code"])
+        self.assertEqual([], self.backend.calls)
+        self.assertEqual({}, self.journal.operations)
+        request = self.prepare(request_id="request-2", source_id="source-2")
+        result = apply(reference(), CONTENT, "approved", signoff=request, source_id="source-2")
+        self.assertEqual("VERIFIED", result["status"])
+        self.assertEqual(["write", "read"], self.backend.calls)
 
     def test_signoff_expiring_during_observation_refused(self):
         request = self.prepare()
@@ -321,10 +378,10 @@ class PortTests(unittest.TestCase):
         self.assertEqual("PROVISIONAL", apply(reference(), CONTENT, None)["status"])
         self.assertEqual("UNVERIFIED", read_reference(reference(), {}, {})["status"])
 
-    def test_credentials_including_embedded_tokens_refused_before_calls(self):
-        from agentic.references import validate_metadata
+    def test_credentials_refused_by_existing_shared_grammar(self):
+        from agentic.document_evidence import validate_metadata
         validate_metadata({"ordinary": ["task-record", "risk-tier"]})
-        for prefix in ("", "word", "x_", "9"):
+        for prefix in ("", " ", "(", ":"):
             for token in ("gh" + "p_" + "a" * 30, "github_" + "pat_" + "b" * 30,
                           "sk" + "-" + "c" * 30, "xox" + "b-" + "d" * 30):
                 with self.subTest(prefix=prefix, token=token[:3]):

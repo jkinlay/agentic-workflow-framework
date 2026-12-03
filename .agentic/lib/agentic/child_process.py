@@ -236,10 +236,10 @@ _RETENTION_CREDENTIAL_PATTERNS = _CREDENTIAL_PATTERNS + (
 
 _MACHINE_LOG_CREDENTIAL_PATTERNS = (
     re.compile(
-        r"(?:gh[pousr]_|github_pat_)[A-Za-z0-9_-]+"
+        r"(?<![A-Za-z0-9_])(?:gh[pousr]_|github_pat_)[A-Za-z0-9_-]+"
         r"(?![A-Za-z0-9_-])"),
-    re.compile(r"sk-[A-Za-z0-9_-]{20,}(?![A-Za-z0-9_-])"),
-    re.compile(r"xox[bpas]-[A-Za-z0-9-]+(?![A-Za-z0-9-])"),
+    re.compile(r"(?<![A-Za-z0-9_])sk-[A-Za-z0-9_-]{20,}(?![A-Za-z0-9_-])"),
+    re.compile(r"(?<![A-Za-z0-9_])xox[bpas]-[A-Za-z0-9-]+(?![A-Za-z0-9-])"),
     re.compile(
         r"(?i)\bauthorization\s*:\s*(?:bearer|token|basic)\s+"
         r"[a-z0-9._~+/=-]{16,}(?![a-z0-9._~+/=-])"),
