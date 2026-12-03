@@ -394,6 +394,82 @@ def specification_schemas():
             'specification-review': review}
 
 
+def jira_plan_schemas():
+    """Offline proposal and recorded review; neither grants write authority."""
+    key = text(pattern=r'^[A-Z][A-Z0-9_]*-[1-9][0-9]*$')
+    points = {'type': 'integer', **enum(1, 2, 3, 5, 8, 13, 21)}
+    strings = arr(text(pattern=r'\S'), 1, uniqueItems=True)
+    defaults = obj({
+        'team': text(pattern=r'\S'),
+        'sprint_length_working_days': integer(1, maximum=260),
+        'capacity_working_days': {'type': 'number', 'exclusiveMinimum': 0,
+                                  'maximum': 100000},
+        'lane_capacity': integer(1, maximum=1000),
+        'start_date': text(format='date'), 'sprint_goal': text(pattern=r'\S'),
+        'labels': strings,
+        'field_mapping': obj({name: text(pattern=r'\S')
+                              for name in ('team', 'start_date', 'story_points')})})
+    epic = obj({'id': key, 'project': text(), 'summary': text(pattern=r'\S'),
+        'component': text(pattern=r'^COMP-[0-9]{3,}$'),
+        'relative_size': points, 'labels': strings,
+        'existing_epic_key': key}, required=['id', 'project', 'summary', 'component',
+                                            'relative_size', 'labels'])
+    ticket = obj({'id': key, 'project': text(), 'epic': key,
+        'summary': text(pattern=r'\S'),
+        'acceptance_criteria': arr(obj({'text': text(pattern=r'\S'),
+            'requirements': arr(text(pattern=r'^REQ-[0-9]{3,}$'), 1,
+                                uniqueItems=True)}), 1),
+        'named_test': text(pattern=r'^TEST-[0-9]{3,}$'),
+        'estimate': obj({'working_days': {'type': 'number', 'exclusiveMinimum': 0,
+            'maximum': 260}, 'assumptions': strings}),
+        'story_points': points, 'milestone': key,
+        'existing_issue_key': key,
+        'priority': enum('Highest', 'High', 'Medium', 'Low', 'Lowest'),
+        'risk_tier': integer(1, maximum=3), 'closure_standard': const('FULL'),
+        'dependencies': arr(key, uniqueItems=True), 'files': arr(text(), uniqueItems=True),
+        'components': arr(text(pattern=r'^COMP-[0-9]{3,}$'), uniqueItems=True),
+        'labels': strings})
+    ticket['required'].remove('existing_issue_key')
+    ticket['anyOf'] = [{'properties': {field: {'minItems': 1}}}
+                       for field in ('files', 'components')]
+    milestone = obj({'id': key, 'sprint_index': integer(1, maximum=260),
+        'component': text(pattern=r'^COMP-[0-9]{3,}$'),
+        'what_to_show': text(pattern=r'\S'), 'pass_checks': strings,
+        'required_ticket_ids': arr(key, 1, uniqueItems=True),
+        'demo_story_points': points,
+        'demo_priority': enum('Highest', 'High', 'Medium', 'Low', 'Lowest'),
+        'existing_release_id': text(pattern=r'^[1-9][0-9]*$'),
+        'existing_demo_issue_key': key})
+    for field in ('existing_release_id', 'existing_demo_issue_key'):
+        milestone['required'].remove(field)
+    proposal = obj({'format': const('awf-jira-plan-proposal-1'),
+        'source_specification_sha256': DIGEST, 'planning_defaults': defaults,
+        'epics': arr(epic, 1, maxItems=128), 'tickets': arr(ticket, 1, maxItems=512),
+        'milestones': arr(milestone, 1, maxItems=260),
+        'existing_sprint_id': integer(1)})
+    proposal['required'].remove('existing_sprint_id')
+    resolution = nullable(obj({
+        **{name: text(pattern=r'\S') for name in ('actor', 'reason', 'evidence')},
+        'kind': enum('PLAN_CHANGE', 'OWNER_DECISION'), 'plan_sha256': DIGEST,
+        'owner_decision': nullable(obj({'path': text(pattern=r'\S'), 'sha256': DIGEST}))}))
+    review = obj({'format': const('awf-jira-plan-review-1'),
+        'plan_sha256': DIGEST, 'mechanical_sha256': DIGEST,
+        'round': integer(1, maximum=3), 'previous_record_sha256': nullable(DIGEST),
+        'inputs': obj({name: text(pattern=r'\S') for name in
+                       ('proposal', 'spec', 'config', 'plan', 'existing', 'mechanical')}),
+        'reviewer': obj({'identity': text(pattern=r'\S'), 'family': text(pattern=r'\S')}),
+        'marks': arr(obj({'criterion_id': enum(*(f'J-{i:02}' for i in range(1, 13))),
+            'mark': integer(0, maximum=10), 'reason': text(pattern=r'\S')}), 12, maxItems=12),
+        'findings': arr(obj({'id': text(pattern=r'^JF-[0-9]{3,}$'),
+            'criterion_id': enum('BOUNDARY', *(f'J-{i:02}' for i in range(1, 13))),
+            'seed_id': nullable(enum('BOUNDARY', 'J-01', 'J-05', 'J-06', 'J-09', 'J-12')),
+            'severity': enum('BLOCKER', 'MAJOR', 'MINOR', 'NOTE'),
+            'status': enum('OPEN', 'FIXED', 'OWNER_ACCEPTED'),
+            'evidence': text(pattern=r'\S'), 'description': text(pattern=r'\S'),
+            'resolution': resolution}), maxItems=512)})
+    return {'jira-plan-proposal': proposal, 'jira-plan-review': review}
+
+
 def status_report_schemas():
     """Report-only contracts; producer records retain their own verifiers."""
     unknown = obj({'status': const('UNKNOWN'), 'reason': text()})
@@ -1562,6 +1638,7 @@ def catalog(*, include_ticket_plan=True):
     for name in ('estimate_ref', 'forecast_ref'):
         schemas['ticket-contract']['properties'][name] = nullable(obj({'record_id': text(), 'sha256': DIGEST}))
     schemas.update(specification_schemas())
+    schemas.update(jira_plan_schemas())
     for name, schema in schemas.items():
         schema.update({"$schema": "https://json-schema.org/draft/2020-12/schema", "$id": f"urn:awf:1.2:{name}",
                        "title": f"Agentic Workflow 1.2 — {name}"})
