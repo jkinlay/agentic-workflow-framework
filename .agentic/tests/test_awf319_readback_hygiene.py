@@ -4,6 +4,7 @@ from hashlib import sha256
 import json
 import os
 from pathlib import Path
+import tempfile
 import unittest
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
@@ -26,7 +27,7 @@ class ReadbackHygieneTests(unittest.TestCase):
 
     def markers(self):
         nonce = uuid.uuid4().hex
-        return ('gh' + 'p_' + nonce, str(Path(os.environ['TEMP']) / nonce),
+        return ('gh' + 'p_' + nonce, str(Path(tempfile.gettempdir()) / nonce),
                 'provider-' + nonce + '\n' + 'trace-' + uuid.uuid4().hex)
 
     def retained(self):

@@ -584,7 +584,7 @@
     ".agentic/tests/test_awf319_join.py": "cb5a85f9f23bc44947518b34a76cfc345d82024d64cf3cb6637da55d0e4bd0db",
     ".agentic/tests/test_awf319_plan_apply.py": "bd24247f30b894cb613dc09146a2d686fa7a1a8cf312451c1133976b1c7bc792",
     ".agentic/tests/test_awf319_plan_write_second_look.py": "40f5603ba04e12ff434584af2f9bb0ea44936a44f1c8a94b4566ed135b862b87",
-    ".agentic/tests/test_awf319_readback_hygiene.py": "956a4bff73134e7249db1041e0db7caa1766c021ce69481607250c4e87ea35ea",
+    ".agentic/tests/test_awf319_readback_hygiene.py": "428b9ef9e74f36a6c2268e820fdc0415738bde81c21330de2b55492f5a919874",
     ".agentic/tests/test_awf34_configured_allowance_closure.py": "0c7e09f71c688cc7cfb39fad09eeaa71e31254734fa358a7bee6348ab67174b5",
     ".agentic/tests/test_awf36_automation_fixtures.py": "b458c1df63a738f95d9ef26d2de1d3f815894784ea795bc737bd3acf8c63d0aa",
     ".agentic/tests/test_awf36_controller_automation.py": "5284c37e0a30eb346bf64b1ca1978a354aef4275267382be63667be9ee109d6d",
