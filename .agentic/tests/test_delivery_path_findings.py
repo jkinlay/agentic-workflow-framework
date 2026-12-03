@@ -20,6 +20,222 @@ from agentic.cli import local_semantics
 
 class DeliveryFindingTests(T.DeliveryTests):
     # Reuse fixtures, without running the inherited test inventory a second time.
+    def unverified_delivery_assignment(self, store, config, path, mode):
+        from agentic.continuous_controller import (jira_assignment_state,
+            recover_jira_assignment, save_jira_assignment)
+        from agentic.intake_assignment import assign_intake
+        from agentic.canonical import canonical
+        self.snapshot['issue_id'] = self.contract['ticket']
+        self.contract['issue_id'] = self.contract['ticket']
+        self.contract['requirements_hash'] = fingerprint('requirements', self.snapshot)
+        intake = deepcopy(dict(config))
+        intake['jira']['enabled'] = False
+        self.contract.update(schema_version=4, delivery_path=path)
+        if path == 'design_procedure':
+            self.contract['responsible_reviewers'] = ['owner', 'procedure-reviewer']
+        else:
+            self.contract['acceptance_scope'] = {'build': self.refs['git'],
+                'environment': {'id': 'uat', 'revision': '7'},
+                'scenario': self.refs['document'], 'decider': 'owner'}
+        issue = self.contract['ticket']
+        assignment = assign_intake(intake, {'key': issue, 'contract': self.contract,
+            'summary': 'Routine procedure', 'description': '', 'risk_flags': [],
+            'write_paths': self.contract['scope']['expected_paths']}, {}, None,
+            now=NOW, controller_actor_id='fixture-controller')
+        if mode == 'recovered':
+            save_jira_assignment(store, config, assignment, {'read_back_status': 'UNKNOWN',
+                'writes_stopped': True, 'assignment_id': assignment['assignment_id'],
+                'mutation_attempted': False, 'write_stage': 'read_before'})
+            recover_jira_assignment(store, config, issue, NOW, resume_unattempted=True)
+        else:
+            # A later failed receipt must also invalidate a previously verified
+            # current copy, even though save_jira_assignment retains that copy.
+            if mode == 'stale_current':
+                save_jira_assignment(store, config, assignment, {'read_back_status': 'VERIFIED'})
+            status = mode if mode in ('UNKNOWN', 'FAILED') else 'NOT_ATTEMPTED'
+            record = save_jira_assignment(store, config, assignment, {'read_back_status': status})
+            if mode == 'unverified_current':
+                state = jira_assignment_state(store)
+                state.setdefault('tier_assignments', {})[issue] = record
+                with store.transaction() as db:
+                    db.execute('INSERT OR REPLACE INTO controller_meta VALUES(?,?)',
+                        ('intake_assignment_state', canonical(state).decode()))
+        state = jira_assignment_state(store)
+        self.assertNotIn(issue, state.get('jira_assignment_write_stops', {}))
+        if mode not in ('stale_current', 'unverified_current'):
+            self.assertNotIn(issue, state.get('tier_assignments', {}))
+        self.assertEqual(path, state['tier_assignment_history'][issue][-1]['delivery']['delivery_path'])
+
+    def unverified_lifecycle_fixture(self, path, mode):
+        import tempfile
+        import uuid
+        from agentic.continuous_controller import ContinuousControllerStore
+        root = Path(tempfile.gettempdir()) / ('delivery-unverified-' + uuid.uuid4().hex)
+        root.mkdir()
+        store = ContinuousControllerStore(root / 'controller.sqlite3', ['A'], worktree_roots=[ROOT])
+        config = dict(self.config)
+        self.unverified_delivery_assignment(store, config, path, mode)
+        return store, config
+
+    def unverified_delivery_cases(self):
+        for path in ('design_procedure', 'operational_acceptance'):
+            for mode in ('NOT_ATTEMPTED', 'recovered', 'UNKNOWN', 'FAILED',
+                         'unverified_current', 'stale_current'):
+                yield path, mode
+
+    def test_unverified_intake_blocks_single_ticket_merge_closure(self):
+        from test_continuous_controller import journaled_progress_inputs
+        from unittest.mock import Mock
+        for path, mode in self.unverified_delivery_cases():
+            self.setUp()
+            store, config = self.unverified_lifecycle_fixture(path, mode)
+            write = Mock()
+            with self.subTest(path=path, mode=mode):
+                with self.assertRaisesRegex(ValidationError, 'verified current delivery assignment'):
+                    journaled_progress_inputs(store, config, self.contract['ticket'], now=NOW,
+                                              record_callback=write)
+                self.assertFalse(write.called)
+                self.assertEqual([], store.jira_operations(self.contract['ticket']))
+
+    def test_absent_intake_keeps_legacy_software_contract_bytes(self):
+        from agentic.canonical import canonical
+        from agentic.continuous_controller import _batch_closure_contract
+        store, config = self.unverified_lifecycle_fixture('design_procedure', 'NOT_ATTEMPTED')
+        # Another ticket has no retained intake in this same store.
+        for contract in ({}, {'owner_closure_required': False},
+                         {'schema_version': 3, 'owner_closure_required': True}):
+            before = canonical(contract)
+            result = _batch_closure_contract(store, config, {'issue_id': 'EX-999'},
+                                             contract, legacy_software=True)
+            self.assertEqual(before, canonical(result))
+            self.assertEqual(before, canonical(contract))
+
+    def test_unverified_intake_keeps_block_assignment_recovery_available(self):
+        from agentic.continuous_controller import (jira_assignment_state,
+            production_jira_lifecycle, save_jira_assignment)
+        from test_continuous_controller import configured_jira_provider, jira_current
+        from unittest.mock import Mock
+        for path in ('design_procedure', 'operational_acceptance'):
+            self.setUp()
+            store, config = self.unverified_lifecycle_fixture(path, 'NOT_ATTEMPTED')
+            issue = self.contract['ticket']
+            assignment = jira_assignment_state(store)['tier_assignment_history'][issue][-1]
+            save_jira_assignment(store, config, assignment, {'read_back_status': 'UNKNOWN',
+                'writes_stopped': True, 'assignment_id': assignment['assignment_id'],
+                'mutation_attempted': False, 'write_stage': 'read_before'})
+            provider = configured_jira_provider(config)
+            write = Mock()
+            with self.subTest(path=path):
+                result = production_jira_lifecycle(store, config=config, contract={},
+                    event='BLOCK', facts={}, binding={'issue_id': issue}, issue_type='LEAF',
+                    state='MERGED', producer_id=provider['controller_actor_id'],
+                    run_id='00000000-0000-4000-8000-000000000004', now=NOW, evidence=[],
+                    transition_id='done-transition', merge_result_id='merge-1',
+                    observe_provider_identity=lambda: provider,
+                    observe_issue_identity=lambda key: {'issue_key': key, 'observed_at': NOW},
+                    observe_issue_policy=lambda key: {'issue_key': key, 'issue_type': 'LEAF',
+                        'observed_at': NOW, 'snapshot': self.snapshot},
+                    read_current_status=lambda binding: jira_current(binding, 'In Review', NOW),
+                    write_transition=write, read_transition=Mock())
+                self.assertFalse(result['planned'])
+                self.assertFalse(result.get('writes_stopped', False))
+                state = jira_assignment_state(store)
+                self.assertNotIn(issue, state['jira_assignment_write_stops'])
+                self.assertNotIn(issue, state.get('tier_assignments', {}))
+                self.assertEqual('NOT_ATTEMPTED', state['tier_assignment_history'][issue][-1]['jira']['read_back_status'])
+                self.assertFalse(write.called)
+
+    def test_unverified_intake_blocks_jira_lifecycle_cli_closure(self):
+        import importlib.util
+        import io
+        from contextlib import redirect_stdout
+        from unittest.mock import Mock
+        from test_continuous_controller import configured_jira_provider, jira_current
+        spec = importlib.util.spec_from_file_location('unverified_delivery_cli',
+            ROOT / '.agentic' / 'scripts' / 'continuous_controller.py')
+        cli = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cli)
+        for path, mode in self.unverified_delivery_cases():
+            self.setUp()
+            store, config = self.unverified_lifecycle_fixture(path, mode)
+            issue = self.contract['ticket']
+            provider = configured_jira_provider(config)
+            write = Mock(side_effect=lambda record: {'operation_id': record['operation_id'],
+                'issue_id': issue, 'status': 'ATTEMPTED',
+                'observed_at': NOW, 'jira_provider': provider})
+            adapters = {'observe_provider_identity': lambda: provider,
+                'observe_issue_identity': lambda key: {'issue_key': key, 'observed_at': NOW},
+                'observe_issue_policy': lambda key: {'issue_key': key, 'issue_type': 'LEAF',
+                    'observed_at': NOW, 'snapshot': self.snapshot},
+                'read_current_status': lambda binding: jira_current(binding, 'In Review', NOW),
+                'write_transition': write,
+                'read_transition': lambda record, operation: {'issue_id': issue, 'status': 'Done',
+                    'actor': provider['controller_actor_id'], 'observed_at': NOW, 'jira_provider': provider}}
+            inputs = {'config.json': config, 'contract.json': {'owner_closure_required': False},
+                'facts.json': {'merge_confirmed': True, 'closeout_valid': True},
+                'binding.json': {'issue_id': issue}}
+            argv = ['--state', str(store.path), '--stream', 'A', '--worktree-root', str(ROOT),
+                '--project-config', str(Path('records') / 'config.json'), 'jira-lifecycle',
+                '--contract', str(Path('records') / 'contract.json'), '--event', 'JIRA_RECONCILED',
+                '--facts', str(Path('records') / 'facts.json'), '--binding', str(Path('records') / 'binding.json'),
+                '--lifecycle-state', 'MERGED', '--producer-id', provider['controller_actor_id'],
+                '--run-id', '00000000-0000-4000-8000-000000000003', '--now', NOW,
+                '--transition-id', 'done-transition', '--merge-result-id', 'merge-1']
+            with self.subTest(path=path, mode=mode), patch.object(cli, 'load',
+                    side_effect=lambda file: inputs[Path(file).name]), patch.object(cli,
+                    '_load_reviewed_adapters', return_value=adapters), redirect_stdout(io.StringIO()):
+                with self.assertRaisesRegex(ValidationError, 'verified current delivery assignment'):
+                    cli.main(argv, default_root=ROOT)
+                self.assertFalse(write.called)
+                self.assertEqual([], store.jira_operations(issue))
+
+    def test_unverified_intake_blocks_batch_merge_closure(self):
+        import test_merge_train_controller as batch_tests
+        for path, mode in self.unverified_delivery_cases():
+            case = batch_tests.BatchReconciliationSafetyTests()
+            case.setUp()
+            try:
+                for member in case.batch['constituents']:
+                    self.setUp()
+                    self.contract['ticket'] = member['binding']['issue_id']
+                    self.unverified_delivery_assignment(case.store, case.config, path, mode)
+                spy = batch_tests.JiraSpy()
+                with self.subTest(path=path, mode=mode):
+                    result = case.run_batch(spy)
+                    self.assertFalse(result['complete'])
+                    self.assertFalse(any(call[0] == 'write' for call in spy.calls))
+            finally:
+                case.doCleanups()
+
+    def test_unverified_intake_blocks_owner_closure_observation(self):
+        from agentic.continuous_controller import _observe_owner_jira_closeout
+        from test_continuous_controller import configured_jira_provider, jira_current
+        from unittest.mock import Mock
+        for path, mode in self.unverified_delivery_cases():
+            self.setUp()
+            store, config = self.unverified_lifecycle_fixture(path, mode)
+            provider = configured_jira_provider(config)
+            issue = self.contract['ticket']
+            def owner_observation(binding):
+                current = jira_current(binding, 'Done', NOW)
+                current['owner_closure'] = {'issue_id': issue, 'jira_provider': provider,
+                    'status': 'Done', 'from_status': 'In Review', 'actor': 'human-owner',
+                    'history_id': '1234', 'transition_at': NOW, 'observed_at': NOW}
+                return current
+            read = Mock(side_effect=owner_observation)
+            with self.subTest(path=path, mode=mode):
+                result = _observe_owner_jira_closeout(store, config,
+                    binding={'issue_id': self.contract['ticket']},
+                    provider=provider, producer_id='fixture-controller',
+                    run_id='00000000-0000-4000-8000-000000000004', now=NOW, evidence=[],
+                    transition_id='done-transition', merge_result_id='merge-1',
+                    facts={'merge_confirmed': True, 'closeout_valid': True},
+                    read_current_status=read, contract={'owner_closure_required': True}, policy={})
+                self.assertEqual('HELD', result.get('status'))
+                self.assertIn('verified current delivery assignment', result['reason'])
+                self.assertFalse(read.called)
+                self.assertEqual([], store.jira_operations(self.contract['ticket']))
+
     def retained_lifecycle_fixture(self, path):
         import tempfile
         import uuid

@@ -2196,7 +2196,7 @@ def production_batch_closeout(store, *, config, request, coordinator,
 		'count_allowed': False, 'execution_authority': False}
 
 
-def _batch_closure_contract(store, config, binding, supplied=None, *, legacy_software=False):
+def _batch_closure_contract(store, config, binding, supplied=None, *, legacy_software=False, closure=True):
 	"""Resolve protected intake for batch and ordinary lifecycle writes."""
 	from .delivery import delivery_path, intake_delivery, resolved_delivery_path
 	issue = binding['issue_id']
@@ -2206,12 +2206,28 @@ def _batch_closure_contract(store, config, binding, supplied=None, *, legacy_sof
 		contract['ticket'] = issue
 	accepted = intake_delivery(config, issue)
 	state = jira_assignment_state(store)
+	current = state.get('tier_assignments', {}).get(issue)
+	history = state.get('tier_assignment_history', {}).get(issue, [])
+	retained_delivery = [record for record in [current, *history]
+		if isinstance(record, dict) and 'delivery' in record]
+	if closure and retained_delivery:
+		# A receipt in history is still an intake binding, even when recovery
+		# cleared its stop without making the assignment current. Never let an
+		# absent or stale current copy turn that binding into software delivery.
+		reason = 'UNVERIFIED: accepted intake needs a verified current delivery assignment'
+		_require(isinstance(current, dict) and 'delivery' in current and
+			isinstance(current.get('jira'), dict) and current['jira'].get('read_back_status') == 'VERIFIED', reason)
+		_require(all(record['delivery'] == current['delivery'] for record in retained_delivery), reason)
+		_require(all(record == current for record in history
+			if record.get('assignment_id') == current.get('assignment_id')), reason)
 	if issue in state.get('tier_assignments', {}):
 		from .intake_assignment import load_runtime_assignments
 		working = dict(config)
 		working.pop('_awf_runtime', None)
 		load_runtime_assignments(working, state, ticket_key=issue)
 		retained = intake_delivery(working, issue)
+		_require(not closure or not retained_delivery or retained is not None,
+			'UNVERIFIED: accepted intake needs a verified current delivery assignment')
 		_require(accepted is None or accepted == retained, 'Batch accepted intake delivery changed')
 		config, accepted = working, retained
 	# Ordinary software lifecycle calls predate intake delivery bindings. Keep
@@ -4687,7 +4703,8 @@ def _production_jira_lifecycle(store, *, config, contract, event, facts, binding
 	except Exception as exc:
 		return {'planned': False, 'status': 'NOT_ATTEMPTED', 'reason': f'Jira pre-write observation failed: {type(exc).__name__}', 'writes_stopped': True, 'execution_authority': False}
 	from .jira_lifecycle import planned_write, transition_record, apply_read_back, owner_closure_required
-	contract = _batch_closure_contract(store, config, binding, contract, legacy_software=True)
+	contract = _batch_closure_contract(store, config, binding, contract, legacy_software=True,
+		closure=event == 'JIRA_RECONCILED')
 	owner_closure_contract = deepcopy(contract)
 	contract = deepcopy(contract)
 	contract['owner_closure_required'] = bool(contract.get('owner_closure_required')) or owner_closure_required(config, policy['snapshot'])
@@ -4794,7 +4811,8 @@ def _production_jira_lifecycle(store, *, config, contract, event, facts, binding
 			try:
 				policy = _observe_jira_write_policy(config, issue, observe_issue_policy, now, store=store)
 				_require(policy['issue_type'] == issue_type, 'Jira issue type changed before the write')
-				_require(_batch_closure_contract(store, config, binding, contract, legacy_software=True) == contract,
+				_require(_batch_closure_contract(store, config, binding, contract, legacy_software=True,
+					closure=event == 'JIRA_RECONCILED') == contract,
 					'Accepted intake delivery changed before Jira write')
 				_require(event != 'JIRA_RECONCILED' or not owner_closure_required(config, policy['snapshot']),
 					'owner_closure_required: ticket stays In Review until an owner-closure record arrives')

@@ -1837,6 +1837,42 @@
       "regression_id": "AWF322-R1-F02",
       "source_finding_id": "AWF322-PR331-R1-F02",
       "test_id": "DeliveryFindingTests.test_delivery_gate_rejects_contract_tier_below_genuine_intake_assignment"
+    },
+    {
+      "category": "receipt-replay",
+      "evidence_path": ".agentic/tests/test_delivery_path_findings.py",
+      "name": "Unverified retained intake blocks single ticket merge closure",
+      "permanent": true,
+      "regression_id": "AWF322-S6-F01-SINGLE",
+      "source_finding_id": "AWF322-PR331-F01-RETAINED-INTAKE",
+      "test_id": "DeliveryFindingTests.test_unverified_intake_blocks_single_ticket_merge_closure"
+    },
+    {
+      "category": "receipt-replay",
+      "evidence_path": ".agentic/tests/test_delivery_path_findings.py",
+      "name": "Unverified retained intake blocks lifecycle CLI closure",
+      "permanent": true,
+      "regression_id": "AWF322-S6-F01-CLI",
+      "source_finding_id": "AWF322-PR331-F01-RETAINED-INTAKE-CLI",
+      "test_id": "DeliveryFindingTests.test_unverified_intake_blocks_jira_lifecycle_cli_closure"
+    },
+    {
+      "category": "receipt-replay",
+      "evidence_path": ".agentic/tests/test_delivery_path_findings.py",
+      "name": "Unverified retained intake blocks batch merge closure",
+      "permanent": true,
+      "regression_id": "AWF322-S6-F01-BATCH",
+      "source_finding_id": "AWF322-PR331-F01-RETAINED-INTAKE-BATCH",
+      "test_id": "DeliveryFindingTests.test_unverified_intake_blocks_batch_merge_closure"
+    },
+    {
+      "category": "receipt-replay",
+      "evidence_path": ".agentic/tests/test_delivery_path_findings.py",
+      "name": "Unverified retained intake blocks owner closure observation",
+      "permanent": true,
+      "regression_id": "AWF322-S6-F01-OWNER",
+      "source_finding_id": "AWF322-PR331-F01-RETAINED-INTAKE-OWNER",
+      "test_id": "DeliveryFindingTests.test_unverified_intake_blocks_owner_closure_observation"
     }
   ]
 }
