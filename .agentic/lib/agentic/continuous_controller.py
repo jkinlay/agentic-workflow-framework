@@ -2196,13 +2196,14 @@ def production_batch_closeout(store, *, config, request, coordinator,
 		'count_allowed': False, 'execution_authority': False}
 
 
-def _batch_closure_contract(store, config, binding, supplied=None):
-	"""Resolve protected intake independently of the Jira policy observer."""
-	from .delivery import intake_delivery, resolved_delivery_path
+def _batch_closure_contract(store, config, binding, supplied=None, *, legacy_software=False):
+	"""Resolve protected intake for batch and ordinary lifecycle writes."""
+	from .delivery import delivery_path, intake_delivery, resolved_delivery_path
 	issue = binding['issue_id']
 	contract = deepcopy(supplied or {})
-	_require(contract.get('ticket', issue) == issue, 'Batch delivery contract names another ticket')
-	contract['ticket'] = issue
+	if not legacy_software:
+		_require(contract.get('ticket', issue) == issue, 'Batch delivery contract names another ticket')
+		contract['ticket'] = issue
 	accepted = intake_delivery(config, issue)
 	state = jira_assignment_state(store)
 	if issue in state.get('tier_assignments', {}):
@@ -2213,6 +2214,13 @@ def _batch_closure_contract(store, config, binding, supplied=None):
 		retained = intake_delivery(working, issue)
 		_require(accepted is None or accepted == retained, 'Batch accepted intake delivery changed')
 		config, accepted = working, retained
+	# Ordinary software lifecycle calls predate intake delivery bindings. Keep
+	# their contract bytes and validation unchanged only when none is retained.
+	if legacy_software:
+		if accepted is None and delivery_path(contract) == 'software_change':
+			return contract
+		_require(contract.get('ticket', issue) == issue, 'Delivery contract names another ticket')
+		contract['ticket'] = issue
 	if accepted is not None and 'contract_hash' in binding:
 		_require(binding['contract_hash'] == accepted['contract_hash'], 'Batch contract differs from accepted intake digest')
 	contract['delivery_path'] = resolved_delivery_path(config, contract, ticket_key=issue)
@@ -2684,7 +2692,13 @@ def _observe_owner_jira_closeout(store, config, *, binding, provider, producer_i
 	from .jira_lifecycle import transition_record, apply_read_back, EVENT_GUARDS
 	reason = 'owner_closure_required: owner closes in Jira; then run jira-lifecycle JIRA_RECONCILED to observe actor-bound Done evidence'
 	try:
-		_require(all(facts.get(key) is True for key in EVENT_GUARDS['JIRA_RECONCILED']), 'JIRA_RECONCILED requires verified merge and closeout guards')
+		from .delivery import delivery_path
+		closure_contract = _batch_closure_contract(store, config, binding, contract, legacy_software=True)
+		if delivery_path(closure_contract) == 'software_change':
+			_require(all(facts.get(key) is True for key in EVENT_GUARDS['JIRA_RECONCILED']), 'JIRA_RECONCILED requires verified merge and closeout guards')
+		else:
+			_require(facts.get('terminal_verified') is True and facts.get('closeout_valid') is True,
+				'JIRA_RECONCILED requires verified terminal and closeout guards')
 		with _batch_jira_ownership(store, issue_id=binding['issue_id']) as owned:
 			_require(owned, 'Jira issue has a live owner')
 			from .jira_owner_policy import closure_scope
@@ -4673,6 +4687,7 @@ def _production_jira_lifecycle(store, *, config, contract, event, facts, binding
 	except Exception as exc:
 		return {'planned': False, 'status': 'NOT_ATTEMPTED', 'reason': f'Jira pre-write observation failed: {type(exc).__name__}', 'writes_stopped': True, 'execution_authority': False}
 	from .jira_lifecycle import planned_write, transition_record, apply_read_back, owner_closure_required
+	contract = _batch_closure_contract(store, config, binding, contract, legacy_software=True)
 	owner_closure_contract = deepcopy(contract)
 	contract = deepcopy(contract)
 	contract['owner_closure_required'] = bool(contract.get('owner_closure_required')) or owner_closure_required(config, policy['snapshot'])
@@ -4779,6 +4794,8 @@ def _production_jira_lifecycle(store, *, config, contract, event, facts, binding
 			try:
 				policy = _observe_jira_write_policy(config, issue, observe_issue_policy, now, store=store)
 				_require(policy['issue_type'] == issue_type, 'Jira issue type changed before the write')
+				_require(_batch_closure_contract(store, config, binding, contract, legacy_software=True) == contract,
+					'Accepted intake delivery changed before Jira write')
 				_require(event != 'JIRA_RECONCILED' or not owner_closure_required(config, policy['snapshot']),
 					'owner_closure_required: ticket stays In Review until an owner-closure record arrives')
 				require_jira_ticket_writes_allowed(store, config, binding, operation_id=record['operation_id'],

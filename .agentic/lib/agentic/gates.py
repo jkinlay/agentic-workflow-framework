@@ -771,6 +771,10 @@ def evaluate_delivery_final_gate(contract, closeout, *, contracts, reader=None, 
         raise ValidationError("Delivery ticket is outside configured Jira scope")
     check_tier_declaration(config, contract,
                            contract["scope"]["expected_paths"] + contract["scope"]["allowed_adjacent_paths"])
+    from .review_tiers import round_cap, runtime_assignment
+    assignment_record = runtime_assignment(config, ticket_key=contract["ticket"])
+    if assignment_record is not None:
+        round_cap(contract["risk_tier"], assignment_record=assignment_record)
     unique(contract["acceptance_criteria"], "id", "contract acceptance criterion")
     if not dependencies_satisfied(contract["dependencies"]):
         raise ValidationError("Delivery contract dependencies are not satisfied")

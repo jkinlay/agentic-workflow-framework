@@ -89,7 +89,7 @@ class DeliveryTests(unittest.TestCase):
         assignment = assign_intake(intake_config, {
             'key': c['ticket'], 'contract': c, 'summary': 'Routine work',
             'description': '', 'risk_flags': [],
-            'write_paths': [(Path('docs') / 'procedure.md').as_posix()]},
+            'write_paths': c['scope']['expected_paths']},
             state, None, now=NOW, controller_actor_id='fixture-controller')
         self.config = _ReviewedConfigWithRuntime(dict(self.config), {
             'intake_assignments': {c['ticket']: assignment}})

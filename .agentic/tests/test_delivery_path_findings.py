@@ -20,6 +20,150 @@ from agentic.cli import local_semantics
 
 class DeliveryFindingTests(T.DeliveryTests):
     # Reuse fixtures, without running the inherited test inventory a second time.
+    def retained_lifecycle_fixture(self, path):
+        import tempfile
+        import uuid
+        from agentic.continuous_controller import ContinuousControllerStore, save_jira_assignment
+        from agentic.policy import policy_hash
+        from agentic.review_tiers import runtime_assignment
+        from agentic.gates import evaluate_delivery_final_gate
+        self.snapshot['issue_id'] = self.contract['ticket']
+        self.contract['issue_id'] = self.contract['ticket']
+        self.contract['requirements_hash'] = fingerprint('requirements', self.snapshot)
+        self.contract['policy_hash'] = policy_hash(self.config, self.workflow)
+        closeout = self.prepare(path)
+        gate = evaluate_delivery_final_gate(self.contract, closeout, contracts=self.contracts,
+            reader=self.reader, current_document=lambda ref: ref, **self.gate_context())
+        self.assertEqual('DELIVERY_VERIFIED', gate['conclusion'])
+        root = Path(tempfile.gettempdir()) / ('delivery-reconciliation-' + uuid.uuid4().hex)
+        root.mkdir()
+        store = ContinuousControllerStore(root / 'controller.sqlite3', ['A'], worktree_roots=[ROOT])
+        config = dict(self.config)  # The ordinary route must load its own protected intake.
+        save_jira_assignment(store, config, runtime_assignment(self.config, ticket_key=self.contract['ticket']),
+                             {'read_back_status': 'VERIFIED'})
+        return store, config
+
+    def test_single_ticket_merge_cannot_bypass_retained_delivery_terminal(self):
+        from test_continuous_controller import journaled_progress_inputs
+        from unittest.mock import Mock
+        for path in ('design_procedure', 'operational_acceptance'):
+            self.setUp()
+            store, config = self.retained_lifecycle_fixture(path)
+            write = Mock()
+            with self.subTest(path=path):
+                # This is the reviewer's reduced-contract, merge-only reproduction.
+                with self.assertRaisesRegex(ValidationError, 'terminal_verified'):
+                    journaled_progress_inputs(store, config, self.contract['ticket'], now=NOW,
+                                              record_callback=write)
+                self.assertFalse(write.called)
+                self.assertEqual([], store.jira_operations(self.contract['ticket']))
+
+    def test_jira_lifecycle_cli_resolves_protected_delivery_before_write(self):
+        import importlib.util
+        import io
+        from contextlib import redirect_stdout
+        from unittest.mock import Mock
+        from test_continuous_controller import configured_jira_provider, jira_current
+        spec = importlib.util.spec_from_file_location('delivery_controller_cli',
+            ROOT / '.agentic' / 'scripts' / 'continuous_controller.py')
+        cli = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cli)
+        for path in ('design_procedure', 'operational_acceptance'):
+            self.setUp()
+            store, config = self.retained_lifecycle_fixture(path)
+            issue = self.contract['ticket']
+            provider = configured_jira_provider(config)
+            write = Mock(side_effect=lambda record: {'operation_id': record['operation_id'],
+                'issue_id': issue, 'status': 'ATTEMPTED', 'observed_at': NOW, 'jira_provider': provider})
+            adapters = {
+                'observe_provider_identity': lambda: provider,
+                'observe_issue_identity': lambda key: {'issue_key': key, 'observed_at': NOW},
+                'observe_issue_policy': lambda key: {'issue_key': key, 'issue_type': 'LEAF',
+                    'observed_at': NOW, 'snapshot': self.snapshot},
+                'read_current_status': lambda binding: jira_current(binding, 'In Review', NOW),
+                'write_transition': write,
+                'read_transition': lambda record, operation: {'issue_id': issue, 'status': 'Done',
+                    'actor': provider['controller_actor_id'], 'observed_at': NOW, 'jira_provider': provider}}
+            inputs = {'config.json': config, 'contract.json': {'owner_closure_required': False},
+                      'facts.json': {'merge_confirmed': True, 'closeout_valid': True},
+                      'binding.json': {'issue_id': issue}}
+            argv = ['--state', str(store.path), '--stream', 'A', '--worktree-root', str(ROOT),
+                    '--project-config', str(Path('records') / 'config.json'), 'jira-lifecycle',
+                    '--contract', str(Path('records') / 'contract.json'),
+                    '--event', 'JIRA_RECONCILED', '--facts', str(Path('records') / 'facts.json'),
+                    '--binding', str(Path('records') / 'binding.json'),
+                    '--lifecycle-state', 'MERGED', '--producer-id', provider['controller_actor_id'],
+                    '--run-id', '00000000-0000-4000-8000-000000000003', '--now', NOW,
+                    '--transition-id', 'done-transition', '--merge-result-id', 'merge-1']
+            with self.subTest(path=path), patch.object(cli, 'load', side_effect=lambda file: inputs[Path(file).name]), \
+                    patch.object(cli, '_load_reviewed_adapters', return_value=adapters), redirect_stdout(io.StringIO()):
+                with self.assertRaisesRegex(ValidationError, 'terminal_verified'):
+                    cli.main(argv, default_root=ROOT)
+            with self.subTest(path=path, stage='no write or intent'):
+                self.assertFalse(write.called)
+                self.assertEqual([], store.jira_operations(issue))
+
+    def test_delivery_gate_rejects_contract_tier_below_genuine_intake_assignment(self):
+        from agentic.cli import _ReviewedConfigWithRuntime
+        from agentic.intake_assignment import assign_intake
+        from agentic.gates import evaluate_delivery_final_gate
+        for path in ('design_procedure', 'operational_acceptance'):
+            self.setUp()
+            closeout = self.prepare(path)
+            config = deepcopy(dict(self.config))
+            config['jira']['enabled'] = False
+            assignment = assign_intake(config, {'key': self.contract['ticket'], 'contract': self.contract,
+                'summary': 'Governance procedure', 'description': '', 'risk_flags': [],
+                'write_paths': self.contract['scope']['expected_paths']}, {}, None,
+                now=NOW, controller_actor_id='fixture-controller')
+            self.assertEqual(3, assignment['tier'])
+            self.assertEqual(2, self.contract['risk_tier'])
+            self.config = _ReviewedConfigWithRuntime(dict(self.config), {
+                'intake_assignments': {self.contract['ticket']: assignment}})
+            self.authority.config = deepcopy(self.config)
+            with self.subTest(path=path), self.assertRaisesRegex(ValidationError, 'disagrees with assignment'):
+                evaluate_delivery_final_gate(self.contract, closeout, contracts=self.contracts,
+                    reader=self.reader, current_document=lambda ref: ref, **self.gate_context())
+
+    def test_owner_closure_observation_requires_retained_delivery_terminal(self):
+        from agentic.continuous_controller import production_jira_lifecycle
+        from test_continuous_controller import configured_jira_provider, jira_current
+        from unittest.mock import Mock
+        for path in ('design_procedure', 'operational_acceptance'):
+            self.setUp()
+            store, config = self.retained_lifecycle_fixture(path)
+            issue = self.contract['ticket']
+            provider = configured_jira_provider(config)
+            reads, write = [], Mock()
+            def read(binding):
+                reads.append(binding)
+                current = jira_current(binding, 'Done', NOW)
+                if 'owner_closure_status_id' in binding:
+                    current['owner_closure'] = {'issue_id': issue, 'jira_provider': provider,
+                        'status': 'Done', 'from_status': 'In Review', 'actor': 'human-owner',
+                        'history_id': '1234', 'transition_at': NOW, 'observed_at': NOW}
+                return current
+            arguments = dict(config=config, contract={'owner_closure_required': True},
+                event='JIRA_RECONCILED', binding={'issue_id': issue}, issue_type='LEAF', state='MERGED',
+                producer_id=provider['controller_actor_id'], run_id='00000000-0000-4000-8000-000000000004',
+                now=NOW, evidence=[], transition_id='done-transition', merge_result_id='terminal-1',
+                observe_provider_identity=lambda: provider,
+                observe_issue_identity=lambda key: {'issue_key': key, 'observed_at': NOW},
+                observe_issue_policy=lambda key: {'issue_key': key, 'issue_type': 'LEAF',
+                    'observed_at': NOW, 'snapshot': self.snapshot}, read_current_status=read,
+                write_transition=write, read_transition=Mock())
+            with self.subTest(path=path):
+                refused = production_jira_lifecycle(store, **arguments,
+                    facts={'merge_confirmed': True, 'closeout_valid': True})
+                self.assertEqual('HELD', refused.get('status'))
+                self.assertIn('terminal', refused['reason'])
+                self.assertEqual(1, len(reads))
+                accepted = production_jira_lifecycle(store, **arguments,
+                    facts={'terminal_verified': True, 'closeout_valid': True})
+                self.assertEqual('SUCCEEDED', accepted['record']['status'])
+                self.assertEqual('human-owner', accepted['owner_closure']['actor'])
+                self.assertFalse(write.called)
+
     def test_untrusted_contract_context_is_refused(self):
         for field, value in (("project_id", "11111111-1111-4111-8111-111111111111"),
                              ("repository_id", 7654321), ("policy_hash", "0" * 64),
@@ -202,7 +346,7 @@ class DeliveryFindingTests(T.DeliveryTests):
         config, state = deepcopy(self.config), {}
         config["jira"]["enabled"] = False
         item = {"key": self.contract["ticket"], "contract": self.contract, "summary": "Document review",
-                "description": "", "risk_flags": [], "write_paths": [(Path("docs") / "procedure.md").as_posix()]}
+                "description": "", "risk_flags": [], "write_paths": self.contract['scope']['expected_paths']}
         record = assign_intake(config, item, state, None, now=NOW, controller_actor_id="fixture-controller")
         reviewed = _ReviewedConfigWithRuntime(self.config, {"intake_assignments": {item["key"]: record}})
         legacy = deepcopy(self.contract)

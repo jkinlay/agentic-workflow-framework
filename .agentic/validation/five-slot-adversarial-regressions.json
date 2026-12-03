@@ -1819,6 +1819,24 @@
       "regression_id": "AWF322-S4-PROMPT",
       "source_finding_id": "AWF322-SECOND-ADVISORY-PROMPT",
       "test_id": "DeliveryFindingTests.test_every_main_controller_rule_sentence_survives"
+    },
+    {
+      "category": "receipt-replay",
+      "evidence_path": ".agentic/tests/test_delivery_path_findings.py",
+      "name": "Single ticket CLI reconciliation resolves protected delivery before Done",
+      "permanent": true,
+      "regression_id": "AWF322-R1-F01",
+      "source_finding_id": "AWF322-PR331-R1-F01",
+      "test_id": "DeliveryFindingTests.test_jira_lifecycle_cli_resolves_protected_delivery_before_write"
+    },
+    {
+      "category": "receipt-replay",
+      "evidence_path": ".agentic/tests/test_delivery_path_findings.py",
+      "name": "Delivery closure cannot reduce the sealed intake review tier",
+      "permanent": true,
+      "regression_id": "AWF322-R1-F02",
+      "source_finding_id": "AWF322-PR331-R1-F02",
+      "test_id": "DeliveryFindingTests.test_delivery_gate_rejects_contract_tier_below_genuine_intake_assignment"
     }
   ]
 }
