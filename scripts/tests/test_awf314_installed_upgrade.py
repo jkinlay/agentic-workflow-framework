@@ -291,7 +291,7 @@ class InstalledStandardsTests(unittest.TestCase):
             'd054e0c23663f5eeb0d4e186a8d4b1567103b779e0b1739dd7a885b29f3f3368'))
         expected.update(PROMPTS)
         expected.add('.agentic/docs/coding-standards.md')
-        self.assertEqual(8, len(list((ROOT / '.agentic/tests').glob('test_awf314_*.py'))))
+        self.assertEqual(9, len(list((ROOT / '.agentic/tests').glob('test_awf314_*.py'))))
         for relative in sorted(expected):
             with self.subTest(path=relative):
                 self.assertIn(relative, self.manifest['files'])

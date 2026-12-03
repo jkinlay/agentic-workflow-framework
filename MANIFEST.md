@@ -1035,7 +1035,7 @@ The machine manifest excludes itself and this human-readable file to avoid recur
 | `scripts/tests/test_awf307_jira_configuration_defaults.py` | `7150492e1e6ede1bfb710dcb362fd19b8e288bae4fd2b50a9d95c2e7f03cf1cd` |
 | `scripts/tests/test_awf307_shared_owner_source_forms.py` | `422e110cdf21c8cb40c1d61b37a25fa9c7242eb74d512e03a75c42c88df2904d` |
 | `scripts/tests/test_awf312_link_checks.py` | `e39f3c31853e22697fe3768899ebaa8c3312a913a553eb581f8f630c94c8ab1d` |
-| `scripts/tests/test_awf314_installed_upgrade.py` | `7d9cc277af5427910e2cbbcd63e4d3dfd465a3746261a36d85136df4540a717a` |
+| `scripts/tests/test_awf314_installed_upgrade.py` | `521071828f823fb8df7e95983b50448882b557ef7dd40d15b0f2a74c8d0b9818` |
 | `scripts/tests/test_awf36_controller_config_generation.py` | `88eb3278e8ea5fad54ef58dadf6fc4821c0f2efb78e64d772bb8fda8bf6f345f` |
 | `scripts/tests/test_awf88_resource_ceilings.py` | `593dbb5275cc7f5291836fce74b43a53dd7d0048d5e1e5de616128c28a9616e7` |
 | `scripts/tests/test_build_release_adoptable_source.py` | `c86bd0de0e061de0fe8e9801e4dd5bf1ab1cd6a01c73e78a577ce6dc0ca602ae` |
