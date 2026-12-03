@@ -4,7 +4,7 @@
 
 ## Risk tiers
 
-Contracts declare justified `risk_tier` 1-3; uncertain is Tier 2. Tier 1 requires eligible, unprotected paths and no true `risk_flags`. The gate recomputes it. Changes require owner-signed `tier-reassignment`, re-issued contract and rebound records.
+Contracts justify `risk_tier` 1-3; uncertainty: Tier 2. Tier 1 requires eligible, unprotected paths and no true `risk_flags`. The gate recomputes it. Changes require owner-signed `tier-reassignment`, re-issued contract and rebound records.
 
 Tier 1 uses one critic; findings advise. Tier 2 has three rounds, then tickets P2s and routes P1s to the owner. Tier 3 covers governance, release, merge/qualification and CI, is capped at three, and requires candidate-bound owner review. Boundaries always block.
 
@@ -24,15 +24,15 @@ BLOCKER/MAJOR findings carry `{criterion_id}` or `{boundary_code}` from `PROTECT
 
 `authorization.verify_owner_record` requires exact `AWF1.2 DISPOSE`, a trusted actor, one unedited comment per record, and a verifier independent of worker/critic. Cap dispositions sign `cycles/extensions:ids/successor` (`-` when absent; URL-encoded for `RESCOPE`); tier/closure records sign `head=-`.
 
-Every lane review critic run needs an AWF-native `review-verdict` and `critic_artifact_binding`; auxiliary critic analyses are not rounds. `disposition-request` verifies head/bytes, creates a unique `authorization_request_id` and renders exact `AWF1.2 DISPOSE`. Only the resulting unedited comment from `merge_gate.trusted_owner_ids` supports close/extend/merge. `cap-plan` requires that verdict and matching project, ticket, policy and candidate.
+Every lane review critic run needs an AWF-native `review-verdict` and `critic_artifact_binding`; auxiliary critic analyses are not rounds. `disposition-request` verifies head/bytes, creates a unique `authorization_request_id` and renders exact `AWF1.2 DISPOSE`. Only unedited comments from `merge_gate.trusted_owner_ids` supports close/extend/merge. `cap-plan` requires that verdict and matching project, ticket, policy and candidate.
 
-Release 1.9.5 adds `merge_gate.trusted_owner_ids` after #154; earlier injected tests grant no live dispositions.
+`merge_gate.trusted_owner_ids` (1.9.5, #154): earlier injected tests grant no dispositions.
 
 ## Automation account separation
 
-Separate publication/collection bot/App credentials stay in the host secret store, never worktrees/records. With the setting unset, the configured bot must be absent from `trusted_owner_ids`; ambiguity refuses. Owner credentials stay human-held; automation never uses or impersonates the owner account.
+Publication/collection bot/App credentials stay in host secrets, never worktrees/records. With the setting unset, the configured bot must be absent from `trusted_owner_ids`; ambiguity refuses. Owner credentials stay human-held; automation never uses or impersonates the owner account.
 
-Both opt-outs default null: [GitHub](SHARED-OWNER-PATHS.md), [accepted-policy Jira requirements](SHARED-JIRA-OWNER-POLICY.md). Prefer separate accounts.
+Opt-outs default null: [GitHub](SHARED-OWNER-PATHS.md), [accepted-policy Jira requirements](SHARED-JIRA-OWNER-POLICY.md). Prefer separate accounts.
 
 ## Closure standard
 
@@ -65,12 +65,12 @@ Only the controller writes. `WORKER_STARTED` → `in_progress`; `PR_READY` → `
 
 ## Digests, skips, parity, resources, preflight
 
-`digest` renders fixed state, gates, findings, validation, reviewer and authority; `--prose` caps free text at 80 words. Posted digests are hash-bound `evidence_comment`s, never transitions.
+`digest` renders state/gates/findings/validation/reviewer/authority; `--prose` caps text at 80 words. Hash-bound `evidence_comment`s never transition.
 
-Worker validation records discovered/executed tests, fixed-code skips and unevaluable files; undeclared skips/unevaluable files fail. `local_ci_parity` maps required checks to commands unless a declared platform distinction has a regression test.
+Validation records discovered/executed tests, fixed-code skips and unevaluable files; undeclared skips/unevaluable files fail. `local_ci_parity` maps checks to commands unless a regression-tested platform distinction applies.
 
-Host resources have named slots copied contract→dispatch→lease; missing or
-overlapping capacity fails dispatch/provenance. `POST_MERGE_FINDING` opens a
-`corrects` successor without changing merged state.
+Shipped `validation.required_ci_checks: []`: adoption warns, `ci_gate: NOT_CONFIGURED`. Projects/upstream configure applicable aggregates `ci-required` and `manifest-required`; strict rulesets render their checks/App IDs. Configured checks require fresh synthetic-merge-bound success; missing/failed/stale/other-head evidence refuses readiness. Owners apply rules separately; adoption needs no rules.
 
-Preflight PASS/WARN/SKIP/N_A covers paths, lint, longpaths, policy, symlinks, line endings and LFS; warnings do not block.
+Named slots follow contract→dispatch→lease; missing/overlapping capacity fails. `POST_MERGE_FINDING` opens a `corrects` successor, preserving merged state.
+
+Preflight PASS/WARN/SKIP/N_A: paths, lint, longpaths, policy, symlinks, line endings, LFS; warnings never block.

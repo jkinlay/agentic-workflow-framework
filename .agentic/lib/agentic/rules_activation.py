@@ -99,6 +99,7 @@ def activation_rules_decision(config, workflow, contracts, *, before_observation
     observed = github.assess_repository_rules(
         before_observation, repository=repository, default_branch=default_branch,
         review_app_id=review_app_id, merge_method=merge_method,
+        required_ci_checks=config["validation"]["required_ci_checks"],
         expected_repository_id=github_config["repository_id"], now=now)
     state = observed["repository_rules"]
     consequence_state = ("UNOBSERVED" if state == "APPLIED"
@@ -128,6 +129,7 @@ def activation_rules_decision(config, workflow, contracts, *, before_observation
             assessed_post = github.assess_repository_rules(
                 post_observation, repository=repository, default_branch=default_branch,
                 review_app_id=review_app_id, merge_method=merge_method,
+                required_ci_checks=config["validation"]["required_ci_checks"],
                 expected_repository_id=github_config["repository_id"], now=now)
             post.update({
                 "state": assessed_post["repository_rules"],
