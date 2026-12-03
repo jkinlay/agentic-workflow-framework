@@ -18,7 +18,7 @@ sys.path[:0] = [str(ROOT / 'scripts'), str(ROOT / 'scripts/tests'),
 from agentic.child_process import child_env
 from agentic.installer import install, verify_installed
 from build_release import ROUTING, ROUTING_SOURCE, SOURCE_CONFIGS, render_manifests
-from check_awf314_upgrade_fixture import FIXTURE, load_overlay
+from awf314_upgrade_fixture import FIXTURE, load_overlay
 from generate_prompts import render_prompts
 from installed_self_test_fixture import prepare_project
 from release_hygiene import count_words

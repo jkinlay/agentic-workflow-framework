@@ -929,7 +929,6 @@ The machine manifest excludes itself and this human-readable file to avoid recur
 | `scripts/bootstrap_project.py` | `e8b2d1cc344aec373d1a13fe1888e10bdf98194172be5c12259fcd3aa54ab8e2` |
 | `scripts/build_release.py` | `a3e2265cfc66506305fca098c8148db0e9297e458fa9f05602d2b76da5fa6ce6` |
 | `scripts/build_skill_distribution.py` | `4deacc432d525694fcd2f1c17956c6053b9b15e5665af292702477a127439a46` |
-| `scripts/check_awf314_upgrade_fixture.py` | `e012a7d75df7a92ec7c0928e82eb534257a33df785d8d6e829ec318d0b886e4a` |
 | `scripts/check_installed_self_test_shards.py` | `3eff232f5ae37ddf6aba008bcfaaa58d7bd09349135eca4b54ddf4e58af930dc` |
 | `scripts/generate_contracts.py` | `c280b9a8e902be39f9cf6539d03a466fefb9af199f52453a7f263d630275f179` |
 | `scripts/generate_examples.py` | `770537e77b2d791f19d9a884781d522b27c390eecb61d080e7608b39721c32ee` |
@@ -961,6 +960,7 @@ The machine manifest excludes itself and this human-readable file to avoid recur
 | `scripts/run_windows_unittests.py` | `d507dc0d2aa779715d5843b4d636d7496ffbfb9f71d095628332662f4de043da` |
 | `scripts/safe_materialize.py` | `a84f61708ae40b03d917320582e2e34c4b54f8b94e783504f0cf11850eddba4a` |
 | `scripts/self_test.py` | `b7f1385556fc00cc4ee2d0e78053825a94dd2cb0e193a42a62e5a06df5879496` |
+| `scripts/tests/awf314_upgrade_fixture.py` | `64ef38d5d4935653d1997649a5afe084735d72c9d755543e66c7c40780bdaddf` |
 | `scripts/tests/fixtures/awf314/062650749530c22305544b4bb662a1e2b473e110b868b89f2fc19d013160de82` | `062650749530c22305544b4bb662a1e2b473e110b868b89f2fc19d013160de82` |
 | `scripts/tests/fixtures/awf314/0e7515b8c9f6fe1a08ced8b0de51480dd5f278012ea303b642c5a6647f723274` | `0e7515b8c9f6fe1a08ced8b0de51480dd5f278012ea303b642c5a6647f723274` |
 | `scripts/tests/fixtures/awf314/120833a9b88e20ebd5d6ba723bdd82e5877f9a7ec970ce9ca84168152c6f07e1` | `48b398251133ae5fe7e71e3b17c9f55741b811ea4b515544014859aa3525d377` |
@@ -1033,7 +1033,7 @@ The machine manifest excludes itself and this human-readable file to avoid recur
 | `scripts/tests/test_awf307_jira_configuration_defaults.py` | `7150492e1e6ede1bfb710dcb362fd19b8e288bae4fd2b50a9d95c2e7f03cf1cd` |
 | `scripts/tests/test_awf307_shared_owner_source_forms.py` | `422e110cdf21c8cb40c1d61b37a25fa9c7242eb74d512e03a75c42c88df2904d` |
 | `scripts/tests/test_awf312_link_checks.py` | `e39f3c31853e22697fe3768899ebaa8c3312a913a553eb581f8f630c94c8ab1d` |
-| `scripts/tests/test_awf314_installed_upgrade.py` | `5318bb1244edf1fb43f8a9584b98b3d223122113119e000ec06b31037e8edf55` |
+| `scripts/tests/test_awf314_installed_upgrade.py` | `7d9cc277af5427910e2cbbcd63e4d3dfd465a3746261a36d85136df4540a717a` |
 | `scripts/tests/test_awf36_controller_config_generation.py` | `88eb3278e8ea5fad54ef58dadf6fc4821c0f2efb78e64d772bb8fda8bf6f345f` |
 | `scripts/tests/test_awf88_resource_ceilings.py` | `593dbb5275cc7f5291836fce74b43a53dd7d0048d5e1e5de616128c28a9616e7` |
 | `scripts/tests/test_build_release_adoptable_source.py` | `c86bd0de0e061de0fe8e9801e4dd5bf1ab1cd6a01c73e78a577ce6dc0ca602ae` |

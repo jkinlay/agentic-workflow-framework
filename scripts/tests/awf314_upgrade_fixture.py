@@ -1,6 +1,6 @@
 """Check the AWF-314 installed-member undo fixture without reading Git.
 
-Run: python -B scripts/check_awf314_upgrade_fixture.py --check
+Run: python -B -m scripts.tests.awf314_upgrade_fixture --check
 The baseline is the current release with only AWF-314's installed changes undone.
 After an overlapping edit, reconstruct the before bytes by undoing AWF-314 in a
 separate source directory, review the conflict, then regenerate the compressed
@@ -17,7 +17,7 @@ import json
 from pathlib import Path, PurePosixPath
 import zlib
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 FIXTURE_SHA256 = 'ee882b8eea9eb3c14b71513c36612541679c475596647f3b0c0f13ec5ccac085'
 FIXTURE = 'scripts/tests/fixtures/awf314/' + FIXTURE_SHA256
 
