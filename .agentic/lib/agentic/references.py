@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from copy import deepcopy
 from functools import lru_cache
+import json
 from pathlib import Path
 from typing import Protocol
 
@@ -23,7 +24,10 @@ def snapshot(record):
     neither caller aliases nor the separately detached reader request can edit it.
     """
     try:
-        return loads(canonical(record).decode("utf-8"))
+        # canonical() already validates the JSON values. This is an internal
+        # round trip, not document ingestion: loads() would impose its file-size
+        # limit again after callers have augmented an accepted input record.
+        return json.loads(canonical(record))
     except (ValueError, TypeError, RecursionError):
         pass
     raise ValidationError("Reference consumer requires canonical JSON") from None
@@ -200,7 +204,7 @@ def verify(record, reader: Reader):
 
 def require_verified(records, reader: Reader):
     """Block the dependent step if any reference fails; empty input also refuses."""
-    records = snapshot(list(records))
+    records = [snapshot(record) for record in records]
     if not records:
         raise ValidationError("Dependent step requires verified references")
     results = [verify(record, reader) for record in records]

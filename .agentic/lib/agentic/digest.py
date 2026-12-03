@@ -50,7 +50,7 @@ def render(state, *, audience="owner", gate=None, findings=(), validation=None, 
     from .references import citation_lines, require_record_references, snapshot
     # Capture both records before either reader can mutate caller aliases.
     gate_names = tuple(gate.get("gates", ())) if gate else ()
-    state, gate = snapshot([state, gate])
+    state, gate = snapshot(state), snapshot(gate)
     if gate and "references" in gate:
         candidate = gate.get("candidate", {})
         # Every displayed candidate component must come from this gate, even
