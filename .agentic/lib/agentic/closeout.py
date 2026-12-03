@@ -178,8 +178,17 @@ def validate_relationship(record, repository):
     return "rebase"
 
 
-def validate_closeout(record, repository, contracts=None, *, reference_reader=None):
+def validate_closeout(record, repository, contracts=None, *, contract=None, reader=None, current_document=None,
+                      accepted_contract_hash=None, authorization=None, reference_reader=None):
     """Resolve commit -> tree -> path/blob -> content digest; fail closed on any gap."""
+    if (record.get("delivery_path", "software_change") != "software_change"
+            or contract is not None and contract.get("delivery_path", "software_change") != "software_change"):
+        from .delivery import validate_delivery_closeout
+        return validate_delivery_closeout(record, contract, contracts, reader, current_document,
+            accepted_contract_hash=accepted_contract_hash, authorization=authorization)
+    if contract is not None and ("delivery_path" in contract or accepted_contract_hash is not None):
+        from .delivery import require_accepted_contract
+        require_accepted_contract(contract, accepted_contract_hash)
     if contracts is not None:
         contracts.validate("closeout-record", record)
     from .references import require_record_references

@@ -995,6 +995,25 @@ def catalog(*, include_ticket_plan=True):
         "evidence": contract_classification_evidence,
         "rule": text(), "risk_flags": STRINGS})
     schemas["ticket-contract"]["required"].append("risk_classification")
+    # Revision 4 is the new intake format; revision 3 remains readable unchanged.
+    contract_schema = schemas["ticket-contract"]
+    contract_schema["properties"].update({
+        "schema_version": enum(3, 4),
+        "delivery_path": enum("software_change", "design_procedure", "operational_acceptance"),
+        "responsible_reviewers": nullable(arr(text(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"), 1, uniqueItems=True)),
+        "acceptance_scope": nullable(obj({
+            "build": ref("reference-record"), "environment": obj({"id": text(), "revision": text()}),
+            "scenario": ref("reference-record"), "decider": text()})),
+    })
+    contract_schema["allOf"] += [
+        when("schema_version", 4, {"required": ["delivery_path"]}),
+        {"if": {"required": ["delivery_path"], "properties": {"delivery_path": const("design_procedure")}},
+         "then": {"required": ["responsible_reviewers"], "properties": {"responsible_reviewers": {"type": "array"}}},
+         "else": {"properties": {"responsible_reviewers": {"type": "null"}}}},
+        {"if": {"required": ["delivery_path"], "properties": {"delivery_path": const("operational_acceptance")}},
+         "then": {"required": ["acceptance_scope"], "properties": {"acceptance_scope": {"type": "object"}}},
+         "else": {"properties": {"acceptance_scope": {"type": "null"}}}},
+    ]
     schemas["work-dispatch"] = bound({"contract_id": UUID, "contract_version": integer(1),
         "role": enum("worker", "amendment"), "branch": text(), "worktree_id": UUID,
         "lease": obj({"required": BOOL, "lease_id": nullable(UUID), "fencing_token": nullable(integer(1)), "expires_at": nullable(TIME)},
@@ -1557,6 +1576,25 @@ def catalog(*, include_ticket_plan=True):
     for name in ("work-dispatch", "specialist-dispatch"):
         schemas[name]["properties"]["operating_hash"] = nullable(DIGEST)
     schemas.update(reference_schemas())
+    document = {**ref("reference-record"), "properties": {"system": const("document")}}
+    retained = {**ref("reference-record"), "properties": {"system": enum("awf_state", "evidence")}}
+    common_delivery = {"contract_hash": DIGEST, "execution_authority": FALSE}
+    schemas["document-agreement"] = obj({**common_delivery, "document": document,
+        "reviewer": text(), "decision": const("AGREE"), "agreed_at": TIME})
+    schemas["document-publication"] = obj({**common_delivery, "document": document,
+        "publisher": text(), "published_at": TIME})
+    acceptance = schemas["acceptance-decision"]["properties"]
+    contract_schema["properties"]["acceptance_scope"]["oneOf"][0]["properties"] = {
+        key: copy.deepcopy(acceptance[key]) for key in ("build", "environment", "scenario", "decider")}
+    schemas["human-run"] = obj({**common_delivery,
+        **{key: copy.deepcopy(acceptance[key]) for key in ("build", "environment", "scenario", "evidence")},
+        "operator": text(), "executed_at": TIME, "run_kind": const("HUMAN"),
+        "acceptance_criteria": arr(obj({"id": text(), "verdict": const("PASS")}), 1, uniqueItems=True),
+        "defects": {"type": "array", "maxItems": 0}})
+    schemas["delivery-closeout"] = {"oneOf": [
+        bound({"delivery_path": const("design_procedure"), "document": document,
+               "agreements": arr(retained, 1, uniqueItems=True), "publication": retained}),
+        bound({"delivery_path": const("operational_acceptance"), "acceptance": retained, "human_run": retained})]}
     schemas.update(status_report_schemas())
     schemas.update(usage_schemas())
     for name in ('estimate_ref', 'forecast_ref'):

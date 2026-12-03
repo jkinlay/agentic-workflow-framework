@@ -718,8 +718,83 @@ def cap_disposition_record_id(record):
     return authorization_record_id(record)
 
 
+def _delivery_contract_checks(config, workflow, contract, snapshot, contracts, *,
+                              accepted_policy_root=None, accepted_contract_hash=None):
+    from .delivery import delivery_path, intake_delivery, require_accepted_contract
+    from .policy import policy_hash
+    from .jira_lifecycle import owner_closure_required
+    validate_config(config, workflow, contracts, accepted_policy_root=accepted_policy_root)
+    if config["jira"].get("enabled", True) is False:
+        raise ValidationError("Jira is disabled; this Jira evidence evaluator requires Jira scope")
+    if not config["merge_gate"]["trusted_owner_ids"]:
+        raise ValidationError("Configure actual trusted owner IDs before merge authorization")
+    contracts.validate("ticket-contract", contract)
+    contracts.validate("jira-snapshot", snapshot)
+    intake = intake_delivery(config, contract["ticket"])
+    if intake is not None:
+        if (intake["delivery_path"] != delivery_path(contract)
+                or accepted_contract_hash is not None and accepted_contract_hash != intake["contract_hash"]):
+            raise ValidationError("UNVERIFIED: delivery path or digest differs from accepted intake")
+        accepted_contract_hash = intake["contract_hash"]
+    expected = {"project_id": config["project"]["id"], "repository_id": config["github"]["repository_id"],
+                "issue_id": snapshot["issue_id"], "requirements_hash": fingerprint("requirements", snapshot),
+                "policy_hash": policy_hash(config, workflow)}
+    for name, value in expected.items():
+        if contract[name] != value:
+            raise ValidationError(f"Contract binding mismatch: {name}")
+    if contract["target_base_branch"] != config["github"]["base_branch"]:
+        raise ValidationError("Contract targets a different branch")
+    if contract["acceptance_criteria"] != snapshot["acceptance_criteria"] or contract["dependencies"] != snapshot["dependencies"]:
+        raise ValidationError("Contract omitted or altered snapshot requirements/dependencies")
+    if owner_closure_required(config, snapshot) and not contract["owner_closure_required"]:
+        raise ValidationError("Snapshot summary/labels match jira.owner_closure_keywords; the contract must set owner_closure_required")
+    if delivery_path(contract) != "software_change" and intake is None:
+        raise ValidationError("UNVERIFIED: accepted intake delivery record required")
+    if accepted_contract_hash is not None:
+        require_accepted_contract(contract, accepted_contract_hash)
+    return accepted_contract_hash
+
+
+def evaluate_delivery_final_gate(contract, closeout, *, contracts, reader=None, current_document=None,
+                                 config=None, workflow=None, snapshot=None, now=None,
+                                 accepted_policy_root=None, accepted_contract_hash=None, authorization=None):
+    """Offline non-software terminal gate; never produces a merge authorization."""
+    from .closeout import validate_closeout
+    from .delivery import delivery_path
+    if delivery_path(contract) == "software_change":
+        raise ValidationError("Software changes require the existing PR final gate and observed merge")
+    if not all(isinstance(value, dict) for value in (config, workflow, snapshot)):
+        raise ValidationError("Delivery gate requires accepted configuration, workflow and Jira snapshot")
+    accepted_contract_hash = _delivery_contract_checks(config, workflow, contract, snapshot, contracts,
+        accepted_policy_root=accepted_policy_root, accepted_contract_hash=accepted_contract_hash)
+    if not inside_scope(snapshot, config):
+        raise ValidationError("Delivery ticket is outside configured Jira scope")
+    check_tier_declaration(config, contract,
+                           contract["scope"]["expected_paths"] + contract["scope"]["allowed_adjacent_paths"])
+    from .review_tiers import round_cap, runtime_assignment
+    assignment_record = runtime_assignment(config, ticket_key=contract["ticket"])
+    if assignment_record is not None:
+        round_cap(contract["risk_tier"], assignment_record=assignment_record)
+    unique(contract["acceptance_criteria"], "id", "contract acceptance criterion")
+    if not dependencies_satisfied(contract["dependencies"]):
+        raise ValidationError("Delivery contract dependencies are not satisfied")
+    if (not isinstance(authorization, dict) or authorization.get("config") != config
+            or authorization.get("now") != now):
+        raise ValidationError("UNVERIFIED: delivery authorization uses a different configuration or time")
+    timestamp(now)
+    report = validate_closeout(closeout, None, contracts, contract=contract,
+                              reader=reader, current_document=current_document,
+                              accepted_contract_hash=accepted_contract_hash, authorization=authorization)
+    return {**report, "risk_tier": contract["risk_tier"],
+            "closure_standard": contract["closure_standard"]["kind"],
+            "contract_hash": fingerprint("contract", contract),
+            "conclusion": "DELIVERY_VERIFIED",
+            "jira_facts": {"terminal_verified": True, "closeout_valid": True}}
+
+
 def evaluate(config, workflow, bundle, contracts, now, *, posting_collector_registry=None,
-             repository=None, accepted_policy_root=None):
+             repository=None, accepted_policy_root=None, reference_reader=None, current_document=None,
+             accepted_contract_hash=None, authorization=None):
     # Production intentionally has no built-in collector registration.  Only a
     # runtime adapter may pass a registry.  Configuration and environment data
     # can narrow that registry but can never create membership.
@@ -742,7 +817,24 @@ def evaluate(config, workflow, bundle, contracts, now, *, posting_collector_regi
     if not config["merge_gate"]["trusted_owner_ids"]:
         raise ValidationError("$.merge_gate.trusted_owner_ids: configure actual trusted owner IDs before merge authorization")
     reject_git_sha_candidate_ids(bundle)
-    contracts.validate("evidence-bundle", bundle)
+    # Keep legacy configuration, identity and candidate diagnostics ahead of
+    # delivery routing. Missing/empty contracts still use the evidence schema.
+    delivery_bundle = (isinstance(bundle, dict) and isinstance(bundle.get("contract"), dict)
+                       and bundle["contract"].get("delivery_path") in
+                       ("design_procedure", "operational_acceptance"))
+    if delivery_bundle:
+        contracts.validate("ticket-contract", bundle["contract"])
+    else:
+        contracts.validate("evidence-bundle", bundle)
+    from .delivery import delivery_path
+    if delivery_path(bundle["contract"]) != "software_change":
+        if set(bundle) != {"contract", "delivery_closeout", "snapshot"}:
+            raise ValidationError("Non-software final gate needs contract, delivery_closeout and Jira snapshot")
+        return evaluate_delivery_final_gate(bundle["contract"], bundle["delivery_closeout"],
+            contracts=contracts, reader=reference_reader, current_document=current_document,
+            config=config, workflow=workflow, snapshot=bundle["snapshot"], now=now,
+            accepted_policy_root=accepted_policy_root, accepted_contract_hash=accepted_contract_hash,
+            authorization=authorization)
     from .review_completion import validate_gate_submission
     review_submission = validate_gate_submission(
         bundle["review_submission"], bundle["candidate"], bundle["contract"],
@@ -757,16 +849,8 @@ def evaluate(config, workflow, bundle, contracts, now, *, posting_collector_regi
                            ("merge_method", config["github"]["merge_method"])]:
         if candidate[name] != expected:
             raise ValidationError(f"Candidate {name} does not match trusted project policy")
-    for name in ["project_id", "repository_id", "issue_id", "requirements_hash", "policy_hash"]:
-        if contract[name] != binding[name]:
-            raise ValidationError(f"Contract binding mismatch: {name}")
-    if contract["target_base_branch"] != candidate["target_base_branch"]:
-        raise ValidationError("Contract targets a different branch")
-    if contract["acceptance_criteria"] != snapshot["acceptance_criteria"] or contract["dependencies"] != snapshot["dependencies"]:
-        raise ValidationError("Contract omitted or altered snapshot requirements/dependencies")
-    from .jira_lifecycle import owner_closure_required
-    if owner_closure_required(config, snapshot) and not contract["owner_closure_required"]:
-        raise ValidationError("Snapshot summary/labels match jira.owner_closure_keywords; the contract must set owner_closure_required")
+    _delivery_contract_checks(config, workflow, contract, snapshot, contracts,
+        accepted_policy_root=accepted_policy_root, accepted_contract_hash=accepted_contract_hash)
     criteria = unique(contract["acceptance_criteria"], "id", "contract acceptance criterion")
     verdicts = bundle.get("review_verdicts", [])
     terminal_round_hint = max((v["round"] for v in verdicts), default=0)

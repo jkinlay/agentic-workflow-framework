@@ -31,7 +31,10 @@
   ],
   "properties": {
     "schema_version": {
-      "const": 3
+      "enum": [
+        3,
+        4
+      ]
     },
     "contract_id": {
       "type": "string",
@@ -557,6 +560,120 @@
         }
       }
     },
+    "delivery_path": {
+      "enum": [
+        "software_change",
+        "design_procedure",
+        "operational_acceptance"
+      ]
+    },
+    "responsible_reviewers": {
+      "oneOf": [
+        {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "acceptance_scope": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "build",
+            "environment",
+            "scenario",
+            "decider"
+          ],
+          "properties": {
+            "build": {
+              "$ref": "urn:awf:1.2:reference-record",
+              "allOf": [
+                {
+                  "if": {
+                    "properties": {
+                      "provisional": {
+                        "const": true
+                      }
+                    }
+                  },
+                  "then": {
+                    "required": [
+                      "adopted_key"
+                    ]
+                  }
+                }
+              ],
+              "properties": {
+                "system": {
+                  "enum": [
+                    "git",
+                    "evidence"
+                  ]
+                }
+              }
+            },
+            "environment": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "id",
+                "revision"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "minLength": 1,
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"
+                },
+                "revision": {
+                  "type": "string",
+                  "minLength": 1,
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"
+                }
+              }
+            },
+            "scenario": {
+              "$ref": "urn:awf:1.2:reference-record",
+              "allOf": [
+                {
+                  "if": {
+                    "properties": {
+                      "provisional": {
+                        "const": true
+                      }
+                    }
+                  },
+                  "then": {
+                    "required": [
+                      "adopted_key"
+                    ]
+                  }
+                }
+              ]
+            },
+            "decider": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"
+            }
+          }
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
     "estimate_ref": {
       "oneOf": [
         {
@@ -659,6 +776,81 @@
                 "minItems": 1
               }
             }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "schema_version": {
+            "const": 4
+          }
+        },
+        "required": [
+          "schema_version"
+        ]
+      },
+      "then": {
+        "required": [
+          "delivery_path"
+        ]
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "delivery_path"
+        ],
+        "properties": {
+          "delivery_path": {
+            "const": "design_procedure"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "responsible_reviewers"
+        ],
+        "properties": {
+          "responsible_reviewers": {
+            "type": "array"
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "responsible_reviewers": {
+            "type": "null"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "delivery_path"
+        ],
+        "properties": {
+          "delivery_path": {
+            "const": "operational_acceptance"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "acceptance_scope"
+        ],
+        "properties": {
+          "acceptance_scope": {
+            "type": "object"
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "acceptance_scope": {
+            "type": "null"
           }
         }
       }

@@ -1720,6 +1720,159 @@
       "regression_id": "AWF307-R315r2-F01-HISTORICAL-DONE",
       "source_finding_id": "R315r2-F01",
       "test_id": "HistoricalDoneTests.test_retained_closure_count_gate_refuses_old_done_attempts"
+    },
+    {
+      "category": "provider-identity",
+      "evidence_path": ".agentic/tests/test_delivery_path_findings.py",
+      "name": "Contract context and accepted intake bind every delivery path",
+      "permanent": true,
+      "regression_id": "AWF322-S2-MAJOR-1",
+      "source_finding_id": "AWF322-SECOND-LOOK-MAJOR-1",
+      "test_id": "DeliveryFindingTests.test_untrusted_contract_context_is_refused"
+    },
+    {
+      "category": "receipt-replay",
+      "evidence_path": ".agentic/tests/test_delivery_path_findings.py",
+      "name": "Delivery signoffs require exact verified owner authorization",
+      "permanent": true,
+      "regression_id": "AWF322-S2-MAJOR-2",
+      "source_finding_id": "AWF322-SECOND-LOOK-MAJOR-2",
+      "test_id": "DeliveryFindingTests.test_each_signoff_needs_its_own_authorization"
+    },
+    {
+      "category": "receipt-replay",
+      "evidence_path": ".agentic/tests/test_delivery_path_findings.py",
+      "name": "Batch merge cannot close a nonsoftware delivery contract",
+      "permanent": true,
+      "regression_id": "AWF322-S2-MINOR-1",
+      "source_finding_id": "AWF322-SECOND-LOOK-MINOR-1",
+      "test_id": "DeliveryFindingTests.test_batch_merge_never_closes_nonsoftware_contract"
+    },
+    {
+      "category": "receipt-replay",
+      "evidence_path": ".agentic/tests/test_delivery_path_findings.py",
+      "name": "New schema three contracts cannot omit the delivery path at intake",
+      "permanent": true,
+      "regression_id": "AWF322-S2-MINOR-2",
+      "source_finding_id": "AWF322-SECOND-LOOK-MINOR-2",
+      "test_id": "DeliveryFindingTests.test_controller_intake_validates_before_any_mutation"
+    },
+    {
+      "category": "receipt-replay",
+      "evidence_path": ".agentic/tests/test_delivery_path_findings.py",
+      "name": "Legacy delivery golden outputs cannot depend on current HEAD",
+      "permanent": true,
+      "regression_id": "AWF322-S2-MINOR-3",
+      "source_finding_id": "AWF322-SECOND-LOOK-MINOR-3",
+      "test_id": "DeliveryFindingTests.test_legacy_golden_has_fixed_outputs_without_head_lookup"
+    },
+    {
+      "category": "receipt-replay",
+      "evidence_path": ".agentic/tests/test_delivery_path_findings.py",
+      "name": "Software delivery final gate needs no intake record",
+      "permanent": true,
+      "regression_id": "AWF322-S4-MAJOR",
+      "source_finding_id": "AWF322-SECOND-ADVISORY-MAJOR",
+      "test_id": "DeliveryFindingTests.test_schema4_software_gate_needs_no_intake_but_refuses_mismatch"
+    },
+    {
+      "category": "receipt-replay",
+      "evidence_path": ".agentic/tests/test_delivery_path_findings.py",
+      "name": "Caller digest cannot replace nonsoftware intake delivery",
+      "permanent": true,
+      "regression_id": "AWF322-S4-HASH",
+      "source_finding_id": "AWF322-SECOND-ADVISORY-HASH",
+      "test_id": "DeliveryFindingTests.test_nonsoftware_gate_hash_never_replaces_intake_delivery_record"
+    },
+    {
+      "category": "receipt-replay",
+      "evidence_path": ".agentic/tests/test_delivery_path_findings.py",
+      "name": "Batch resolves sealed delivery without observer contract",
+      "permanent": true,
+      "regression_id": "AWF322-S4-BATCH",
+      "source_finding_id": "AWF322-SECOND-ADVISORY-BATCH",
+      "test_id": "DeliveryFindingTests.test_batch_resolves_intake_without_policy_contract"
+    },
+    {
+      "category": "receipt-replay",
+      "evidence_path": ".agentic/tests/test_delivery_path_findings.py",
+      "name": "Contractless merge closeout consults persisted intake",
+      "permanent": true,
+      "regression_id": "AWF322-S4-CLI",
+      "source_finding_id": "AWF322-SECOND-ADVISORY-CLI",
+      "test_id": "DeliveryFindingTests.test_cli_persisted_intake_refuses_contractless_merge"
+    },
+    {
+      "category": "receipt-replay",
+      "evidence_path": ".agentic/tests/test_delivery_path_findings.py",
+      "name": "Successors inherit delivery path and path fields",
+      "permanent": true,
+      "regression_id": "AWF322-S4-SUCCESSOR",
+      "source_finding_id": "AWF322-SECOND-ADVISORY-SUCCESSOR",
+      "test_id": "DeliveryFindingTests.test_successor_inherits_delivery_path_and_fields"
+    },
+    {
+      "category": "receipt-replay",
+      "evidence_path": ".agentic/tests/test_delivery_path_findings.py",
+      "name": "Every main controller rule sentence remains within budget",
+      "permanent": true,
+      "regression_id": "AWF322-S4-PROMPT",
+      "source_finding_id": "AWF322-SECOND-ADVISORY-PROMPT",
+      "test_id": "DeliveryFindingTests.test_every_main_controller_rule_sentence_survives"
+    },
+    {
+      "category": "receipt-replay",
+      "evidence_path": ".agentic/tests/test_delivery_path_findings.py",
+      "name": "Single ticket CLI reconciliation resolves protected delivery before Done",
+      "permanent": true,
+      "regression_id": "AWF322-R1-F01",
+      "source_finding_id": "AWF322-PR331-R1-F01",
+      "test_id": "DeliveryFindingTests.test_jira_lifecycle_cli_resolves_protected_delivery_before_write"
+    },
+    {
+      "category": "receipt-replay",
+      "evidence_path": ".agentic/tests/test_delivery_path_findings.py",
+      "name": "Delivery closure cannot reduce the sealed intake review tier",
+      "permanent": true,
+      "regression_id": "AWF322-R1-F02",
+      "source_finding_id": "AWF322-PR331-R1-F02",
+      "test_id": "DeliveryFindingTests.test_delivery_gate_rejects_contract_tier_below_genuine_intake_assignment"
+    },
+    {
+      "category": "receipt-replay",
+      "evidence_path": ".agentic/tests/test_delivery_path_findings.py",
+      "name": "Unverified retained intake blocks single ticket merge closure",
+      "permanent": true,
+      "regression_id": "AWF322-S6-F01-SINGLE",
+      "source_finding_id": "AWF322-PR331-F01-RETAINED-INTAKE",
+      "test_id": "DeliveryFindingTests.test_unverified_intake_blocks_single_ticket_merge_closure"
+    },
+    {
+      "category": "receipt-replay",
+      "evidence_path": ".agentic/tests/test_delivery_path_findings.py",
+      "name": "Unverified retained intake blocks lifecycle CLI closure",
+      "permanent": true,
+      "regression_id": "AWF322-S6-F01-CLI",
+      "source_finding_id": "AWF322-PR331-F01-RETAINED-INTAKE-CLI",
+      "test_id": "DeliveryFindingTests.test_unverified_intake_blocks_jira_lifecycle_cli_closure"
+    },
+    {
+      "category": "receipt-replay",
+      "evidence_path": ".agentic/tests/test_delivery_path_findings.py",
+      "name": "Unverified retained intake blocks batch merge closure",
+      "permanent": true,
+      "regression_id": "AWF322-S6-F01-BATCH",
+      "source_finding_id": "AWF322-PR331-F01-RETAINED-INTAKE-BATCH",
+      "test_id": "DeliveryFindingTests.test_unverified_intake_blocks_batch_merge_closure"
+    },
+    {
+      "category": "receipt-replay",
+      "evidence_path": ".agentic/tests/test_delivery_path_findings.py",
+      "name": "Unverified retained intake blocks owner closure observation",
+      "permanent": true,
+      "regression_id": "AWF322-S6-F01-OWNER",
+      "source_finding_id": "AWF322-PR331-F01-RETAINED-INTAKE-OWNER",
+      "test_id": "DeliveryFindingTests.test_unverified_intake_blocks_owner_closure_observation"
     }
   ]
 }

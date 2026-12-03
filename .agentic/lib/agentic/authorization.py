@@ -68,7 +68,11 @@ def make_request(gate, contracts, now, *, reference_reader=None):
 
 
 def verify_record(record, request, gate, config, contracts, now, *, accepted_policy_root=None,
+                  delivery_subject=None, verify_source=None, replay_ledger=None,
                   reference_reader=None):
+    if delivery_subject is not None:
+        return _verify_delivery_record(record, request, config, contracts, now,
+            delivery_subject, verify_source, replay_ledger, accepted_policy_root)
     from .policy import validate_config
     from .lifecycle import definition
     # Rootless merge verification keeps its original policy-admission contract,
@@ -124,6 +128,77 @@ def verify_record(record, request, gate, config, contracts, now, *, accepted_pol
         raise ValidationError("Authorization uses a different project or superseded policy")
     return {"decision": decision, "record_consistent": True, "live_source_verified": False,
             "owner_quorum_verified": False, "execution_authority": False, **evidence}
+
+
+def _verify_delivery_record(record, request, config, contracts, now, subject,
+                            verify_source, replay_ledger, accepted_policy_root):
+    """Owner-only delivery sign-off through the authorization verification route.
+
+    All ports are host supplied, never loaded from the retained delivery record.
+    The ledger must atomically retain nonce -> request digest, allowing an exact
+    recheck but refusing reuse for another subject. No execution permit results.
+    """
+    from .policy import validate_config
+    from .lifecycle import definition
+    config = copy.deepcopy(config)
+    from .shared_owner_policy import OWNER_EVIDENCE_FIELDS
+    from jsonschema import Draft202012Validator
+    validate_config(config, definition(), contracts, accepted_policy_root=accepted_policy_root)
+    if not callable(verify_source) or not callable(replay_ledger):
+        raise ValidationError("UNVERIFIED: immutable owner source and replay ledger required")
+    record, request, subject = copy.deepcopy((record, request, subject))
+    if (not isinstance(record, dict) or not {"request", "source"} <= set(record)
+            or set(record) - {"request", "source", "owner_policy_warnings"} - OWNER_EVIDENCE_FIELDS
+            or record["request"] != request or not isinstance(request, dict)
+            or set(request) != {"format", "request_id", "subject", "configuration_sha256", "created_at", "expires_at"}
+            or request["format"] != "awf-delivery-authorization-1"
+            or request["subject"] != subject
+            or request["configuration_sha256"] != fingerprint("delivery_configuration", config)):
+        raise ValidationError("UNVERIFIED: delivery authorization binding mismatch")
+    try:
+        if str(uuid.UUID(request["request_id"])) != request["request_id"]:
+            raise ValueError()
+    except (ValueError, TypeError, AttributeError):
+        raise ValidationError("UNVERIFIED: invalid delivery authorization nonce") from None
+    source = record["source"]
+    validator = Draft202012Validator(contracts.schemas["owner-authorization"]["properties"]["source"],
+                                    registry=contracts.registry, format_checker=contracts.formats)
+    if not validator.is_valid(source):
+        raise ValidationError("UNVERIFIED: invalid delivery owner source")
+    expected = "AWF1.2 AUTHORIZE_DELIVERY digest=" + fingerprint("delivery_authorization_request", request)
+    if (type(source["actor_id"]) is not int or source["actor_id"] not in config["merge_gate"]["trusted_owner_ids"]
+            or source["repository_id"] != config["github"]["repository_id"]
+            or source["created_at"] != source["updated_at"]
+            or source["raw_body"] != expected
+            or source["raw_body_sha256"] != sha256(expected.encode("utf-8"))):
+        raise ValidationError("UNVERIFIED: owner identity or unedited authorization text mismatch")
+    issued, expires, current = timestamp(request["created_at"]), timestamp(request["expires_at"]), timestamp(now)
+    if (not issued <= timestamp(source["created_at"]) <= current < expires
+            or (expires - issued).total_seconds() > config["merge_gate"]["authorization_ttl_seconds"]):
+        raise ValidationError("UNVERIFIED: delivery authorization time window mismatch")
+    try:
+        observed = verify_source(copy.deepcopy(source), copy.deepcopy(request))
+    except Exception:
+        raise ValidationError("UNVERIFIED: immutable delivery owner source unavailable") from None
+    if (not isinstance(observed, dict) or observed.get("status") != "VERIFIED"
+            or observed.get("source") != source or observed.get("configuration_status") != "ACCEPTED"
+            or observed.get("configuration_sha256") != request["configuration_sha256"]
+            or observed.get("trusted_now") != now):
+        raise ValidationError("UNVERIFIED: authenticated source, accepted configuration and trusted time required")
+    policy = (_authorization_owner_policy(config, accepted_policy_root, identity_optional=True)
+              if accepted_policy_root is not None else {})
+    _retained_authorization_policy(record, policy, source["actor_id"])
+    try:
+        retained = replay_ledger(request["request_id"], fingerprint("delivery_authorization_request", request))
+    except Exception:
+        raise ValidationError("UNVERIFIED: delivery authorization ledger unavailable") from None
+    if retained is not True:
+        raise ValidationError("UNVERIFIED: delivery authorization replay")
+    if accepted_policy_root is not None:
+        _recheck_authorization_policy(config, accepted_policy_root, policy, identity_optional=True)
+    return {"decision": "AUTHORIZE", "record_consistent": True, "live_source_verified": True,
+            "configuration_accepted": True, "trusted_time_verified": True,
+            "execution_authority": False}
 
 
 # Owner records other than merge authorization (1.9.3): finding and cap

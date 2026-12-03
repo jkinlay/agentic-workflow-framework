@@ -52,7 +52,14 @@ def planned_write(config, contract, event, facts, *, issue_type="LEAF", current_
         return None, f"{event} has no mapped Jira write"
     if not config["jira"].get("lifecycle_writes", {"in_progress": True, "in_review": True, "done": True}).get(key, True):
         return None, f"jira.lifecycle_writes.{key} is false"
-    missing = [name for name in EVENT_GUARDS[event] if facts.get(name) is not True]
+    guards = EVENT_GUARDS[event]
+    from .delivery import resolved_delivery_path
+    if resolved_delivery_path(config, contract) != "software_change":
+        if event == "PR_READY":
+            guards = ["review_ready"]
+        elif event == "JIRA_RECONCILED":
+            guards = ["terminal_verified", "closeout_valid"]
+    missing = [name for name in guards if facts.get(name) is not True]
     if missing:
         raise ValidationError(f"{event} write needs verified guards: " + ", ".join(missing))
     if key == "done" and contract.get("owner_closure_required"):
@@ -106,7 +113,24 @@ def apply_read_back(record, observed_status, observed_actor=None, observed_at=No
     return {"record": result, "conflict": conflict, "writes_stopped": conflict is not None}
 
 
-def closing_comment(pr_number, reviewed_head_sha, merge_commit_sha):
+def closing_comment(pr_number=None, reviewed_head_sha=None, merge_commit_sha=None, *,
+                    contract=None, closeout=None, contracts=None, reader=None, current_document=None,
+                    accepted_contract_hash=None, authorization=None):
+    if contract is not None and contract.get("delivery_path", "software_change") != "software_change":
+        from .closeout import validate_closeout
+        from .canonical import canonical
+        report = validate_closeout(closeout, None, contracts, contract=contract, reader=reader,
+                                   current_document=current_document, accepted_contract_hash=accepted_contract_hash,
+                                   authorization=authorization)
+        terminal = report["terminal_event"]
+        identity = canonical(terminal.get("adopted_key", terminal["identity"])).decode("utf-8")
+        if report["delivery_path"] == "design_procedure":
+            doc = closeout["document"]
+            document_id = canonical(doc.get("adopted_key", doc["identity"])).decode("utf-8")
+            return (f"Done: published approved document revision {doc['revision']['version']} "
+                    f"of {document_id}, SHA-256 {doc['digest_sha256']}; publication {identity}, "
+                    f"SHA-256 {terminal['digest_sha256']}.")
+        return f"Done: verified human-run acceptance decision {identity}, SHA-256 {terminal['digest_sha256']}."
     return f"Done: PR #{pr_number}, reviewed head {reviewed_head_sha}, merge commit {merge_commit_sha}."
 
 

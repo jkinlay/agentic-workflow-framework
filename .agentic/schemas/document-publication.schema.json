@@ -1,0 +1,41 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "contract_hash",
+    "execution_authority",
+    "document",
+    "publisher",
+    "published_at"
+  ],
+  "properties": {
+    "contract_hash": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "execution_authority": {
+      "const": false
+    },
+    "document": {
+      "$ref": "urn:awf:1.2:reference-record",
+      "properties": {
+        "system": {
+          "const": "document"
+        }
+      }
+    },
+    "publisher": {
+      "type": "string",
+      "minLength": 1
+    },
+    "published_at": {
+      "type": "string",
+      "minLength": 1,
+      "format": "date-time"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:awf:1.2:document-publication",
+  "title": "Agentic Workflow 1.2 \u2014 document-publication"
+}

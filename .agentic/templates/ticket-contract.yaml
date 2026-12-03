@@ -1,9 +1,9 @@
 {
   "template_for": "ticket-contract",
   "status": "UNFILLED",
-  "instructions": "Replace all draft values, extract record, then validate shape AND semantics. This wrapper cannot satisfy a runtime record schema.",
+  "instructions": "Replace all draft values, extract record, then validate shape AND semantics. This wrapper cannot satisfy a runtime record schema. Declare exactly one delivery_path at intake; name responsible_reviewers for design_procedure or acceptance_scope for operational_acceptance. Split mixed work into ordered linked tickets.",
   "record": {
-    "schema_version": 3,
+    "schema_version": 4,
     "contract_id": "00000000-0000-0000-0000-000000000000",
     "contract_version": 1,
     "created_at": "1970-01-01T00:00:00Z",
@@ -79,6 +79,9 @@
       "rule": "UNFILLED",
       "risk_flags": []
     },
+    "delivery_path": "software_change",
+    "responsible_reviewers": null,
+    "acceptance_scope": null,
     "estimate_ref": null,
     "forecast_ref": null
   }
