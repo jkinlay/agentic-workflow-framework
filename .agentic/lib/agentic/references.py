@@ -30,11 +30,13 @@ def snapshot(record):
 
 def validate_metadata(record):
     """Refuse the existing host credential grammars in decoded metadata."""
-    from .child_process import contains_credentials, contains_machine_log_credentials
+    from .child_process import (contains_credentials, contains_machine_log_credentials,
+                                sanitize_validation_message)
     def check(value):
         if isinstance(value, str):
             if contains_credentials(value) or contains_machine_log_credentials(value):
-                raise ValidationError("Reference metadata contains refused credentials")
+                raise ValidationError("Reference metadata contains refused credentials: " +
+                                      sanitize_validation_message(value))
         elif isinstance(value, dict):
             for key, child in value.items():
                 check(key)
@@ -43,6 +45,24 @@ def validate_metadata(record):
             for child in value:
                 check(child)
     check(record)
+
+
+def precheck_nested_metadata(record):
+    """Check references at every depth before an enclosing schema can echo them.
+
+    Containers need not be schema-valid to reach this refusal boundary. The
+    canonical value check bounds nesting before this walker is called.
+    """
+    if isinstance(record, dict):
+        if "system" in record and ("identity" in record or "revision" in record):
+            validate_metadata(record)
+        for key, child in record.items():
+            if key == "references":
+                validate_metadata(child)
+            precheck_nested_metadata(child)
+    elif isinstance(record, list):
+        for child in record:
+            precheck_nested_metadata(child)
 
 
 class Reader(Protocol):

@@ -205,7 +205,7 @@ _CREDENTIAL_PATTERNS = (
         r"(?i)((?<![a-z0-9_])--" + _SENSITIVE_NAME + r'''(?:=|\s+))'''
         r'''(?:''' + _QUOTED_CREDENTIAL_VALUE + r'''|[^\s,;&"']+)'''),
     re.compile(r"(?i)(https?://)[^/@\s]+@"),
-    re.compile(r"(?i)\b(?:github_pat_|gh[pousr]_|sk-)[A-Za-z0-9_-]+"),
+    re.compile(r"(?i)(?:github_pat_|gh[pousr]_|sk-)[A-Za-z0-9_-]+"),
 )
 _LOCAL_PATH_PATTERNS = (
     re.compile(
@@ -236,10 +236,10 @@ _RETENTION_CREDENTIAL_PATTERNS = _CREDENTIAL_PATTERNS + (
 
 _MACHINE_LOG_CREDENTIAL_PATTERNS = (
     re.compile(
-        r"(?<![A-Za-z0-9_])(?:gh[pousr]_|github_pat_)[A-Za-z0-9_-]+"
+        r"(?:gh[pousr]_|github_pat_)[A-Za-z0-9_-]+"
         r"(?![A-Za-z0-9_-])"),
-    re.compile(r"(?<![A-Za-z0-9_])sk-[A-Za-z0-9_-]{20,}(?![A-Za-z0-9_-])"),
-    re.compile(r"(?<![A-Za-z0-9_])xox[bpas]-[A-Za-z0-9-]+(?![A-Za-z0-9-])"),
+    re.compile(r"sk-[A-Za-z0-9_-]{20,}(?![A-Za-z0-9_-])"),
+    re.compile(r"xox[bpas]-[A-Za-z0-9-]+(?![A-Za-z0-9-])"),
     re.compile(
         r"(?i)\bauthorization\s*:\s*(?:bearer|token|basic)\s+"
         r"[a-z0-9._~+/=-]{16,}(?![a-z0-9._~+/=-])"),
@@ -271,6 +271,39 @@ def contains_credentials(value, *, credentials=()):
     return (any(isinstance(credential, (str, bytes)) and credential
                 and _diagnostic_text(credential) in text for credential in credentials)
             or any(pattern.search(text) for pattern in _RETENTION_CREDENTIAL_PATTERNS))
+
+
+def sanitize_validation_message(value, *, preserve_context=False):
+    """Keep safe diagnostics byte-identical; retain only a hash of secret text.
+
+    Check both shared refusal grammars before any escaping or truncation can
+    disguise a match. Never retain the rejected message in exception arguments.
+    Diagnostic actions may preserve surrounding prose while redacting each match.
+    """
+    text = _diagnostic_text(value)
+    if preserve_context:
+        # Merge overlapping detector spans on the original text so one grammar
+        # cannot hide another's match or rehash an already redacted marker.
+        spans = sorted((match.start(), match.end())
+                       for pattern in _RETENTION_CREDENTIAL_PATTERNS + _MACHINE_LOG_CREDENTIAL_PATTERNS
+                       for match in pattern.finditer(text))
+        merged = []
+        for start, end in spans:
+            if merged and start <= merged[-1][1]:
+                merged[-1] = (merged[-1][0], max(end, merged[-1][1]))
+            else:
+                merged.append((start, end))
+        parts, offset = [], 0
+        for start, end in merged:
+            parts.append(text[offset:start])
+            digest = hashlib.sha256(text[start:end].encode("utf-8", errors="surrogatepass")).hexdigest()[:12]
+            parts.append("<redacted-credential> sha256:" + digest)
+            offset = end
+        return "".join(parts) + text[offset:]
+    if contains_credentials(text) or contains_machine_log_credentials(text):
+        digest = hashlib.sha256(text.encode("utf-8", errors="surrogatepass")).hexdigest()[:12]
+        return "<redacted-credential> sha256:" + digest
+    return text
 
 
 def redact_retention_credentials(value, *, credentials=()):
@@ -334,7 +367,8 @@ def render_bounded_diagnostic(value, *, code, credentials=(), paths=()):
     if not isinstance(code, str) or re.fullmatch(r"[A-Z][A-Z0-9_]{0,63}", code) is None:
         raise ValueError("DIAGNOSTIC_CODE: expected 1-64 uppercase ASCII code characters")
     frame = code + ": "
-    detail = render_diagnostic(value, credentials=credentials, paths=paths)
+    detail = render_diagnostic(sanitize_validation_message(value, preserve_context=True),
+                               credentials=credentials, paths=paths)
     detail = re.sub(r"[\ud800-\udfff]", "\ufffd", detail)
     maximum = 4096
     if len(frame) + len(detail.encode("utf-8")) <= maximum:
