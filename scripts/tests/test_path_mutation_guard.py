@@ -24,12 +24,28 @@ METHODS = {'unlink', 'rmdir', 'rmtree', 'chmod', 'chown', 'utime',
            'write_bytes', 'write_text', '<dynamic-getattr>'}
 
 
+def excluded_test_path(relative):
+    """Exclude only files below a directory segment exactly named tests.
+
+    This includes test modules, helpers and fixtures at any depth; names such as
+    test_product.py and fixtures/ outside tests/ remain shipped product code.
+    """
+    return 'tests' in Path(relative).parts[:-1]
+
+
 def product_modules(root):
-    for directory in ROOTS:
-        for path in sorted((root / directory).rglob('*.py')):
-            relative = path.relative_to(root)
-            if 'tests' not in relative.parts:
-                yield path
+    manifest = json.loads((root / 'MANIFEST.json').read_text(encoding='utf-8'))
+    for relative in sorted(manifest['files']):
+        if relative.endswith('.py') and not excluded_test_path(relative):
+            yield root / relative
+
+
+def synthetic_manifest(root):
+    """Refresh only scratch fixture membership after an injected path changes."""
+    (root / 'MANIFEST.json').write_text(json.dumps({
+        'files': {path.relative_to(root).as_posix(): 'synthetic'
+                  for path in root.rglob('*.py')}
+    }), encoding='utf-8')
 
 
 def normalized_ast(node):
@@ -194,6 +210,41 @@ def violations(root, allowlist):
 
 
 class PathMutationGuardTests(unittest.TestCase):
+    def test_manifest_scan_includes_every_shipped_product_module(self):
+        manifest = json.loads((ROOT / 'MANIFEST.json').read_text(encoding='utf-8'))
+        shipped = {ROOT / name for name in manifest['files']
+                   if name.endswith('.py') and 'tests' not in Path(name).parts[:-1]}
+        for name in manifest['files']:
+            self.assertEqual('tests' in Path(name).parts[:-1], excluded_test_path(name), name)
+        scanned = set(product_modules(ROOT))
+        self.assertEqual(shipped, scanned)
+        for directory in ROOTS:
+            expected = {path for path in (ROOT / directory).rglob('*.py')
+                        if 'tests' not in path.relative_to(ROOT).parts[:-1]}
+            self.assertTrue(expected, directory)
+            self.assertLessEqual(expected, scanned, directory)
+
+    def test_synthetic_manifest_new_directory_and_exact_tests_segment_exclusion(self):
+        products = ('new/product.py', 'new/test_product.py', 'fixtures/product.py',
+                    'contest/product.py', 'test/product.py', 'tests.py',
+                    *(directory + '/product.py' for directory in ROOTS))
+        excluded = ('tests/helper.py', '.agentic/tests/helper.py',
+                    'scripts/tests/fixtures/sample.py', 'new/tests/nested/fixture.py')
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            for name in (*products, *excluded, 'unshipped/product.py'):
+                target = root / name
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text('import os\nos.unlink("owner")\n', encoding='utf-8')
+            (root / 'MANIFEST.json').write_text(json.dumps({
+                'files': dict.fromkeys((*products, *excluded, 'new/data.json'), 'synthetic')
+            }), encoding='utf-8')
+            scanned = {path.relative_to(root).as_posix() for path in product_modules(root)}
+            self.assertEqual(set(products), scanned)
+            self.assertEqual(len(products), len(violations(root, [])['unreviewed']))
+            for name in (*products, *excluded):
+                self.assertEqual('tests' in Path(name).parts[:-1], excluded_test_path(name), name)
+
     def test_fingerprint_ignores_optional_empty_fields_but_retains_semantics(self):
         call = ast.parse('os.replace(source, destination, src_dir_fd=held)').body[0].value
         same = ast.parse('os.replace(source, destination, src_dir_fd=held)').body[0].value
@@ -280,6 +331,7 @@ class PathMutationGuardTests(unittest.TestCase):
                                         capture_output=True, timeout=30)
                 self.assertEqual(0, result.returncode, result.stderr)
                 self.assertEqual(b'', victim.read_bytes(), 'the reviewer repro must actually truncate')
+                synthetic_manifest(root)
                 self.assertEqual(1, len(violations(root, [])['unreviewed']))
 
     def test_gap_parameter_shadowing(self):
@@ -376,12 +428,15 @@ class PathMutationGuardTests(unittest.TestCase):
                 (root / directory).mkdir(parents=True)
             target = root / 'scripts/synthetic.py'
             target.write_text('import os as native\nfrom os import chmod as mode\nnative.unlink("owner")\nmode("owner", 0o600)\nkernel.SetFileAttributesW("owner", 1)\n')
+            synthetic_manifest(root)
             result = violations(root, [])
             self.assertEqual(3, len(result['unreviewed']))
             self.assertEqual([], result['stale'])
             target = target.rename(root / 'scripts/test_named_product.py')
+            synthetic_manifest(root)
             self.assertEqual(3, len(violations(root, [])['unreviewed']),
                              'a product-root module cannot evade review through its filename')
             (root / 'scripts/tests').mkdir()
             target.rename(root / 'scripts/tests/test_synthetic.py')
+            synthetic_manifest(root)
             self.assertEqual({'unreviewed': [], 'stale': []}, violations(root, []))

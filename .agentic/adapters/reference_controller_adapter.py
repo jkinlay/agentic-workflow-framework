@@ -6,6 +6,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from email.utils import parsedate_to_datetime
 import hashlib
 import inspect
+import io
 import json
 import os
 from pathlib import Path
@@ -21,7 +22,7 @@ from urllib.error import URLError
 from agentic import ValidationError
 from agentic.canonical import canonical, fingerprint, load_yaml, now_text, sha256, timestamp, jira_timestamp
 from agentic.continuous_controller import validate_ticket_record, JiraTransitionNotAttempted
-from agentic.safeio import require_record_bytes
+from agentic.safeio import Tree, require_record_bytes
 from agentic.providers.codex_token_limiter import codex_usage_complete
 MAX_OUTPUT = 1024 * 1024
 MAX_PAGES = 20
@@ -456,25 +457,13 @@ def _managed_codex_config(windows_sandbox):
 	return ('approval_policy = "never"\n\n[sandbox_workspace_write]\nnetwork_access = false\n\n[windows]\nsandbox = "' + windows_sandbox + '"\n').encode('utf-8')
 
 def _write_private(path, data):
-	temporary = path.with_name('.' + path.name + '.' + uuid.uuid4().hex + '.tmp')
-	descriptor = None
+	# First-use configuration/intent is never allowed to replace an owner leaf.
 	try:
-		descriptor = os.open(str(temporary), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 384)
-		with os.fdopen(descriptor, 'wb') as stream:
-			descriptor = None
-			stream.write(data)
-			stream.flush()
-			os.fsync(stream.fileno())
-		os.replace(temporary, path)
+		with Tree(path.parent) as tree:
+			tree.write_exclusive(path.name, data, mode=0o600)
 	except OSError as exc:
 		raise ValidationError('AWF isolated Codex config could not be made durable') from exc
-	finally:
-		if descriptor is not None:
-			os.close(descriptor)
-		try:
-			temporary.unlink()
-		except OSError:
-			pass
+
 
 def _prepare_codex_home(home, windows_sandbox):
 	_require(home.is_dir() and (not home.is_symlink()), 'codex.isolated_home must be an existing dedicated directory')
@@ -536,12 +525,14 @@ def _read_record(path):
 
 def _write_record(path, value):
 	data = require_record_bytes(canonical(value) + b'\n')
-	temporary = path.with_suffix('.tmp')
 	try:
-		temporary.write_bytes(data)
-		os.replace(temporary, path)
+		with Tree(path.parent, mutation_authority='managed') as tree:
+			if tree.inspect(path.name) is not None:
+				tree.read(path.name, maximum=MAX_OUTPUT)
+			tree.write(path.name, data)
 	except OSError as exc:
 		raise ValidationError('Detached run record could not be made durable') from exc
+
 
 def _validated_dispatch_payload(payload, *, observation=False):
 	_require(isinstance(payload, dict), 'Dispatch payload is missing')
@@ -842,11 +833,8 @@ def _build(config):
 			arguments['samples'] = usage_services.measured_samples()
 			prepared = usage_services.creation.prepare(**arguments)
 		try:
-			fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-			with os.fdopen(fd, 'wb') as stream:
-				stream.write(canonical(dict(status='INTENT', request_digest=digest)) + b'\n')
-				stream.flush()
-				os.fsync(stream.fileno())
+			with Tree(record_dir) as tree:
+				tree.write_exclusive(path.name, canonical(dict(status='INTENT', request_digest=digest)) + b'\n', mode=0o600)
 		except FileExistsError:
 			raise ValidationError('Ticket creation intent already exists; reconcile without another POST') from None
 		response = jira_json('POST', '/rest/api/3/issue', dict(fields=fields))
@@ -1760,29 +1748,28 @@ def _build(config):
 		delivery_id = digest['delivery_id']
 		row = {'delivery_id': delivery_id, 'digest_sha256': fingerprint('controller-delivery', digest), 'digest': digest, 'observed_at': _clock_text(clock)}
 		raw = require_record_bytes((json.dumps(row, sort_keys=True, separators=(',', ':')) + '\n').encode('utf-8'))
-		outbox_dir.mkdir(parents=True, exist_ok=True)
 		path = outbox_dir / 'controller-status.jsonl'
 		found = None
 		try:
-			with path.open('a+b') as stream:
-				stream.seek(0)
-				while True:
-					line = require_record_bytes(stream.readline(MAX_OUTPUT + 1))
-					if not line:
-						break
-					if line.strip():
-						retained = json.loads(line.decode('utf-8'))
-						if retained.get('delivery_id') == delivery_id:
-							found = retained
+			# One controller owns this managed outbox. Authenticate the snapshot
+			# and pin its parents through publication; doc 38 quiescence applies.
+			with Tree(outbox_dir, create=True, mutation_authority='managed') as tree:
+				info = tree.inspect(path.name)
+				previous = b'' if info is None else tree.read(path.name, maximum=max(1, info.st_size))
+				with io.BytesIO(previous) as stream:
+					while True:
+						line = require_record_bytes(stream.readline(MAX_OUTPUT + 1))
+						if not line:
 							break
+						if line.strip():
+							retained = json.loads(line.decode('utf-8'))
+							if retained.get('delivery_id') == delivery_id:
+								found = retained
+								break
 				if found is None:
-					stream.seek(0, 2)
-					position = stream.tell()
-					stream.write(raw)
-					stream.flush()
-					stream.seek(position)
-					encoded = require_record_bytes(stream.readline(MAX_OUTPUT + 1))
-					found = json.loads(encoded.decode('utf-8'))
+					tree.write(path.name, previous + raw)
+					encoded = tree.read(path.name, maximum=len(previous) + len(raw))[len(previous):]
+					found = json.loads(require_record_bytes(encoded).decode('utf-8'))
 					_require(found == row, 'Status outbox readback differs from the appended record')
 		except (OSError, ValueError, UnicodeError) as exc:
 			raise ValidationError('Status outbox write or readback failed') from exc
