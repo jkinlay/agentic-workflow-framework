@@ -134,10 +134,14 @@ def _run_with_progress_watchdog(command, *, cwd, env):
                 proc.wait()
                 for reader in readers:
                     reader.join()
+                proc.stdout.close()
+                proc.stderr.close()
                 raise AssertionError(f'child suite made no progress for {SUITE_STALL_SECONDS} seconds: '
                                      + ''.join(stderr_lines[-20:]))
     for reader in readers:
         reader.join()
+    proc.stdout.close()
+    proc.stderr.close()
     return subprocess.CompletedProcess(command, proc.returncode, ''.join(stdout_lines), ''.join(stderr_lines))
 
 
