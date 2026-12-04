@@ -10,7 +10,7 @@ adding a path cannot move existing paths.
 Each shard's paths are sorted by Unicode code point. Modules in WINDOWS_CASE_SPLITS
 are the only exceptions to whole-module
 sharding: each is selected in both of its shards, and each shard runs a fixed,
-disjoint half of its test methods (the named first half, or everything else).
+disjoint half of its test cases (the named first half, or everything else).
 Each suite uses a fresh interpreter, the repository cwd and its Linux CI
 discovery top-level contract. Selection is logged before any child is launched;
 discovery and completed module-suite records must match it exactly.
@@ -70,30 +70,48 @@ INSTALLED_ADOPTER_CONFIGURATION = 'scripts/tests/test_installed_adopter_configur
 # self-test planner consumes that shared table with its own nine-shard policy.
 # Owner decision, 4 December: split Jira owner-policy methods across two shards
 # and relocate an existing shard-8 split portion. No per-case elapsed times were
-# recorded: name the first 20 sorted cases; the complement contains 19 cases.
+# recorded: name the first 37 sorted class-qualified cases; the complement
+# contains the other 37, including tests inherited by distinct classes.
 # Move only the O3 adopter half from 8 to 12; upgrade halves remain on 1 and 8.
 JIRA_OWNER_POLICY = '.agentic/tests/test_awf307_jira_owner_policy.py'
 JIRA_OWNER_POLICY_FIRST_HALF = frozenset({
-    'test_a_contract_and_keyword_both_required',
-    'test_a_retained_contract_flag_and_current_keyword_required',
-    'test_adapter_without_controller_context_keeps_refusal',
-    'test_ambiguous_multiple_worktrees_cannot_choose_policy',
-    'test_b_complete_latest_actor_and_provider_time_required',
-    'test_b_retained_history_latest_complete_and_actor_bound',
-    'test_both_opt_outs_coexist_without_rootless_global_lift',
-    'test_both_opt_outs_preserve_instrumented_non_done_history',
-    'test_c_readable_complete_identity_bound_journal_required',
-    'test_c_retained_missing_or_corrupt_controller_history_refuses',
-    'test_callback_cannot_substitute_the_shared_closure_provider',
-    'test_controller_uses_its_current_keyword_observation',
-    'test_d_attempted_or_unknown_batch_intent_keeps_hold',
-    'test_d_batch_held_before_write_does_not_block_owner_closure',
-    'test_d_retained_held_unsent_is_allowed_attempted_is_not',
-    'test_different_controller_account_refuses',
-    'test_drift_refuses',
-    'test_e_inflight_ordinary_claim_keeps_ticket_held',
-    'test_e_live_issue_writer_cannot_be_reconciled',
-    'test_e_retained_inflight_writer_refuses',
+    'JiraBatchClosurePolicyTests.test_a_contract_and_keyword_both_required',
+    'JiraBatchClosurePolicyTests.test_adapter_without_controller_context_keeps_refusal',
+    'JiraBatchClosurePolicyTests.test_ambiguous_multiple_worktrees_cannot_choose_policy',
+    'JiraBatchClosurePolicyTests.test_b_complete_latest_actor_and_provider_time_required',
+    'JiraBatchClosurePolicyTests.test_both_opt_outs_coexist_without_rootless_global_lift',
+    'JiraBatchClosurePolicyTests.test_both_opt_outs_preserve_instrumented_non_done_history',
+    'JiraBatchClosurePolicyTests.test_c_readable_complete_identity_bound_journal_required',
+    'JiraBatchClosurePolicyTests.test_callback_cannot_substitute_the_shared_closure_provider',
+    'JiraBatchClosurePolicyTests.test_d_attempted_or_unknown_batch_intent_keeps_hold',
+    'JiraBatchClosurePolicyTests.test_d_batch_held_before_write_does_not_block_owner_closure',
+    'JiraBatchClosurePolicyTests.test_different_controller_account_refuses',
+    'JiraBatchClosurePolicyTests.test_drift_refuses',
+    'JiraBatchClosurePolicyTests.test_e_inflight_ordinary_claim_keeps_ticket_held',
+    'JiraBatchClosurePolicyTests.test_e_live_issue_writer_cannot_be_reconciled',
+    'JiraBatchClosurePolicyTests.test_empty_history_refuses_shared_actor_but_preserves_distinct_owner',
+    'JiraBatchClosurePolicyTests.test_epics_never_transition_under_opt_out',
+    'JiraBatchClosurePolicyTests.test_explicit_host_root_supports_multiple_worktrees',
+    'JiraBatchClosurePolicyTests.test_feature_ref_cannot_enable_exception',
+    'JiraBatchClosurePolicyTests.test_missing_operation_history_stays_held',
+    'JiraBatchClosurePolicyTests.test_null_preserves_distinct_owner_closure',
+    'JiraBatchClosurePolicyTests.test_null_preserves_same_actor_refusal_message',
+    'JiraBatchClosurePolicyTests.test_policy_drift_after_adapter_read_refuses_before_retention',
+    'JiraBatchClosurePolicyTests.test_recovery_abandoned_intent_never_counts_as_owner_closure',
+    'JiraBatchClosurePolicyTests.test_recovery_never_counts_an_attempted_or_unknown_done',
+    'JiraBatchClosurePolicyTests.test_retained_adapter_reobserves_same_complete_history',
+    'JiraBatchClosurePolicyTests.test_returned_annotation_cannot_mutate_the_accepted_policy_pin',
+    'JiraBatchClosurePolicyTests.test_supplied_working_feature_policy_never_enables',
+    'JiraBatchClosurePolicyTests.test_unenrolled_host_policy_root_refuses',
+    'JiraBatchClosurePolicyTests.test_working_file_cannot_enable_default_policy_exception',
+    'JiraConfigurationTests.test_exact_account_warns_without_authority',
+    'JiraConfigurationTests.test_invalid_accounts_refuse',
+    'JiraConfigurationTests.test_null_and_absent_keep_reports',
+    'JiraControllerPolicyTests.test_a_contract_and_keyword_both_required',
+    'JiraControllerPolicyTests.test_adapter_without_controller_context_keeps_refusal',
+    'JiraControllerPolicyTests.test_ambiguous_multiple_worktrees_cannot_choose_policy',
+    'JiraControllerPolicyTests.test_b_complete_latest_actor_and_provider_time_required',
+    'JiraControllerPolicyTests.test_both_opt_outs_coexist_without_rootless_global_lift',
 })
 WINDOWS_CASE_SPLITS = {
     **SPLIT_MODULES,
@@ -104,7 +122,8 @@ WINDOWS_CASE_SPLITS = {
 }
 # AWF-327: measured rebalance from PR 322 run 47143119495 (3 December).
 # For each original shard, scale hosted 3.11 module_result seconds to the
-# slowest observed Python 3.11-3.13 job duration, including job overhead.
+# slowest supplied job duration or its full logged elapsed time (rounded up
+# to seconds), including job overhead.
 # Shards 5/6 have no hosted events: use their relative Windows module times
 # from the same candidate's full local run, scaled to 2908/3605 hosted seconds.
 # Local runs were loaded: use other local timings only as relative crosschecks.
@@ -112,15 +131,15 @@ WINDOWS_CASE_SPLITS = {
 # Ignore PR-only modules for assignment, reserving their measured 32.32 minutes
 # on their unchanged hash owners for roughly 174 incoming tests.
 # Before, slowest-version estimated minutes for shards 0-11 (base modules):
-# 38.50, 49.67, 44.95, 49.78, 53.53, 45.63, 44.58, 43.21, 58.82, 49.81, 56.14, 49.01.
-# Total 583.64 minutes cannot fit 12*45. Thirteen leaves only 1.36 minutes,
+# 38.50, 49.68, 44.97, 49.79, 53.54, 45.64, 44.58, 43.22, 58.82, 49.81, 56.14, 49.02.
+# Total 583.67 minutes cannot fit 12*45. Thirteen leaves only 1.33 minutes,
 # insufficient for the incoming tests; fourteen preserves their headroom.
 # After, estimated base minutes for shards 0-13:
-# 44.76, 34.42, 43.59, 43.64, 44.54, 41.23, 28.72, 44.71, 44.29, 42.17, 43.89, 41.30, 44.35, 42.05.
+# 44.77, 34.42, 43.61, 43.65, 44.54, 41.23, 28.72, 44.73, 44.29, 42.17, 43.29, 41.30, 44.35, 42.65.
 # Including the incoming reserve (not assigned on this base):
-# 44.76, 43.84, 43.89, 43.64, 44.54, 44.06, 44.22, 44.71, 44.29, 43.84, 44.11, 43.65, 44.35, 42.05.
+# 44.77, 43.85, 43.91, 43.65, 44.54, 44.06, 44.23, 44.73, 44.29, 43.85, 43.52, 43.65, 44.35, 42.65.
 # Maximum falls from 58.82 to 44.77 minutes (rounded upward); total headroom
-# below 45 minutes is 46.36 minutes, 14.04 after the incoming reserve.
+# below 45 minutes is 46.34 minutes, 14.02 after the incoming reserve.
 # Estimates require fresh hosted confirmation: cancelled shard 6 is censored,
 # load/version effects vary, and the Jira split is balanced by case count.
 # Keep the unchanged 60-minute timeout and installed nine-shard planner.
@@ -306,17 +325,23 @@ def split_cases(path, tests, shard):
     if any(type(case).__module__ == 'unittest.loader' for case in cases):
         # Import errors and module-level skips stay visible in both shards.
         return tests
-    names = [getattr(case, '_testMethodName', None) for case in cases]
+    names = [f'{type(case).__qualname__}.{case._testMethodName}' for case in cases]
     if len(names) != len(set(names)):
         raise ValueError(f'{path}: split test names are not unique')
-    absent = sorted(first_half - set(names))
+    # Legacy upgrade/adopter selectors stay method-only so the installed
+    # planner and their shard assignments remain unchanged. Resolve them to
+    # qualified identities before partitioning; Jira selectors are qualified.
+    methods = [case._testMethodName for case in cases]
+    qualified_first_half = {name for name, method in zip(names, methods)
+                            if name in first_half or method in first_half}
+    absent = sorted(first_half - set(names) - set(methods))
     if absent:
         raise ValueError(f'{path}: split names not discovered: {absent}')
-    if not set(names) - first_half:
+    if not set(names) - qualified_first_half:
         raise ValueError(f'{path}: split second half is empty')
     first = shards.index(shard) == 0
     return unittest.TestSuite([case for case, name in zip(cases, names)
-                               if (name in first_half) == first])
+                               if (name in qualified_first_half) == first])
 
 
 def reconcile(selected, executed):
