@@ -1,16 +1,16 @@
 """Static, no-follow runtime comparison; existing Python is never executed.
 
-Windows study: only three activation scripts contain build-path-dependent bytes.
+Windows and POSIX activation scripts contain build-path-dependent bytes.
 For those files we regenerate exactly the observed whole path/prompt lines from
 the fresh stage. No substring scrubbing, executable, cfg or RECORD exception is
-permitted. Unstudied platforms receive byte comparison without normalization.
+permitted. All other bytes receive exact comparison.
 """
 from __future__ import annotations
 
 import os
 from pathlib import Path
-import re
 import shlex
+import venv
 
 from . import ValidationError
 from .safeio import Tree
@@ -18,7 +18,7 @@ from .safeio import Tree
 
 def _activation_lines(relative, origin):
     path, name = shlex.quote(str(origin)), shlex.quote(origin.name)
-    if relative == 'Scripts/activate':
+    if relative in {'Scripts/activate', 'bin/activate'}:
         return [f'        VIRTUAL_ENV=$(cygpath {path})',
                 f'        export VIRTUAL_ENV={path}',
                 f'VIRTUAL_ENV_PROMPT={name}',
@@ -27,38 +27,108 @@ def _activation_lines(relative, origin):
         return [f'set "VIRTUAL_ENV={origin}"',
                 f'set "PROMPT=({origin.name}) %PROMPT%"',
                 f'set "VIRTUAL_ENV_PROMPT={origin.name}"']
-    if relative == 'Scripts/activate.fish':
+    if relative == 'bin/activate.csh':
+        return [f'setenv VIRTUAL_ENV {path}', f'setenv VIRTUAL_ENV_PROMPT {name}',
+                '    set prompt = "("' + name + '") $prompt:q"']
+    if relative in {'Scripts/activate.fish', 'bin/activate.fish'}:
         return [f'set -gx VIRTUAL_ENV {path}', f'set -gx VIRTUAL_ENV_PROMPT {name}',
                 '        printf "%s(%s)%s " (set_color 4B8BBE) ' + name + ' (set_color normal)']
     return []
 
 
-def _activation_origin(existing, canonical):
-    """Admit only this final path or its exact AWF staging sibling grammar."""
-    raw = existing.read('Scripts/activate.bat')
-    prefix = b'set "VIRTUAL_ENV='
-    lines = [line for line in raw.splitlines() if line.startswith(prefix)]
-    if len(lines) != 1 or not lines[0].endswith(b'"'):
-        raise ValidationError('Activation path line is not canonical')
-    text = lines[0][len(prefix):-1].decode('utf-8')
-    origin = Path(text)
-    if (text != str(origin) or str(origin.parent) != str(canonical.parent) or
-            (text != str(canonical) and re.fullmatch(r'\.venv\.staging-[0-9a-f]{32}', origin.name) is None)):
-        raise ValidationError('Activation build path is not a canonical runtime or staging sibling')
-    return origin
+_WINDOWS_ACTIVATION = frozenset({'Scripts/activate', 'Scripts/activate.bat', 'Scripts/activate.fish'})
+_POSIX_ACTIVATION = frozenset({'bin/activate', 'bin/activate.csh', 'bin/activate.fish'})
+
+
+def _activation_templates(relative, origin):
+    """Whole studied lines; support the 3.11/3.12 and 3.13 template families."""
+    yield _activation_lines(relative, origin)
+    if relative.endswith('/activate'):
+        modern = _activation_lines(relative, origin)
+        # 3.12's cygpath branch exports on the assignment line.
+        yield ['    export ' + modern[0].strip(), '    ' + modern[1].strip(), *modern[2:]]
+    prompt = '(' + origin.name + ') '
+    if relative == 'Scripts/activate.bat':
+        yield [f'set VIRTUAL_ENV={origin}', f'set PROMPT={prompt}%PROMPT%',
+               f'set VIRTUAL_ENV_PROMPT={prompt}']
+        yield [f'set "VIRTUAL_ENV={origin}"', f'set PROMPT={prompt}%PROMPT%',
+               f'set "VIRTUAL_ENV_PROMPT={prompt}"']
+    for quote in (lambda value: '"' + value + '"', shlex.quote):
+        path, name = quote(str(origin)), quote(prompt)
+        if relative.endswith('/activate'):
+            suffix = ['    PS1=' + (quote(prompt + '${PS1:-}') if quote is not shlex.quote
+                                     else name + '"${PS1:-}"'),
+                      '    VIRTUAL_ENV_PROMPT=' + name]
+            yield ['VIRTUAL_ENV=' + path, *suffix]
+            yield ['    export VIRTUAL_ENV=$(cygpath ' + path + ')',
+                   '    export VIRTUAL_ENV=' + path, *suffix]
+        elif relative == 'bin/activate.csh':
+            yield ['setenv VIRTUAL_ENV ' + path,
+                   '    set prompt = ' + (quote(prompt + '$prompt') if quote is not shlex.quote
+                                          else name + '"$prompt"'),
+                   '    setenv VIRTUAL_ENV_PROMPT ' + name]
+        elif relative.endswith('/activate.fish'):
+            yield ['set -gx VIRTUAL_ENV ' + path, '    set -gx VIRTUAL_ENV_PROMPT ' + name,
+                   '        printf "%s%s%s" (set_color 4B8BBE) ' + name + ' (set_color normal)']
 
 
 def _activation_expected(raw, relative, stage, origin):
-    source, destination = _activation_lines(relative, stage), _activation_lines(relative, origin)
     lines = raw.splitlines(keepends=True)
-    mapping = {}
-    for before, after in zip(source, destination):
-        matches = [line for line in lines if line in (before.encode() + b'\n', before.encode() + b'\r\n')]
-        if len(matches) != 1:
-            raise ValidationError('Fresh activation template has an unstudied path line: ' + relative)
-        ending = b'\r\n' if matches[0].endswith(b'\r\n') else b'\n'
-        mapping[matches[0]] = after.encode('utf-8') + ending
-    return b''.join(mapping.get(line, line) for line in lines)
+    for source, destination in zip(_activation_templates(relative, stage), _activation_templates(relative, origin)):
+        if not source:
+            continue
+        mapping = {}
+        for before, after in zip(source, destination):
+            matches = [line for line in lines if line in (before.encode() + b'\n', before.encode() + b'\r\n')]
+            if len(matches) != 1:
+                break
+            ending = b'\r\n' if matches[0].endswith(b'\r\n') else b'\n'
+            mapping[matches[0]] = after.encode('utf-8') + ending
+        else:
+            result = b''.join(mapping.get(line, line) for line in lines)
+            if stage != origin and stage.name.startswith('.venv.staging-') and stage.name.encode('utf-8') in result:
+                raise ValidationError('RUNTIME_ACTIVATION_UNEXPECTED: unstudied staging text in ' + relative)
+            return result
+    raise ValidationError('RUNTIME_ACTIVATION_TEMPLATE: missing or unstudied staging path line: ' + relative)
+
+
+def relocate_activation(stage, canonical):
+    """Bind staged activation bytes to final placement before publishing the stage.
+
+    Validate the complete plan before any safe write. The builder owns this fresh
+    stage exclusively; its caller retains and rechecks the stage root identity.
+    The sole permitted POSIX lib64 directory alias is checked by the builder and
+    is never followed by this scan.
+    """
+    stage, canonical = Path(stage), Path(canonical)
+    if (stage / 'Scripts').is_dir():
+        # Windows 3.11/3.12 omit fish. Require every script actually shipped by
+        # this trusted builder, rather than making a missing current script optional.
+        templates = Path(venv.__file__).parent / 'scripts'
+        activation = frozenset(relative for relative in _WINDOWS_ACTIVATION
+                               if any((templates / layout / Path(relative).name).is_file()
+                                      for layout in ('common', 'nt')))
+    else:
+        activation = _POSIX_ACTIVATION
+    planned = {}
+    with Tree(stage) as tree:
+        def unreadable(error):
+            raise ValidationError('RUNTIME_ACTIVATION_UNREADABLE: incomplete stage inventory') from error
+        for directory, _directories, files in os.walk(stage, followlinks=False, onerror=unreadable):
+            for name in files:
+                relative = (Path(directory) / name).relative_to(stage).as_posix()
+                raw = tree.read(relative, maximum=128 * 1024 * 1024)
+                if relative in activation:
+                    planned[relative] = (raw, _activation_expected(raw, relative, stage, canonical))
+                elif (str(stage).encode('utf-8') in raw or shlex.quote(str(stage)).encode('utf-8') in raw):
+                    raise ValidationError('RUNTIME_ACTIVATION_UNEXPECTED: staging path in ' + relative)
+        if set(planned) != activation:
+            raise ValidationError('RUNTIME_ACTIVATION_MISSING: ' + ', '.join(sorted(activation - set(planned))))
+        for relative, (expected, replacement) in sorted(planned.items()):
+            if tree.read(relative) != expected:
+                raise ValidationError('RUNTIME_ACTIVATION_CHANGED: ' + relative)
+            tree.write(relative, replacement, authority='transaction')
+        tree.check_parents()
 
 
 def _inventory(tree):
@@ -86,12 +156,10 @@ def compare_runtime(runtime, stage):
             expected, expected_dirs = _inventory(fresh)
             if actual != expected or actual_dirs != expected_dirs:
                 return 'Runtime file/directory set differs from the verified fresh stage'
-            origin = (_activation_origin(existing, runtime) if os.name == 'nt' and
-                      'Scripts/activate.bat' in actual else None)
             for relative in expected:
                 raw = fresh.read(relative, maximum=128 * 1024 * 1024)
-                if origin is not None and _activation_lines(relative, stage):
-                    raw = _activation_expected(raw, relative, stage, origin)
+                if relative in _WINDOWS_ACTIVATION | _POSIX_ACTIVATION:
+                    raw = _activation_expected(raw, relative, stage, runtime)
                 if existing.read(relative, maximum=128 * 1024 * 1024) != raw:
                     return 'Runtime bytes differ from the verified fresh stage: ' + relative
             if (_inventory(existing) != (actual, actual_dirs) or

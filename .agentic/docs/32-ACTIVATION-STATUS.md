@@ -2,7 +2,7 @@
 
 Version 1.9.6. `workflow.py status` is a read-only observation. It creates no directory or lock and evaluates independent stages into `checks`. Each row has a stable `code`, `stage`, `state`, `evidence`, `remedy` and `observed_at`.
 
-`provision-runtime --wheelhouse ABS_PATH` preserves receipts: static comparison yields REUSED/REPLACED(reason)/REFUSED, never executing existing bytes. Windows activation-path/prompt lines normalize exactly. Reuse retains `.venv.unused-stage-ID`; replacement retains backups. Stderr/doctor/status provide PowerShell/POSIX cleanup commands. Never commit siblings. Doctor/status classify untrusted names, not history. No deletion.
+`provision-runtime --wheelhouse ABS_PATH` preserves receipts: REUSED/REPLACED(reason)/REFUSED without executing existing bytes. Only Windows/POSIX activation-path/prompt lines normalize. Safe writes install final paths; missing/unexpected staging text refuses (`RUNTIME_ACTIVATION_*`). Stale paths require replacement. Unused stages/backups remain with cleanup warnings. Never commit siblings. No deletion.
 
 Check states are `PASS`, `INVALID`, `MISMATCH`, `UNAVAILABLE`, `UNOBSERVED` and `NOT_APPLICABLE`. An unavailable later observation never lowers a state already established by earlier stages. Text output lists every blocker before one `Next command`; JSON uses the [activation-status schema](../schemas/activation-status.schema.json).
 

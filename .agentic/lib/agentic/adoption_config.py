@@ -739,8 +739,6 @@ def _ensure_installed_runtime(destination, wheelhouse=None, *, prepared_wheelhou
         site_packages.mkdir(parents=True, exist_ok=True)
         expected_files = _extract_locked_wheels(artifacts, site_packages)
         _validate_runtime(stage_interpreter, root, stage, expected_versions, expected_files)
-        if transaction is not None:
-            transaction.record_staged_runtime()
         if runtime_only and had_previous:
             from .runtime_reuse import compare_runtime
             reason = compare_runtime(runtime_root, stage)
@@ -752,6 +750,12 @@ def _ensure_installed_runtime(destination, wheelhouse=None, *, prepared_wheelhou
                 decision = 'REUSED'
                 reason = 'Complete runtime matches the verified fresh stage by static comparison'
         if decision != 'REUSED':
+            from .runtime_reuse import relocate_activation
+            tree.check_entry(stage_relative, stage_identity, directory=True)
+            relocate_activation(stage, runtime_root)
+            tree.check_entry(stage_relative, stage_identity, directory=True)
+            if transaction is not None:
+                transaction.record_staged_runtime()
             if had_previous:
                 tree.rename_checked('.agentic/.venv', backup_relative, previous_identity, directory=True)
             runtime_swap_started = True

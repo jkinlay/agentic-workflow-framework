@@ -75,11 +75,15 @@ different-path and staging/final builds differed only in `Scripts/activate`,
 activate's cygpath assignment, exported VIRTUAL_ENV, VIRTUAL_ENV_PROMPT and PS1;
 bat's VIRTUAL_ENV, PROMPT and VIRTUAL_ENV_PROMPT assignments; fish's VIRTUAL_ENV,
 VIRTUAL_ENV_PROMPT and prompt printf. Quoting and line endings remain exact.
-The old build path must be this canonical path or its `.venv.staging-` sibling
-with 32 lowercase hexadecimal digits. All other bytes remain exact, including
+POSIX comparison likewise normalizes only `bin/activate`, `activate.csh` and
+`activate.fish`: their VIRTUAL_ENV, VIRTUAL_ENV_PROMPT and shell prompt lines,
+including bash's cygpath branch where present in Python 3.12+.
+Before replacement, safe writes regenerate these exact lines in the stage for
+the final `.venv` path and prompt. Missing expected staging text or staging text
+in an unexpected file or line refuses with `RUNTIME_ACTIVATION_*`; other files
+are never rewritten. Existing scripts must name the final path to be reusable;
+stale activation paths cause replacement. All other bytes remain exact, including
 both Windows launcher executables (no embedded path differences observed),
 `pyvenv.cfg`, shebangs and RECORD. No executable normalization is allowed.
-Linux/macOS still need the same/different/staging-path study, interpreter and
-launcher comparison, activation-line and lib64-link checks. Until confirmed,
-those platforms use exact bytes without path normalization and may replace
-otherwise clean runtimes.
+POSIX interpreter bytes and the full file set still compare exactly. Links,
+including a `lib64` alias in an existing runtime, continue to prevent reuse.
