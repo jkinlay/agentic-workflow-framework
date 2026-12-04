@@ -2,6 +2,7 @@
 import os
 from pathlib import Path
 import shlex
+import shutil
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -42,6 +43,62 @@ def write_posix(root, version=13):
 
 
 class PosixActivationTests(unittest.TestCase):
+    @unittest.skipUnless(os.name == 'posix', 'POSIX lib64 alias contract')
+    def test_lib64_alias_is_exact_symmetric_and_never_walked(self):
+        from agentic.safeio import Tree
+        for left, right in (('link', 'link'), ('link', 'absent'), ('absent', 'link'),
+                            ('other', 'link'), ('link', 'other'), ('directory', 'link'),
+                            ('link', 'directory')):
+            with self.subTest(left=left, right=right), tempfile.TemporaryDirectory() as raw:
+                final, stage = Path(raw) / '.venv', Path(raw) / ('.venv.staging-' + 'a' * 32)
+                for root, kind in ((final, left), (stage, right)):
+                    write_posix(root)
+                    (root / 'lib').mkdir()
+                    if kind == 'directory':
+                        (root / 'lib64').mkdir()
+                    elif kind != 'absent':
+                        try:
+                            (root / 'lib64').symlink_to('lib' if kind == 'link' else 'elsewhere',
+                                                      target_is_directory=True)
+                        except (OSError, NotImplementedError) as exc:
+                            self.skipTest('Cannot create symlinks: ' + str(exc))
+                original = Tree._pin_absolute
+                linked_roots = {root for root, kind in ((final, left), (stage, right))
+                                if kind in ('link', 'other')}
+                def pin(tree, path, create=False):
+                    if tree.root in linked_roots:
+                        self.assertNotIn('lib64', Path(path).relative_to(tree.root).parts
+                                         if Path(path).is_relative_to(tree.root) else ())
+                    return original(tree, path, create)
+                with patch.object(Tree, '_pin_absolute', pin):
+                    reason = compare_runtime(final, stage)
+                if left == right == 'link':
+                    self.assertIsNone(reason)
+                elif 'other' in (left, right):
+                    self.assertIn('refused', reason)
+                else:
+                    self.assertIsNotNone(reason)
+
+    @unittest.skipUnless(os.name == 'posix', 'Real POSIX venv builder contract')
+    def test_real_venv_builder_lib64_tree_reuses(self):
+        import venv
+        from agentic.runtime_reuse import _activation_expected
+        with tempfile.TemporaryDirectory() as raw:
+            final, stage = Path(raw) / '.venv', Path(raw) / ('.venv.staging-' + 'b' * 32)
+            try:
+                venv.EnvBuilder(with_pip=False, symlinks=False).create(stage)
+            except (OSError, NotImplementedError) as exc:
+                self.skipTest('Cannot build venv: ' + str(exc))
+            if not (stage / 'lib64').is_symlink():
+                self.skipTest('Host venv builder does not create lib64 alias')
+            self.assertEqual('lib', os.readlink(stage / 'lib64'))
+            shutil.copytree(stage, final, symlinks=True)
+            # The copy still names the stage; regenerate only activation lines.
+            for relative in posix_scripts(stage):
+                (final / relative).write_bytes(_activation_expected(
+                    (stage / relative).read_bytes(), relative, stage, final))
+            self.assertIsNone(compare_runtime(final, stage))
+
     def test_legacy_windows_batch_templates_relocate_exactly(self):
         from agentic.runtime_reuse import _activation_expected
         stage = Path('/fixture/.venv.staging-' + 'a' * 32)
@@ -105,7 +162,8 @@ class PosixActivationTests(unittest.TestCase):
     def test_missing_or_unexpected_stage_bytes_refuse_before_any_write(self):
         from agentic.runtime_reuse import relocate_activation
         from agentic.safeio import Tree
-        for fault in ('missing', 'unexpected', 'extra-line', 'missing-script'):
+        for fault in ('missing', 'unexpected', 'bare-name', 'slash-name', 'backslash-name',
+                      'extra-line', 'missing-script'):
             with self.subTest(fault=fault), tempfile.TemporaryDirectory() as raw:
                 final, stage = Path(raw) / '.venv', Path(raw) / ('.venv.staging-' + 'd' * 32)
                 write_posix(stage)
@@ -113,6 +171,10 @@ class PosixActivationTests(unittest.TestCase):
                     (stage / 'bin/activate').write_bytes(b'# unknown template\n')
                 elif fault == 'unexpected':
                     (stage / 'pyvenv.cfg').write_bytes(str(stage).encode())
+                elif fault in ('bare-name', 'slash-name', 'backslash-name'):
+                    prefix = {'bare-name': '', 'slash-name': 'synthetic/',
+                              'backslash-name': 'synthetic\\'}[fault]
+                    (stage / 'non-activation').write_bytes((prefix + stage.name).encode())
                 elif fault == 'extra-line':
                     with (stage / 'bin/activate').open('ab') as stream:
                         stream.write(b'# unstudied ' + str(stage).encode() + b'\n')

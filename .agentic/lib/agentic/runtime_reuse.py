@@ -10,10 +10,11 @@ from __future__ import annotations
 import os
 from pathlib import Path
 import shlex
+import stat
 import venv
 
 from . import ValidationError
-from .safeio import Tree
+from .safeio import Tree, relative_parts
 
 
 def _activation_lines(relative, origin):
@@ -120,7 +121,8 @@ def relocate_activation(stage, canonical):
                 raw = tree.read(relative, maximum=128 * 1024 * 1024)
                 if relative in activation:
                     planned[relative] = (raw, _activation_expected(raw, relative, stage, canonical))
-                elif (str(stage).encode('utf-8') in raw or shlex.quote(str(stage)).encode('utf-8') in raw):
+                elif (stage.name.encode('utf-8') in raw or str(stage).encode('utf-8') in raw or
+                      shlex.quote(str(stage)).encode('utf-8') in raw):
                     raise ValidationError('RUNTIME_ACTIVATION_UNEXPECTED: staging path in ' + relative)
         if set(planned) != activation:
             raise ValidationError('RUNTIME_ACTIVATION_MISSING: ' + ', '.join(sorted(activation - set(planned))))
@@ -132,12 +134,55 @@ def relocate_activation(stage, canonical):
 
 
 def _inventory(tree):
+    if os.name == 'posix':
+        return _posix_inventory(tree)
     files = tree.file_list()
     # file_list pins every traversed directory, including empty directories.
     # Use those authenticated handles, rather than a second pathname walk.
     directories = frozenset(path.relative_to(tree.root).as_posix() for path in tree._dirs
                             if path.is_relative_to(tree.root))
-    return files, directories
+    return files, directories, {}, None
+
+
+def _posix_inventory(tree):
+    """Inventory pinned no-follow entries, except CPython's exact root alias.
+
+    Never open or traverse lib64. Retain its namespace identity and exact target
+    for the second inventory; the two trees compare only presence and target.
+    This exception is local to runtime comparison, not safeio.Tree callers.
+    """
+    files, directories, modes = [], set(), {}
+    alias = None
+
+    def walk(directory):
+        nonlocal alias
+        handle = tree._pin_absolute(directory)
+        relative_dir = directory.relative_to(tree.root).as_posix()
+        directories.add(relative_dir)
+        modes[relative_dir] = stat.S_IMODE(os.fstat(handle).st_mode)
+        with os.scandir(handle) as entries:
+            for entry in entries:
+                relative = (directory / entry.name).relative_to(tree.root).as_posix()
+                relative_parts(relative)
+                info = os.stat(entry.name, dir_fd=handle, follow_symlinks=False)
+                if stat.S_ISLNK(info.st_mode):
+                    if relative != 'lib64':
+                        raise ValidationError('Linked source entry: ' + relative)
+                    target = os.readlink(entry.name, dir_fd=handle)
+                    if target != 'lib':
+                        raise ValidationError('Unsafe runtime lib64 alias target')
+                    alias = (info.st_dev, info.st_ino, info.st_mtime_ns, info.st_ctime_ns, target)
+                elif getattr(info, 'st_file_attributes', 0) & 0x400:
+                    raise ValidationError('Linked source entry: ' + relative)
+                elif stat.S_ISDIR(info.st_mode):
+                    walk(directory / entry.name)
+                elif stat.S_ISREG(info.st_mode) and info.st_nlink == 1:
+                    files.append(relative)
+                    modes[relative] = stat.S_IMODE(info.st_mode)
+                else:
+                    raise ValidationError('Unsupported source file: ' + relative)
+    walk(tree.root)
+    return sorted(files), frozenset(directories), modes, alias
 
 
 def compare_runtime(runtime, stage):
@@ -145,26 +190,35 @@ def compare_runtime(runtime, stage):
 
     Tree pins no-follow parents and reads regular, single-link files through
     authenticated descriptors with bounded, stable snapshots. File inventories
-    reject links, junctions and special files before reading any leaf bytes.
+    reject links, junctions and special files before reading any leaf bytes,
+    except matching top-level POSIX lib64 -> lib aliases, never followed.
+    POSIX file/directory permission bits must match; existing group/world write
+    permission refuses reuse. Mode comparison does not apply on Windows.
     The caller retains exclusive installer custody and checks root identities
     at publication (the existing documented non-cooperating-writer boundary).
     """
     runtime, stage = Path(runtime), Path(stage)
     try:
         with Tree(runtime) as existing, Tree(stage) as fresh:
-            actual, actual_dirs = _inventory(existing)
-            expected, expected_dirs = _inventory(fresh)
-            if actual != expected or actual_dirs != expected_dirs:
+            actual_inventory, expected_inventory = _inventory(existing), _inventory(fresh)
+            actual, actual_dirs, actual_modes, actual_alias = actual_inventory
+            expected, expected_dirs, expected_modes, expected_alias = expected_inventory
+            if (actual != expected or actual_dirs != expected_dirs or
+                    (actual_alias is None) != (expected_alias is None)):
                 return 'Runtime file/directory set differs from the verified fresh stage'
+            if any(mode & 0o022 for mode in actual_modes.values()):
+                return 'Runtime has group- or world-writable file/directory permissions'
+            if actual_modes != expected_modes:
+                return 'Runtime file/directory permission bits differ from the verified fresh stage'
             for relative in expected:
                 raw = fresh.read(relative, maximum=128 * 1024 * 1024)
                 if relative in _WINDOWS_ACTIVATION | _POSIX_ACTIVATION:
                     raw = _activation_expected(raw, relative, stage, runtime)
                 if existing.read(relative, maximum=128 * 1024 * 1024) != raw:
                     return 'Runtime bytes differ from the verified fresh stage: ' + relative
-            if (_inventory(existing) != (actual, actual_dirs) or
-                    _inventory(fresh) != (expected, expected_dirs)):
-                return 'Runtime file/directory set changed during static comparison'
+            if (_inventory(existing) != actual_inventory or
+                    _inventory(fresh) != expected_inventory):
+                return 'Runtime inventory or permissions changed during static comparison'
             existing.check_parents()
             fresh.check_parents()
     except (ValidationError, OSError, UnicodeError, ValueError) as exc:

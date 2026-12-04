@@ -14,6 +14,47 @@ from agentic.runtime_commands import installed_paths
 
 
 class StaticComparisonTests(unittest.TestCase):
+    @unittest.skipUnless(os.name == 'posix', 'POSIX permission bits contract')
+    def test_every_file_directory_and_root_mode_must_match(self):
+        from agentic.runtime_reuse import compare_runtime
+        for relative, mode in (('.', 0o700), ('empty', 0o700), ('nested', 0o700),
+                               ('nested/module.py', 0o600), ('python', 0o644)):
+            with self.subTest(relative=relative), tempfile.TemporaryDirectory() as raw:
+                old, stage = Path(raw) / 'old', Path(raw) / 'stage'
+                for root in (old, stage):
+                    (root / 'empty').mkdir(parents=True)
+                    (root / 'nested').mkdir()
+                    for directory in (root, root / 'empty', root / 'nested'):
+                        directory.chmod(0o755)
+                    (root / 'nested/module.py').write_bytes(b'module')
+                    (root / 'nested/module.py').chmod(0o644)
+                    (root / 'python').write_bytes(b'executable')
+                    (root / 'python').chmod(0o755)
+                self.assertIsNone(compare_runtime(old, stage))
+                (old / relative).chmod(mode)
+                self.assertIsNotNone(compare_runtime(old, stage))
+                (stage / relative).chmod(mode)
+                self.assertIsNone(compare_runtime(old, stage))
+
+    @unittest.skipUnless(os.name == 'posix', 'POSIX writable runtime contract')
+    def test_existing_writable_modes_refuse_even_when_stage_matches(self):
+        from agentic.runtime_reuse import compare_runtime
+        for relative in ('.', 'empty', 'nested', 'nested/module.py'):
+            for writable in (0o020, 0o002):
+                with self.subTest(relative=relative, writable=writable), tempfile.TemporaryDirectory() as raw:
+                    old, stage = Path(raw) / 'old', Path(raw) / 'stage'
+                    for root in (old, stage):
+                        (root / 'empty').mkdir(parents=True)
+                        (root / 'nested').mkdir()
+                        (root / 'nested/module.py').write_bytes(b'module')
+                        for path in (root, root / 'empty', root / 'nested', root / 'nested/module.py'):
+                            path.chmod(0o755 if path.is_dir() else 0o644)
+                    self.assertIsNone(compare_runtime(old, stage))
+                    for root in (old, stage):
+                        target = root / relative
+                        target.chmod((0o755 if target.is_dir() else 0o644) | writable)
+                    self.assertIn('writable', compare_runtime(old, stage))
+
     @unittest.skipUnless(os.name == 'nt', 'Windows empirical normalization contract')
     def test_only_exact_activation_lines_change_and_executables_are_never_normalized(self):
         from agentic.runtime_reuse import _activation_expected, _activation_lines, compare_runtime

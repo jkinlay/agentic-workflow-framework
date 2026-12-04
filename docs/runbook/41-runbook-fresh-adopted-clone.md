@@ -33,8 +33,12 @@ as doctor does. Invalid input exits 2 with `REFUSED`. Provisioning builds
 and validates a fresh offline stage, then compares every existing file and the
 complete file set without executing the existing interpreter or importing it.
 Identical runtimes report `REUSED` and keep their filesystem identity and bytes;
-differences report `REPLACED` with a reason. Links, junctions and special files
-prevent reuse and are never followed. Decisions appear on stdout and stderr.
+differences report `REPLACED` with a reason. POSIX permits matching top-level
+`lib64 -> lib` symlinks on both sides, never followed. Every other link, junction
+or special file prevents reuse. POSIX file and directory permission bits must
+match, including the runtime root; group/world-writable existing entries prevent
+reuse even if the fresh stage matches. Windows does not compare POSIX modes.
+Decisions appear on stdout and stderr.
 Reuse retains the unused stage as `.venv.unused-stage-ID`; replacement retains
 the previous runtime as `.venv.backup-ID`. No runtime is recursively deleted.
 It writes only `.agentic/.venv`, its staging/backup/unused-stage siblings and the Git-ignored installer
@@ -80,10 +84,11 @@ POSIX comparison likewise normalizes only `bin/activate`, `activate.csh` and
 including bash's cygpath branch where present in Python 3.12+.
 Before replacement, safe writes regenerate these exact lines in the stage for
 the final `.venv` path and prompt. Missing expected staging text or staging text
-in an unexpected file or line refuses with `RUNTIME_ACTIVATION_*`; other files
+in an unexpected file or line refuses with `RUNTIME_ACTIVATION_*`, including
+the bare staging directory name outside activation scripts in any separator form; other files
 are never rewritten. Existing scripts must name the final path to be reusable;
 stale activation paths cause replacement. All other bytes remain exact, including
 both Windows launcher executables (no embedded path differences observed),
 `pyvenv.cfg`, shebangs and RECORD. No executable normalization is allowed.
-POSIX interpreter bytes and the full file set still compare exactly. Links,
-including a `lib64` alias in an existing runtime, continue to prevent reuse.
+POSIX interpreter bytes and the full file/directory set still compare exactly;
+the sole alias exception is the matching top-level `lib64 -> lib` pair.
