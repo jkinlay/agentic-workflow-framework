@@ -759,6 +759,8 @@ def project_status(root, *, adoption_pr=None, gh=None, release_source=None, expe
     if missing_runtime:
         result['next_command'] = result['next_action']
     result['warnings'] = runtime_backup_warnings(root)
+    from ..runtime_commands import runtime_provision_observations
+    result['runtime_provision'] = runtime_provision_observations(root)
     from ..shared_owner_policy import shared_owner_warnings
     owner_warnings = []
     try:
@@ -782,6 +784,8 @@ def project_status(root, *, adoption_pr=None, gh=None, release_source=None, expe
 
 def render_status(report):
     lines = [report['line'], *report.get('warnings', [])]
+    lines.extend('Runtime decision residue: ' + row['status'] + ' (untrusted): ' + row['path']
+                 for row in report.get('runtime_provision', []))
     recovery = report.get('installation_recovery') or {}
     cleanup = recovery.get('cleanup_pending', [])
     for row in cleanup:

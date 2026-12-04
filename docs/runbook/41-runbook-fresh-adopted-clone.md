@@ -29,15 +29,23 @@ python3.12 -B -I .agentic/scripts/workflow.py --root '/absolute/project' provisi
 ```
 
 Success exits 0 and prints `Interpreter:` and `Entry point:` absolute paths,
-as doctor does. Invalid input exits 2 with the refusal text. Provisioning builds
-and validates offline, then atomically replaces the runtime on every run.
-Each repeat provision exits 0 after rebuilding through a fresh stage and swapping
-it into place, retaining the previous runtime as a backup; use the printed cleanup command. It writes
-only `.agentic/.venv`, its staging/backup siblings and the Git-ignored installer
+as doctor does. Invalid input exits 2 with `REFUSED`. Provisioning builds
+and validates a fresh offline stage, then compares every existing file and the
+complete file set without executing the existing interpreter or importing it.
+Identical runtimes report `REUSED` and keep their filesystem identity and bytes;
+differences report `REPLACED` with a reason. Links, junctions and special files
+prevent reuse and are never followed. Decisions appear on stdout and stderr.
+Reuse retains the unused stage as `.venv.unused-stage-ID`; replacement retains
+the previous runtime as `.venv.backup-ID`. No runtime is recursively deleted.
+It writes only `.agentic/.venv`, its staging/backup/unused-stage siblings and the Git-ignored installer
 lock `.agentic-install/lock`. Replacement retains the
 previous runtime in a named backup sibling. Provisioning prints a stderr
 WARNING naming that exact path; doctor and status repeat this advisory warning
-without changing CONFIGURED/ACTIVE decisions. The backup is not ignored by Git
+without changing CONFIGURED/ACTIVE decisions. Doctor/status classify sibling
+names as REUSED, REPLACED or REFUSED residue, explicitly untrusted; these are
+neither authenticated execution history nor proof of current runtime integrity.
+Unused stages receive the same warning and exact cleanup commands as backups.
+Neither is ignored by Git
 and must not be committed. Once satisfied with the replacement, run the printed
 cleanup command yourself; substitute the exact reported path below:
 
@@ -60,3 +68,18 @@ are `verify-installation`, `validate-config`, `doctor` and `git status --porcela
 `ACTIVE` still requires independent release trust and observed accepted default
 branch bytes; unrelated missing provider evidence is not repaired by provisioning.
 Supply trust through `--release-source` with `--expected-manifest-sha256`, or an installed host skill receipt.
+
+Windows study: four AWF builds, 804 files each. Same-path builds matched exactly;
+different-path and staging/final builds differed only in `Scripts/activate`,
+`activate.bat` and `activate.fish`. Comparison regenerates only these whole lines:
+activate's cygpath assignment, exported VIRTUAL_ENV, VIRTUAL_ENV_PROMPT and PS1;
+bat's VIRTUAL_ENV, PROMPT and VIRTUAL_ENV_PROMPT assignments; fish's VIRTUAL_ENV,
+VIRTUAL_ENV_PROMPT and prompt printf. Quoting and line endings remain exact.
+The old build path must be this canonical path or its `.venv.staging-` sibling
+with 32 lowercase hexadecimal digits. All other bytes remain exact, including
+both Windows launcher executables (no embedded path differences observed),
+`pyvenv.cfg`, shebangs and RECORD. No executable normalization is allowed.
+Linux/macOS still need the same/different/staging-path study, interpreter and
+launcher comparison, activation-line and lib64-link checks. Until confirmed,
+those platforms use exact bytes without path normalization and may replace
+otherwise clean runtimes.

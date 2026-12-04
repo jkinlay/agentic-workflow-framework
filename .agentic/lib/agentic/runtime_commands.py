@@ -73,7 +73,7 @@ def runtime_backup_warning(path):
     try:
         metadata = os.lstat(path)
         reparse = getattr(metadata, 'st_file_attributes', 0) & getattr(stat, 'FILE_ATTRIBUTE_REPARSE_POINT', 0x400)
-        if (re.fullmatch(r'\.venv\.(?:backup|staging)-[0-9a-f]{32}', path.name) is None or
+        if (re.fullmatch(r'\.venv\.(?:backup|staging|unused-stage)-[0-9a-f]{32}', path.name) is None or
                 not stat.S_ISDIR(metadata.st_mode) or stat.S_ISLNK(metadata.st_mode) or reparse):
             return _runtime_anomaly(path)
         quoted = powershell_quote(path)
@@ -92,11 +92,11 @@ def runtime_backup_warnings(root):
     parent = Path(root).resolve() / '.agentic'
     try:
         paths = sorted(path for path in parent.iterdir()
-                       if path.name.startswith(('.venv.backup-', '.venv.staging-')))
+                       if path.name.startswith(('.venv.backup-', '.venv.staging-', '.venv.unused-stage-')))
     except FileNotFoundError:
         return []
     except OSError:
-        return ['WARNING: Runtime recovery inventory unavailable; inspect .agentic/.venv.backup-* and .venv.staging-* under owner control.']
+        return ['WARNING: Runtime recovery inventory unavailable; inspect .agentic/.venv.backup-*, .venv.staging-* and .venv.unused-stage-* under owner control.']
     warnings = []
     for path in paths:
         try:
@@ -104,6 +104,24 @@ def runtime_backup_warnings(root):
         except (OSError, ValueError):
             warnings.append(_runtime_anomaly(path))
     return warnings
+
+
+def runtime_provision_observations(root):
+    """Untrusted residue classifications, never authenticated execution history."""
+    parent = Path(root).resolve() / '.agentic'
+    try:
+        paths = sorted(parent.iterdir())
+    except OSError:
+        return []
+    rows = []
+    for path in paths:
+        match = re.fullmatch(r'\.venv\.(backup|staging|unused-stage)-[0-9a-f]{32}', path.name)
+        if match is None:
+            continue
+        status = {'backup': 'REPLACED', 'staging': 'REFUSED', 'unused-stage': 'REUSED'}[match[1]]
+        rows.append({'status': status, 'path': str(path), 'trusted': False,
+                     'basis': 'Sibling name only; not authenticated execution history or current runtime integrity'})
+    return rows
 
 
 def command_catalog(root, *, platform=None):
@@ -152,6 +170,7 @@ def command_catalog(root, *, platform=None):
         },
         "shell": "powershell",
         "warnings": warnings,
+        "runtime_provision": runtime_provision_observations(root),
         "commands": [
             {"purpose": purpose,
              "command": powershell_command(interpreter, entry_point, root, arguments),
@@ -180,6 +199,8 @@ def render_doctor(report):
     ]
     lines.extend(item["purpose"] + ": " + item["command"] for item in report["commands"])
     lines.extend(report.get("warnings", []))
+    lines.extend('Runtime decision residue: ' + row['status'] + ' (untrusted): ' + row['path']
+                 for row in report.get('runtime_provision', []))
     lines.append("Activation summary: EXTENSION_POINT (status owns activation blockers)")
     if report.get("next_action"):
         lines.append("Next: " + report["next_action"])
