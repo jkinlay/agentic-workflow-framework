@@ -171,7 +171,7 @@
     ".agentic/lib/agentic/providers/github_review_host.py": "4263cf4fa8cb51413e90362da60768fa6279bb887f06363b85525384c8af4e27",
     ".agentic/lib/agentic/providers/github_reviewer_removal.py": "6bdbe9065e3ffe29561113e5c267b4cb033b9e01855b4597e09ec8056f3cbf8e",
     ".agentic/lib/agentic/providers/github_status.py": "92787b02162d5debc88a1d35cb603177e54e85ba85d41d00bdc05e10b5749aa1",
-    ".agentic/lib/agentic/publication.py": "efee34da1076a136ebeea5a7baf2364dba533a3b727070c380689c2bfa65f9cb",
+    ".agentic/lib/agentic/publication.py": "48e0c09a207f8d58051ff0b90bf70c95d687b73d867196b74577a45518bb93d6",
     ".agentic/lib/agentic/publication_readiness.py": "cbc0a38cb74bc646bd77b81d914c088b7d2088ded6944c7d4a4cd631ca1e466e",
     ".agentic/lib/agentic/publication_sqlite_fixture.py": "5d652443163f6ff2072b14eeb1c3ecf0b7b9a17cd81964cde66bb217261d4e0e",
     ".agentic/lib/agentic/references.py": "04ffcf3019cb6cb3280a85e60dc527d122e1162107c91a094243ecb614221abf",
