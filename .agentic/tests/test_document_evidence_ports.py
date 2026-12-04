@@ -263,6 +263,31 @@ class PortTests(unittest.TestCase):
         changed["document_evidence"]["document"]["adapter_id"] = "other"
         self.assertNotEqual(operation_id(ref, self.config), operation_id(ref, changed))
 
+    def test_unconsumed_capability_presend_exception_cannot_reissue_write(self):
+        from agentic.document_evidence import PreSendRefused
+        for system in ("document", "evidence"):
+            with self.subTest(system=system):
+                self.setUp()
+                ref = reference(system)
+                request = self.prepare() if system == "document" else None
+                def write(request, content, *, capability):
+                    self.backend.publish(request, content)
+                    raise PreSendRefused("private adapter diagnostic")
+                self.adapters[system].write = write
+                first = self.apply(ref, CONTENT, "approved",
+                                   signoff=request, source_id="source-1")
+                second = self.apply(ref, CONTENT, "approved",
+                                    signoff=request, source_id="source-1")
+                self.assertEqual(1, self.backend.calls.count("write"))
+                self.assertEqual("UNKNOWN_OUTCOME", first["reason_code"])
+                self.assertEqual("UNVERIFIED", first["status"])
+                self.assertEqual("VALIDATION_REFUSED", second["reason_code"])
+                retained = next(iter(self.journal.operations.values()))
+                self.assertEqual("STOPPED", retained["status"])
+                self.assertEqual(first, retained["result"])
+                self.assertNotIn("private", str((first, second, retained)))
+                self.assertEqual({}, self.journal.signoffs)
+
     def verify(self, request, ref=None):
         return verify_signoff(request, "source-1", ref or reference(),
             accepted_config=lambda: deepcopy(self.config), observe=self.observe,
@@ -332,6 +357,86 @@ class PortTests(unittest.TestCase):
         self.backend.failure = "unknown"
         self.assertEqual("UNVERIFIED", self.write(reference("evidence"))["status"])
         self.assertEqual(["write", "read"], self.backend.calls)
+
+    def test_configuration_oserror_returns_only_refusal_code(self):
+        for call in (1, 2, 3):
+            with self.subTest(call=call):
+                self.setUp()
+                calls = []
+                def config():
+                    calls.append(True)
+                    if len(calls) == call:
+                        raise OSError("private configuration diagnostic")
+                    return deepcopy(self.config)
+                apply = build_controller_apply(self.adapters, self.journal,
+                    accepted_config=config, clock=lambda: NOW,
+                    approve=lambda *args: True, observe_signoff=self.observe)
+                result = apply(reference("evidence"), CONTENT, "approved")
+                self.assertEqual("VALIDATION_REFUSED", result["reason_code"])
+                self.assertNotIn("private", str(result))
+                self.assertEqual({}, self.journal.operations)
+                self.assertEqual([], self.backend.calls)
+
+    def test_journal_begin_oserror_has_only_refusal_code(self):
+        for retain_intent in (False, True):
+            with self.subTest(retain_intent=retain_intent):
+                self.setUp()
+                begin = self.journal.begin
+                def fail(*args):
+                    if retain_intent:
+                        begin(*args)
+                    raise OSError("private journal admission diagnostic")
+                self.journal.begin = fail
+                with self.assertRaises(OSError) as caught:
+                    self.write(reference("evidence"))
+                self.assertEqual(("VALIDATION_REFUSED",), caught.exception.args)
+                self.assertTrue(caught.exception.__suppress_context__)
+                self.assertNotIn("private", str(self.journal.operations))
+                self.assertEqual([], self.backend.calls)
+                self.journal.begin = begin
+                if retain_intent:
+                    self.assertEqual("VALIDATION_REFUSED",
+                                     self.write(reference("evidence"))["reason_code"])
+                    self.assertEqual([], self.backend.calls)
+
+    def test_journal_finish_oserror_is_coded_and_fenced_before_or_after_write(self):
+        for stage in ("preflight", "observed", "unknown"):
+            for always_fail in (False, True):
+                with self.subTest(stage=stage, always_fail=always_fail):
+                    self.setUp()
+                    adapter = self.adapters["evidence"]
+                    write, finish = adapter.write, self.journal.finish
+                    if stage == "preflight":
+                        def refuse(request, content, *, capability):
+                            request["operation_id"] = "0" * 64
+                            return write(request, content, capability=capability)
+                        adapter.write = refuse
+                    elif stage == "unknown":
+                        self.backend.failure = "unknown"
+                    calls = []
+                    def fail(*args):
+                        calls.append(True)
+                        if always_fail or len(calls) == 1:
+                            raise OSError("private journal completion diagnostic")
+                        return finish(*args)
+                    self.journal.finish = fail
+                    result = self.write(reference("evidence"))
+                    expected = "VALIDATION_REFUSED" if stage == "preflight" else "UNKNOWN_OUTCOME"
+                    self.assertEqual(expected, result["reason_code"])
+                    self.assertEqual("UNVERIFIED", result["status"])
+                    retained = next(iter(self.journal.operations.values()))
+                    self.assertIn(retained["status"], ("INTENT", "STOPPED"))
+                    if retained["status"] == "STOPPED":
+                        self.assertEqual(result, retained["result"])
+                    self.assertNotIn("private", str((result, retained)))
+                    self.journal.finish, adapter.write = finish, write
+                    self.backend.failure = None
+                    before = list(self.backend.calls)
+                    self.assertEqual("VALIDATION_REFUSED",
+                                     self.write(reference("evidence"))["reason_code"])
+                    self.assertEqual(before, self.backend.calls)
+                    self.assertEqual(0 if stage == "preflight" else 1,
+                                     self.backend.calls.count("write"))
 
     def test_approval_rechecked_before_retaining_intent(self):
         decisions = iter([True, False])

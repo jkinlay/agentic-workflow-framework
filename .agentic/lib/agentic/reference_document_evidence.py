@@ -26,12 +26,10 @@ class ReferenceDocumentAdapter:
         # Only this pure block can report a pre-send refusal. Consume the
         # capability last, before entering the backend; never translate its errors.
         try:
-            if request["reference"]["system"] != self.system:
-                raise ValidationError("Wrong write adapter")
             prepared = deepcopy(request)
         except Exception as error:
             raise PreSendRefused("Invalid write arguments") from error
-        require_write_capability(capability, request, content)
+        require_write_capability(capability, request, content, system=self.system)
         return self._write(prepared, content)
 
 

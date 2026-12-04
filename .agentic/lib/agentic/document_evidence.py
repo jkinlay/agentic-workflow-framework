@@ -18,7 +18,8 @@ class PreSendRefused(ValidationError):
     """Pure adapter preflight refusal; valid only before capability consumption.
 
     Ports must consume the capability immediately before ANY backend/effect.
-    Once consumed, even this exception means UNKNOWN_OUTCOME to the core.
+    Only a refusal issued by core capability preflight proves NOT_SENT. An
+    adapter-raised exception alone cannot prove that no backend was accessed.
     """
 
 
@@ -229,21 +230,30 @@ class _Capability:
     pass
 
 
-def require_write_capability(capability, request, content):
+def require_write_capability(capability, request, content, *, system=None):
     try:
         binding = _CAPABILITIES.get(capability)
     except TypeError:
         binding = None
+    def refuse():
+        error = PreSendRefused("VALIDATION_REFUSED")
+        if binding is not None:
+            # Retain the exact core-issued exception, not an adapter assertion.
+            # Doc 57 requires pure checks before the effect boundary below.
+            binding[3] = error
+        raise error from None
+
     if not (binding is not None and binding[0] == canonical(request)
-            and binding[1] == sha256(content)):
-        raise PreSendRefused("Controller apply capability required")
+            and binding[1] == sha256(content)
+            and (system is None or request["reference"]["system"] == system)):
+        refuse()
     # Pure adapter checks and journal admission precede the single-use claim.
     # A replay refusal leaves this capability unconsumed and closes NOT_SENT.
     if binding[2] is not None:
         try:
             _require(binding[2]() is True, "Sign-off replay refused")
-        except Exception as error:
-            raise PreSendRefused("Sign-off consumption refused") from error
+        except Exception:
+            refuse()
     # The one-way effect boundary: adapters perform all pure checks first and
     # cannot classify a backend exception as a pre-send refusal after this pop.
     _CAPABILITIES.pop(capability)
@@ -262,7 +272,10 @@ def build_controller_apply(adapters, journal: Journal, *, accepted_config, clock
 
     def apply(reference, content, approval_locator, *, signoff=None, source_id=None):
         record = _reference(reference)
-        config = _snapshot(accepted_config())
+        try:
+            config = _snapshot(accepted_config())
+        except OSError:
+            return _result("VALIDATION_REFUSED")
         system = record["system"]
         option = settings(config)[system]
         _require(type(content) is bytes and sha256(content) == record["digest_sha256"],
@@ -297,6 +310,10 @@ def build_controller_apply(adapters, journal: Journal, *, accepted_config, clock
             cached = journal.begin(identity, scope, _snapshot(intent))
         except ValidationError:
             return _result("VALIDATION_REFUSED")
+        except OSError:
+            # Preserve the admission exception API without host diagnostics.
+            # No capability has been issued and no backend can have been called.
+            raise OSError("VALIDATION_REFUSED") from None
         if cached is not None:
             return _snapshot(cached)
         capability = _Capability()
@@ -304,7 +321,7 @@ def build_controller_apply(adapters, journal: Journal, *, accepted_config, clock
         sent = False
         try:
             consume = (lambda: journal.consume_signoff(*claim)) if system == "document" else None
-            _CAPABILITIES[capability] = (canonical(request), sha256(content), consume)
+            _CAPABILITIES[capability] = [canonical(request), sha256(content), consume, None]
             sent = True
             receipt = adapters[system].write(deepcopy(request), content, capability=capability)
             _require(capability not in _CAPABILITIES, "Adapter did not consume write capability")
@@ -321,9 +338,14 @@ def build_controller_apply(adapters, journal: Journal, *, accepted_config, clock
             journal.finish(identity, "OBSERVED" if result["status"] == "VERIFIED" else "STOPPED", result)
             return _snapshot(result)
         except Exception as error:
-            if isinstance(error, PreSendRefused) and capability in _CAPABILITIES:
+            binding = _CAPABILITIES.get(capability)
+            if binding is not None and binding[3] is error:
                 result = _result("VALIDATION_REFUSED")
-                journal.finish(identity, "NOT_SENT", result)
+                try:
+                    journal.finish(identity, "NOT_SENT", result)
+                except Exception:
+                    # No effect occurred; failed completion leaves INTENT fenced.
+                    pass
                 return result
             if sent and not observed:
                 # Even a throwing write receives a pinned read-back attempt.
@@ -331,8 +353,11 @@ def build_controller_apply(adapters, journal: Journal, *, accepted_config, clock
                 references.verify(record, adapters[system].read)
             # An INTENT remains a permanent fence even when recording STOPPED
             # itself fails. Raw provider diagnostics/content are never retained.
-            result = _result("READBACK_MISMATCH" if observed else "UNKNOWN_OUTCOME")
-            journal.finish(identity, "STOPPED", result)
+            result = _result("UNKNOWN_OUTCOME")
+            try:
+                journal.finish(identity, "STOPPED", result)
+            except Exception:
+                pass
             return result
         finally:
             _CAPABILITIES.pop(capability, None)
