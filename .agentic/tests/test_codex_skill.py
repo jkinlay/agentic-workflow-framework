@@ -49,6 +49,8 @@ class CodexSkillTests(unittest.TestCase):
         isolated = patch.object(codex_skill, "_candidate_skills", side_effect=fixture_candidates)
         isolated.start()
         self.addCleanup(isolated.stop)
+        from settings_pr_fixtures import baseline_fixture
+        baseline_fixture(self, self.root)
 
     @staticmethod
     def skill(path, version):

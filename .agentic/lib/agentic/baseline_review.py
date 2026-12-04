@@ -85,7 +85,9 @@ def accepted_context(root):
     _require(raw is not None, 'Baseline needs merged project configuration on the default branch')
     config = load_yaml(raw)
     validate_config(config, definition(), _contracts())
-    _require(_origin_matches(_origin_url(root), config['github']), 'Baseline repository origin differs from accepted configuration')
+    origin = _origin_url(root)
+    _require(isinstance(origin, str) and _origin_matches(origin, config['github']),
+             'Baseline repository origin differs from accepted configuration')
     _require(ref == 'refs/remotes/origin/' + config['github']['base_branch'],
              'Baseline configured default branch differs from observed identity')
     validate_exclusions(config)

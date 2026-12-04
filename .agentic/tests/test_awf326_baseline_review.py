@@ -190,6 +190,7 @@ class BaselineReviewTests(unittest.TestCase):
         case = fixtures.ContinuousControllerPlanningTests('test_role_authority_mismatch_fails_closed_independent_of_capacity')
         case.setUp()
         self.addCleanup(case.doCleanups)
+        case.baseline_fixture_enabled = False
         calls, result = case.cycle([
             fixtures.ticket('AWF-101', 1),
             fixtures.ticket('AWF-102', 2, role='critic', stage='independent_review')],
@@ -237,6 +238,7 @@ class BaselineReviewTests(unittest.TestCase):
         case.setUp()
         self.addCleanup(case.doCleanups)
         from agentic.review_loop import tick
+        case.driver.baseline_gate = None
         state = case.store.get(case.config['key'])
         state.update(phase='AMEND')
         case.store.save(state)
@@ -341,7 +343,10 @@ LAUNCH_NAMES = frozenset({'dispatch_ticket', 'first_draft_worker', '_launch_agen
 
 def launch_inventory(root):
     """Fail closed on new call sites, including import/assignment aliases."""
-    members = json.loads((root / 'MANIFEST.json').read_text(encoding='utf-8'))['files']
+    receipt = root / '.agentic/installed-manifest.json'
+    manifest_path = receipt if receipt.is_file() else root / 'MANIFEST.json'
+    manifest = json.loads(manifest_path.read_text(encoding='utf-8'))
+    members = manifest['immutable_files'] if 'immutable_files' in manifest else manifest['files']
     calls, functions = {}, {}
     for relative in sorted(members):
         path = Path(relative)

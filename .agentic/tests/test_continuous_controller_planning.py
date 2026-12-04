@@ -378,6 +378,8 @@ class ContinuousControllerPlanningTests(unittest.TestCase):
 		self.skill_patch = patch('agentic.codex_skill.observe_codex_awf_skills', return_value={'format': 'awf-codex-skill-selection-1', 'expected_version': '1.9.6', 'project_root': '/fixture', 'pinned_skill_path': '/fixture/skill', 'launch_directory': '/fixture', 'visible_skills': ['awf'], 'status': 'PASS', 'problems': []})
 		self.skill_patch.start()
 		self.addCleanup(self.skill_patch.stop)
+		from settings_pr_fixtures import baseline_fixture
+		baseline_fixture(self, self.store.path.parent)
 
 	def cycle(self, items, *, capacity=2, dispatch=None, **resources):
 		calls = []
@@ -521,6 +523,8 @@ class OverlapAllowanceBoundaryTests(unittest.TestCase):
 			mock = patch(target, side_effect=value) if callable(value) else patch(target, return_value=value)
 			mock.start()
 			self.addCleanup(mock.stop)
+		from settings_pr_fixtures import baseline_fixture
+		baseline_fixture(self, self.store.path.parent)
 
 	def cycle(self, items, *, store=None, now=NOW, capacity=2, observe_inventory=None,
 			  dispatch_ticket=None, publication=None, controller_clock=None, **operations):
@@ -1499,6 +1503,8 @@ class ProductionPlanningTriggerTests(unittest.TestCase):
         mock = patch('agentic.codex_skill.observe_codex_awf_skills', return_value={'format': 'awf-codex-skill-selection-1', 'expected_version': '1.9.6', 'project_root': '/fixture', 'pinned_skill_path': '/fixture/skill', 'launch_directory': '/fixture', 'visible_skills': ['awf'], 'status': 'PASS', 'problems': []})
         mock.start()
         self.addCleanup(mock.stop)
+        from settings_pr_fixtures import baseline_fixture
+        baseline_fixture(self, self.store.path.parent)
 
     def backlog(self, request):
         body = {'format': 'awf-backlog-provider-snapshot-1', 'complete': True,

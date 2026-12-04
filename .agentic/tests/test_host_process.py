@@ -249,6 +249,8 @@ class Launcher {
             'files': {p.relative_to(self.runtime).as_posix(): sha256(p.read_bytes()) for p in sorted(self.runtime.rglob('*')) if p.is_file()}}
         manifest_raw = json.dumps(manifest).encode()
         (self.runtime / 'MANIFEST.json').write_bytes(manifest_raw)
+        from settings_pr_fixtures import real_runtime_baseline
+        manifest_raw = real_runtime_baseline(self.runtime, self.state / 'baseline.json', governance)
         contract = self.state / 'contract.md'
         contract.write_text('Synthetic authorized scope: set src/a.py value to 3.', encoding='utf-8')
         self.config = json.loads((ROOT / '.agentic/review-loop/host-config.example.json').read_text(encoding='utf-8'))

@@ -162,6 +162,8 @@ class CycleTests(unittest.TestCase):
             'max_amendment_cycles':3,'max_ci_wait_ticks':2,'max_agent_runs':10}
         self.driver = FakeDriver()
         enroll(self.store,self.config,self.driver.snapshot())
+        from settings_pr_fixtures import baseline_fixture
+        baseline_fixture(self, Path(self.temp.name), driver=self.driver)
 
     def step(self):
         return tick(self.store,self.config,self.driver)

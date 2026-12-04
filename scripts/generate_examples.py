@@ -666,6 +666,9 @@ def generate(output_root, source_root=ROOT):
     # generators. Optional publication settings live in the content-binding
     # example, which is generated from the complete configured form.
     reviewed_example_config.pop("publication", None)
+    # An absent optional empty list preserves legacy reference-policy digests.
+    # Fresh defaults and the complete configuration example still expose it.
+    reviewed_example_config["scope"].pop("baseline_owner_exclusions", None)
     reviewed_example_config["github"]["expected_actor_id"] = 1002
     write(output_root / ".agentic/examples/PROJECT_CONFIG.yaml",
           reviewed_example_config)

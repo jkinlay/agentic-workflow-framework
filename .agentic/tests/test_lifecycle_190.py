@@ -618,6 +618,8 @@ class HostLoopCapTests(unittest.TestCase):
                        'max_ci_wait_ticks': 2, 'max_agent_runs': 40, 'qualification': {'operator': 'maintainer'}}
         self.driver = self.Driver(self.CANDIDATE)
         enroll(self.store, self.config, self.driver.snapshot())
+        from settings_pr_fixtures import baseline_fixture
+        baseline_fixture(self, Path(self.temp.name), driver=self.driver)
 
     def step(self):
         return tick(self.store, self.config, self.driver)

@@ -350,6 +350,8 @@ class ReferenceControllerAdapterTests(unittest.TestCase):
 		self.root = Path(self.temp.name)
 		self.config = _base_config(self.root)
 		self.adapter = ROOT / '.agentic/adapters/reference_controller_adapter.py'
+		from settings_pr_fixtures import baseline_fixture
+		baseline_fixture(self, self.root)
 
 	def tearDown(self):
 		self.temp.cleanup()
