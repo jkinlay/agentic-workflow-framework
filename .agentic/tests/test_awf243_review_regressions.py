@@ -2467,12 +2467,15 @@ class PreNineCliRegressions(unittest.TestCase):
             canonical(dict(record=self.closeout, merge_result_id=self.record['merge_result_id'], merge_observed_at=self.now)))
 
     def merge(self):
-        return self.run_cli(['merge-observed', '--lifecycle-state', 'MERGING',
-            '--lifecycle-facts', str(self.dump('merge-facts.json', {'merge_confirmed': True, 'candidate_matched': True})),
-            '--repository-root', str(self.repository), '--jira-progress', str(self.dump('progress.json',
-                dict(jira_enabled=True, merged_ticket=KEY, scope='project = EX', observed_at=self.now,
-                    jira_binding={'cloud_id': 'cloud-1', 'project_id': 'project-1', 'actor_id': 'controller'},
-                    count_gate={'closeout_record': self.closeout})))])
+        # Counting semantics are proven here; test_awf76 proves the observer bound
+        # with an injected bound, so scheduler delay cannot cause UNOBSERVED.
+        with patch('agentic.integration_queue.OBSERVER_TIMEOUT_SECONDS', None):
+            return self.run_cli(['merge-observed', '--lifecycle-state', 'MERGING',
+                '--lifecycle-facts', str(self.dump('merge-facts.json', {'merge_confirmed': True, 'candidate_matched': True})),
+                '--repository-root', str(self.repository), '--jira-progress', str(self.dump('progress.json',
+                    dict(jira_enabled=True, merged_ticket=KEY, scope='project = EX', observed_at=self.now,
+                        jira_binding={'cloud_id': 'cloud-1', 'project_id': 'project-1', 'actor_id': 'controller'},
+                        count_gate={'closeout_record': self.closeout})))])
 
     def reconcile(self):
         # Use the real merge-observed CLI and its registered Jira observer; isolate

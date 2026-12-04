@@ -1,12 +1,17 @@
 """Pre-E11: real controller/CLI, restarted outbox and strict HTTP threads."""
 from test_reporting_timing import _logical_slow_calls
 from copy import deepcopy
+import contextlib
+import sqlite3
 import threading
 import time
 import unittest
+from unittest.mock import patch
 from urllib.error import HTTPError
 from urllib.parse import parse_qs, unquote, urlsplit
 
+import agentic.reporting.bounded as bounded
+import agentic.reporting.runtime as runtime
 import test_reporting_e3_regressions as e3
 import test_reporting_e6_regressions as e6
 import test_reporting_e7_regressions as e7
@@ -131,9 +136,25 @@ class E11Tests(unittest.TestCase):
         case.network.prove_overlap = True
         for second in (2, 3):
             e6.ControllerTests.restart(case)
-            started = time.monotonic()
-            run('2026-11-11T10:00:0%dZ' % second)
-            self.assertLess(time.monotonic() - started, 45)
+            # The documented bound covers delivery, cancellation and joins,
+            # excluding storage and host work. Time the bounded stage itself
+            # and check the product's own non-quiescence record.
+            stage_seconds = []
+            original_drain = runtime.drain
+            def timed_drain(*args, **kwargs):
+                started = time.monotonic()
+                try:
+                    return original_drain(*args, **kwargs)
+                finally:
+                    stage_seconds.append(time.monotonic() - started)
+            with patch.object(runtime, 'drain', side_effect=timed_drain):
+                run('2026-11-11T10:00:0%dZ' % second)
+            self.assertTrue(stage_seconds)
+            self.assertLess(max(stage_seconds), bounded.DESTINATION_SECONDS + bounded.HTTP_TIMEOUT_SECONDS)
+            with contextlib.closing(sqlite3.connect(case.helper.path)) as connection:
+                count = connection.execute(
+                    "SELECT COUNT(*) FROM controller_meta WHERE key LIKE 'reporting-worker-timeout:%'").fetchone()[0]
+            self.assertEqual(count, 0)
             restored = states(case, reports(case, 'review_restoration'))
             self.assertEqual(len(restored), 2)
             slack = next(d for d in restored if d['platform'] == 'slack')

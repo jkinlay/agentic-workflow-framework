@@ -18,6 +18,8 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import unittest
 import uuid
 
@@ -89,7 +91,9 @@ POLICY_METHODS = (
 ADOPTER_EFFORT = "medium"
 SWITCHES = ("dispatch_enabled", "auto_dispatch", "auto_request_critic",
             "auto_resume_amendments", "auto_transition_jira")
-SUITE_TIMEOUT_SECONDS = 1800
+# Maximum seconds without a new child output line; a hung child still fails
+# after 1800 seconds, while a progressing child is not killed for being slow.
+SUITE_STALL_SECONDS = 1800
 
 # These modules include all 25 methods that previously observed the adopter's
 # accepted policy through the AWF-243 CLI helpers and the local owner commands.
@@ -98,6 +102,43 @@ POLICY_MODULES = (
     "test_cli_awf98", "test_provider_identity", "test_awf243_owner_closure_http",
     "test_awf307_excluded_refusal_proofs", "test_awf243_operator_recovery",
 )
+
+
+def _run_with_progress_watchdog(command, *, cwd, env):
+    proc = subprocess.Popen(command, cwd=cwd, env=env, stdout=subprocess.PIPE,
+                            stderr=subprocess.PIPE, text=True)
+    lock = threading.Lock()
+    last_progress = time.monotonic()
+    stdout_lines, stderr_lines = [], []
+
+    def read_lines(stream, lines):
+        nonlocal last_progress
+        for line in stream:
+            with lock:
+                lines.append(line)
+                last_progress = time.monotonic()
+
+    readers = [threading.Thread(target=read_lines, args=(stream, lines), daemon=True)
+               for stream, lines in ((proc.stdout, stdout_lines), (proc.stderr, stderr_lines))]
+    for reader in readers:
+        reader.start()
+    while True:
+        try:
+            proc.wait(timeout=1.0)
+            break
+        except subprocess.TimeoutExpired:
+            with lock:
+                stalled = time.monotonic() - last_progress > SUITE_STALL_SECONDS
+            if stalled:
+                proc.kill()
+                proc.wait()
+                for reader in readers:
+                    reader.join()
+                raise AssertionError(f'child suite made no progress for {SUITE_STALL_SECONDS} seconds: '
+                                     + ''.join(stderr_lines[-20:]))
+    for reader in readers:
+        reader.join()
+    return subprocess.CompletedProcess(command, proc.returncode, ''.join(stdout_lines), ''.join(stderr_lines))
 
 
 def accept_installed_policy(project, shared):
@@ -213,9 +254,8 @@ class InstalledAdopterConfigurationTests(unittest.TestCase):
                 # Buffer test diagnostics to keep verbose status lines intact.
                 for module in POLICY_MODULES:
                     with self.subTest(module=module):
-                        done = subprocess.run([sys.executable, "-B", "-m", "unittest", "-v", "-b", module],
-                            cwd=project / ".agentic/tests", env=env, capture_output=True, text=True,
-                            timeout=SUITE_TIMEOUT_SECONDS)
+                        done = _run_with_progress_watchdog([sys.executable, "-B", "-m", "unittest", "-v", "-b", module],
+                            cwd=project / ".agentic/tests", env=env)
                         self.assertEqual(0, done.returncode, done.stderr)
                         lines = done.stderr.splitlines()
                         for name in POLICY_METHODS:
@@ -251,10 +291,9 @@ class InstalledAdopterConfigurationTests(unittest.TestCase):
             surfaces = validate_repository_launch_surfaces(project)
             self.assertEqual(1, surfaces["project_non_python_scripts"])
 
-            done = subprocess.run(
-                [sys.executable, "-B", "-m", "unittest", *AFFECTED],
-                cwd=project / ".agentic/tests", env=env, capture_output=True, text=True,
-                timeout=SUITE_TIMEOUT_SECONDS)
+            done = _run_with_progress_watchdog(
+                [sys.executable, "-B", "-m", "unittest", "-v", *AFFECTED],
+                cwd=project / ".agentic/tests", env=env)
             failed = [line for line in done.stderr.splitlines()
                       if line.startswith(("FAIL:", "ERROR:"))]
             self.assertEqual([], failed, done.stderr[-6000:])
