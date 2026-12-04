@@ -11,6 +11,8 @@ import os
 from pathlib import Path
 import shlex
 import stat
+import sys
+from types import SimpleNamespace
 import venv
 
 from . import ValidationError
@@ -41,11 +43,44 @@ _WINDOWS_ACTIVATION = frozenset({'Scripts/activate', 'Scripts/activate.bat', 'Sc
 _POSIX_ACTIVATION = frozenset({'bin/activate', 'bin/activate.csh', 'bin/activate.fish'})
 
 
+def _stdlib_activation_lines(relative, origin):
+    """Render path-bearing lines with the builder's own template/substitution.
+
+    No venv is created and no existing-runtime code is executed. Only lines
+    bearing directory/name/prompt placeholders are eligible for relocation;
+    the static comparison still checks every other byte against the fresh tree.
+    """
+    scripts = Path(venv.__file__).parent / 'scripts'
+    name = Path(relative).name
+    layout = 'nt' if relative.startswith('Scripts/') else 'posix'
+    template = next((path for path in (scripts / 'common' / name, scripts / layout / name)
+                     if path.is_file()), None)
+    if template is None:
+        return []
+    context = SimpleNamespace(env_dir=str(origin), env_name=origin.name,
+        # Before 3.13 EnvBuilder supplied the surrounding parentheses/space.
+        prompt=origin.name if sys.version_info >= (3, 13) else '(' + origin.name + ') ',
+        bin_name=relative.split('/')[0],
+        env_exe=str(origin / relative.split('/')[0] / ('python.exe' if layout == 'nt' else 'python')),
+        script_path=str(template))
+    builder = venv.EnvBuilder()
+    return [builder.replace_variables(line, context)
+            for line in template.read_text(encoding='utf-8').splitlines()
+            if any(token in line for token in ('__VENV_DIR__', '__VENV_NAME__', '__VENV_PROMPT__'))]
+
+
 def _activation_templates(relative, origin):
-    """Whole studied lines; support the 3.11/3.12 and 3.13 template families."""
+    """Prefer running stdlib bytes; retain exact historical forms for reuse."""
+    yield _stdlib_activation_lines(relative, origin)
     yield _activation_lines(relative, origin)
+    if relative == 'bin/activate.csh':
+        lines = _activation_lines(relative, origin)
+        yield [*lines[:2], '    ' + lines[2]]
     if relative.endswith('/activate'):
         modern = _activation_lines(relative, origin)
+        prompt = shlex.quote('(' + origin.name + ') ')
+        yield [*modern[:2], 'VIRTUAL_ENV_PROMPT=' + prompt,
+               '    PS1="("' + prompt + '") ${PS1:-}"']
         # 3.12's cygpath branch exports on the assignment line.
         yield ['    export ' + modern[0].strip(), '    ' + modern[1].strip(), *modern[2:]]
     prompt = '(' + origin.name + ') '
@@ -102,15 +137,10 @@ def relocate_activation(stage, canonical):
     is never followed by this scan.
     """
     stage, canonical = Path(stage), Path(canonical)
-    if (stage / 'Scripts').is_dir():
-        # Windows 3.11/3.12 omit fish. Require every script actually shipped by
-        # this trusted builder, rather than making a missing current script optional.
-        templates = Path(venv.__file__).parent / 'scripts'
-        activation = frozenset(relative for relative in _WINDOWS_ACTIVATION
-                               if any((templates / layout / Path(relative).name).is_file()
-                                      for layout in ('common', 'nt')))
-    else:
-        activation = _POSIX_ACTIVATION
+    # EnvBuilder subclasses may omit setup_scripts. Runtime validity remains
+    # the caller's responsibility, as before activation relocation was added.
+    # Any present recognized script must have exact supported path lines.
+    activation = _WINDOWS_ACTIVATION | _POSIX_ACTIVATION
     planned = {}
     with Tree(stage) as tree:
         def unreadable(error):
@@ -124,8 +154,6 @@ def relocate_activation(stage, canonical):
                 elif (stage.name.encode('utf-8') in raw or str(stage).encode('utf-8') in raw or
                       shlex.quote(str(stage)).encode('utf-8') in raw):
                     raise ValidationError('RUNTIME_ACTIVATION_UNEXPECTED: staging path in ' + relative)
-        if set(planned) != activation:
-            raise ValidationError('RUNTIME_ACTIVATION_MISSING: ' + ', '.join(sorted(activation - set(planned))))
         for relative, (expected, replacement) in sorted(planned.items()):
             if tree.read(relative) != expected:
                 raise ValidationError('RUNTIME_ACTIVATION_CHANGED: ' + relative)

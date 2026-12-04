@@ -60,8 +60,8 @@ class PosixActivationTests(unittest.TestCase):
                         try:
                             (root / 'lib64').symlink_to('lib' if kind == 'link' else 'elsewhere',
                                                       target_is_directory=True)
-                        except (OSError, NotImplementedError) as exc:
-                            self.skipTest('Cannot create symlinks: ' + str(exc))
+                        except (OSError, NotImplementedError):
+                            self.skipTest('Cannot create symlinks')
                 original = Tree._pin_absolute
                 linked_roots = {root for root, kind in ((final, left), (stage, right))
                                 if kind in ('link', 'other')}
@@ -87,8 +87,8 @@ class PosixActivationTests(unittest.TestCase):
             final, stage = Path(raw) / '.venv', Path(raw) / ('.venv.staging-' + 'b' * 32)
             try:
                 venv.EnvBuilder(with_pip=False, symlinks=False).create(stage)
-            except (OSError, NotImplementedError) as exc:
-                self.skipTest('Cannot build venv: ' + str(exc))
+            except (OSError, NotImplementedError):
+                self.skipTest('Cannot build venv')
             if not (stage / 'lib64').is_symlink():
                 self.skipTest('Host venv builder does not create lib64 alias')
             self.assertEqual('lib', os.readlink(stage / 'lib64'))
