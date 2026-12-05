@@ -540,13 +540,15 @@ def _rename_record_noreplace(tree, source, destination):
 		import ctypes
 		library = ctypes.CDLL(None, use_errno=True)
 		if sys.platform == 'darwin':
-			operation, flag = getattr(library, 'renameatx_np', None), 4  # RENAME_EXCL
+			rename = getattr(library, 'renameatx_np', None)
 		else:
-			operation, flag = getattr(library, 'renameat2', None), 1  # RENAME_NOREPLACE
-		_require(operation is not None, 'Atomic no-replace record publication is unavailable')
-		operation.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint]
-		operation.restype = ctypes.c_int
-		if operation(handle, os.fsencode(source_name), handle, os.fsencode(target_name), flag):
+			rename = getattr(library, 'renameat2', None)
+		_require(rename is not None, 'Atomic no-replace record publication is unavailable')
+		rename.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint]
+		rename.restype = ctypes.c_int
+		# Keep RENAME_EXCL / RENAME_NOREPLACE inside the inventoried rename call:
+		# removing either flag must invalidate its reviewed AST fingerprint.
+		if rename(handle, os.fsencode(source_name), handle, os.fsencode(target_name), 4 if sys.platform == 'darwin' else 1):
 			code = ctypes.get_errno()
 			raise OSError(code, os.strerror(code), destination)
 		os.fsync(handle)
@@ -593,34 +595,47 @@ def _write_record(path, value):
 			key = sha256(name.encode('utf-8'))
 			temporary_prefix = '.awf-record-' + key + '-'
 			prior_prefix = '.awf-prior-' + key + '-'
+			def binding(prior):
+				# Filesystem IDs/nanoseconds may exceed canonical JSON's integer
+				# range; decimal strings preserve every bit without raising its cap.
+				return sha256(canonical(dict(prior=[str(part) for part in prior] if prior is not None else None,
+					proposal_sha256=sha256(data))))
+			temporary = None
 			if expected is None:
 				# A crash in an update must not turn a missing record into a new
-				# dispatch. Authenticate only this target's proposed bytes; never
-				# stat transient sibling entries during directory enumeration.
+				# dispatch. Pair each prior with its own durable proposal, never
+				# an unrelated failed temporary. Completed proposals were consumed.
+				# Multiple incomplete transactions are ambiguous and fail closed.
 				with os.scandir(parent if os.name == 'nt' else handle) as entries:
-					names = [entry.name for entry in entries if
-						entry.name.startswith((temporary_prefix, prior_prefix))]
-				if any(leaf.startswith(prior_prefix) for leaf in names):
-					identical = False
-					for leaf in names:
-						if leaf.startswith(temporary_prefix):
-							try:
-								identical = read(leaf) == data
-							except FileNotFoundError:
-								continue
-							if identical:
-								break
-					if not identical and identity(name) is not None:
+					names = {entry.name for entry in entries if
+						entry.name.startswith((temporary_prefix, prior_prefix))}
+				priors = [leaf for leaf in names if leaf.startswith(prior_prefix)]
+				if priors:
+					if identity(name) is not None:
 						_require(read(name) == data, 'Detached run record changed during recovery; replacement retained')
 						if os.name != 'nt':
 							os.fsync(handle)
 						return
-					_require(identical, 'Detached run record update interrupted; prior retained; owner recovery required')
-			temporary = temporary_prefix + uuid.uuid4().hex + '.tmp'
+					pending = [(prior, temporary_prefix + prior[len(prior_prefix):] + '.tmp')
+						for prior in priors if temporary_prefix + prior[len(prior_prefix):] + '.tmp' in names]
+					_require(len(pending) == 1, 'Detached run record update interrupted; ambiguous prior/proposal; owner recovery required')
+					previous, temporary = pending[0]
+					transaction = previous[len(prior_prefix):]
+					retained = identity(previous)
+					_require(retained is not None and re.fullmatch('[0-9a-f]{32}-[0-9a-f]{64}', transaction)
+						and transaction[33:] == binding(retained),
+						'Detached run record update interrupted; transaction binding mismatch; owner recovery required')
+					_require(tree.read(temporary, maximum=MAX_OUTPUT) == data,
+						'Detached run record update interrupted; proposal mismatch; owner recovery required')
 
 			# Exclusive descriptor-relative creation, write and file/directory
 			# fsync; Windows Tree directory handles deny parent redirection.
-			tree.write_exclusive(temporary, data)
+			if temporary is None:
+				# Both names carry the transaction ID and the prior/proposal binding
+				# before the record name can be vacated. Recovery consumes this leaf.
+				transaction = uuid.uuid4().hex + '-' + binding(expected)
+				temporary = temporary_prefix + transaction + '.tmp'
+				tree.write_exclusive(temporary, data)
 			created = identity(temporary)
 			tree.check_parents()
 			if identity(name) != expected:
@@ -633,7 +648,7 @@ def _write_record(path, value):
 				# Portable rename has no compare-and-swap. Retain the old leaf,
 				# then verify what was actually displaced BEFORE publishing bytes.
 				# Readers may observe absence until the no-replace publication.
-				previous = prior_prefix + uuid.uuid4().hex
+				previous = prior_prefix + transaction
 				_rename_record_noreplace(tree, name, previous)
 				if identity(previous) != expected:
 					identical = read(previous) == data
@@ -646,6 +661,13 @@ def _write_record(path, value):
 						'Detached run record changed during recovery; replacement retained')
 					return
 			tree.check_parents()
+			if identity(temporary) is None:
+				# A concurrent bound completion consumed our proposal. Accept its
+				# identical result without replacing it or creating another proposal.
+				_require(read(name) == data, 'Detached run record completion changed; replacement retained')
+				if os.name != 'nt':
+					os.fsync(handle)
+				return
 			tree.check_entry(temporary, tree._authenticated[temporary])
 			try:
 				_rename_record_noreplace(tree, temporary, name)

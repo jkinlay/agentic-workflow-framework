@@ -260,6 +260,112 @@ class AdapterPathTests(unittest.TestCase):
         self.assertFalse(path.exists())
         self.assertIn(b'old', [p.read_bytes() for p in self.root.iterdir()])
 
+    def test_stale_failed_proposal_cannot_complete_another_interrupted_update(self):
+        path = self.root / 'bound-recovery.json'
+        path.write_bytes(b'old')
+        namespace = self.adapter['_write_record'].__globals__
+        rename = namespace['_rename_record_noreplace']
+        first, stale = dict(status='A'), dict(status='B')
+        def failed(tree, source, destination):
+            if source == path.name:
+                raise OSError('injected failure before prior retention')
+            return rename(tree, source, destination)
+        with patch.dict(namespace, {'_rename_record_noreplace': failed}), self.assertRaises(ValidationError):
+            self.adapter['_write_record'](path, stale)
+        self.assertEqual(b'old', path.read_bytes())
+        self.assertTrue(any(p.read_bytes() == canonical(stale) + b'\n'
+                            for p in self.root.glob('.awf-record-*')))
+        def interrupted(tree, source, destination):
+            rename(tree, source, destination)
+            if source == path.name:
+                raise OSError('injected crash after prior retention')
+        with patch.dict(namespace, {'_rename_record_noreplace': interrupted}), self.assertRaises(ValidationError):
+            self.adapter['_write_record'](path, first)
+        self.assertFalse(path.exists())
+        retained = {p.name: p.read_bytes() for p in self.root.iterdir()}
+        for other in (stale, dict(status='UNSEEN'), dict(status='old')):
+            with self.subTest(other=other), self.assertRaises(ValidationError):
+                self.adapter['_write_record'](path, other)
+            self.assertFalse(path.exists())
+            self.assertEqual(retained, {p.name: p.read_bytes() for p in self.root.iterdir()})
+        proposal = next(p for p in self.root.glob('.awf-record-*')
+                        if p.read_bytes() == canonical(first) + b'\n')
+        proposal_identity = proposal.stat().st_ino
+        self.adapter['_write_record'](path, first)
+        self.assertEqual(canonical(first) + b'\n', path.read_bytes())
+        self.assertEqual(proposal_identity, path.stat().st_ino)
+        self.assertFalse(proposal.exists(), 'completion consumes its bound proposal')
+        self.assertIn(b'old', [p.read_bytes() for p in self.root.iterdir()])
+        self.adapter['_write_record'](path, dict(status='NEXT'))
+        self.assertEqual(canonical(dict(status='NEXT')) + b'\n', path.read_bytes())
+
+    def test_virtual_removal_of_native_noreplace_flag_fails_mutation_guard(self):
+        guard = runpy.run_path(str(ROOT / 'scripts/tests/test_path_mutation_guard.py'))
+        source = ROOT / '.agentic/adapters/reference_controller_adapter.py'
+        program = ast.parse(source.read_text(encoding='utf-8'))
+        helper = next(node for node in program.body if isinstance(node, ast.FunctionDef)
+                      and node.name == '_rename_record_noreplace')
+        native = [node for node in ast.walk(helper) if isinstance(node, ast.Call)
+                  and isinstance(node.func, ast.Name) and node.func.id in {'operation', 'rename'}]
+        self.assertEqual(1, len(native))
+        native[0].args[-1] = ast.Constant(0)  # Native rename may now overwrite.
+        altered = self.root / 'without-noreplace.py'
+        altered.write_text(ast.unparse(program), encoding='utf-8')
+        fingerprints = lambda path: {call['fingerprint'] for call in guard['mutation_calls'](path)}
+        original, weakened = fingerprints(source), fingerprints(altered)
+        self.assertTrue(weakened - original, 'removing RENAME_NOREPLACE must be unreviewed')
+        reviewed = {row['fingerprint'] for row in json.loads(guard['ALLOWLIST'].read_text(encoding='utf-8'))
+                    if row['path'] == source.relative_to(ROOT).as_posix()}
+        self.assertTrue(weakened - reviewed)
+
+    def test_recovery_refuses_a_different_displaced_prior_even_with_matching_proposal(self):
+        path = self.root / 'changed-prior.json'
+        path.write_bytes(b'old')
+        replacement = self.root / 'replacement'
+        replacement.write_bytes(b'owner')
+        value = dict(status='A')
+        namespace = self.adapter['_write_record'].__globals__
+        rename = namespace['_rename_record_noreplace']
+        def interrupted(tree, source, destination):
+            if source == path.name:
+                os.replace(replacement, path)
+            rename(tree, source, destination)
+            if source == path.name:
+                raise OSError('injected crash before displaced identity verification')
+        with patch.dict(namespace, {'_rename_record_noreplace': interrupted}), self.assertRaises(ValidationError):
+            self.adapter['_write_record'](path, value)
+        self.assertFalse(path.exists())
+        retained = {p.name: p.read_bytes() for p in self.root.iterdir()}
+        with self.assertRaises(ValidationError):
+            self.adapter['_write_record'](path, value)
+        self.assertFalse(path.exists())
+        self.assertEqual(retained, {p.name: p.read_bytes() for p in self.root.iterdir()})
+        self.assertIn(b'owner', retained.values())
+
+    def test_ambiguous_interrupted_transactions_refuse_every_completion(self):
+        path = self.root / 'ambiguous.json'
+        path.write_bytes(b'old')
+        namespace = self.adapter['_write_record'].__globals__
+        rename = namespace['_rename_record_noreplace']
+        first, second = dict(status='A'), dict(status='B')
+        def interrupted(tree, source, destination):
+            rename(tree, source, destination)
+            if source == path.name:
+                raise OSError('injected crash after prior retention')
+        with patch.dict(namespace, {'_rename_record_noreplace': interrupted}), self.assertRaises(ValidationError):
+            self.adapter['_write_record'](path, first)
+        # A noncooperating writer occupies the name before another update.
+        path.write_bytes(b'owner arrival')
+        with patch.dict(namespace, {'_rename_record_noreplace': interrupted}), self.assertRaises(ValidationError):
+            self.adapter['_write_record'](path, second)
+        self.assertFalse(path.exists())
+        retained = {p.name: p.read_bytes() for p in self.root.iterdir()}
+        for value in (first, second, dict(status='UNSEEN')):
+            with self.subTest(value=value), self.assertRaises(ValidationError):
+                self.adapter['_write_record'](path, value)
+            self.assertFalse(path.exists())
+            self.assertEqual(retained, {p.name: p.read_bytes() for p in self.root.iterdir()})
+
     def test_identical_writer_in_the_displacement_gap_is_accepted(self):
         path = self.root / 'run.handoff.json'
         path.write_bytes(b'old')

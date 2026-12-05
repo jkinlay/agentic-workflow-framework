@@ -4507,6 +4507,17 @@
     "object": "host-owned detached-run record and retained prior leaf",
     "created_by_us": true,
     "disposition": "SAFE-UNDER-BOUNDARY",
-    "justification": "Windows os.rename refuses occupied destinations; Tree holds every parent directory handle against deletion/reparse redirection. POSIX uses pinned dir_fd renameat2 RENAME_NOREPLACE or renameatx_np RENAME_EXCL and refuses unavailable operations. Existing records are displaced without replacement and identity-verified before new publication; changed displaced records are restored only into an absent name. Different concurrent arrivals are never replaced; identical handoffs are accepted in place. Tree.write_exclusive temporaries are unique and fsynced; failed temporaries and displaced prior records are retained. Readers can observe absence between displacement and publication. Target-bound prior/proposal names refuse a different retry after interrupted displacement; only identical proposed bytes can complete. Ticket creation retains a separate immutable O_EXCL intent fence through every mutable-record update, preventing another POST even during the absence window."
+    "justification": "Windows os.rename refuses occupied destinations; Tree pins parent handles against deletion/reparse redirection. Prior and durable proposal names share a transaction ID binding the prior identity and proposed bytes before displacement. Missing-name recovery consumes only the sole matching transaction proposal; unrelated failed proposals, changed priors and ambiguous pending transactions refuse. Different concurrent arrivals are never replaced; identical arrivals are accepted in place. Failed proposals and prior records remain evidence. A crash can leave the record name absent indefinitely. Ticket creation retains a separate immutable O_EXCL intent fence preventing another POST during this window."
+  },
+  {
+    "path": ".agentic/adapters/reference_controller_adapter.py",
+    "context": "_rename_record_noreplace",
+    "line": 551,
+    "call": "rename(handle, os.fsencode(source_name), handle, os.fsencode(target_name), 4 if sys.platform == 'darwin' else 1)",
+    "fingerprint": "f5641c5788525fc80f907703bbc0d0a073d515180dea7dbbcfb2baa303d1738e",
+    "object": "POSIX descriptor-relative detached-record publication and prior retention",
+    "created_by_us": true,
+    "disposition": "SAFE-UNDER-BOUNDARY",
+    "justification": "Pinned same-directory descriptors confine native rename. The fingerprinted call explicitly uses Darwin RENAME_EXCL (4) or renameat2 RENAME_NOREPLACE (1); absent native support refuses. Occupied destinations cannot be replaced. Recovery uses the sole transaction-bound prior/proposal pair and consumes its proposal; unrelated or ambiguous recovery refuses. Missing-name windows can persist indefinitely after a crash."
   }
 ]
