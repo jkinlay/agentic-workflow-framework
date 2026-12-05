@@ -2,6 +2,7 @@
 """Run complete source or installed-package validation without live effects."""
 from __future__ import annotations
 import argparse
+import hashlib
 from datetime import datetime, timezone
 import importlib.metadata
 import io
@@ -11,6 +12,7 @@ from pathlib import Path
 import platform
 import re
 import stat
+import subprocess
 import sys
 import threading
 import time
@@ -115,11 +117,20 @@ class SelfTestProgress:
 
 
 class ProgressTestResult(unittest.TextTestResult):
-    def __init__(self, stream, descriptions, verbosity, progress):
+    def __init__(self, stream, descriptions, verbosity, progress, method_inventory=()):
         super().__init__(stream, descriptions, verbosity)
         self.progress = progress
+        self.started_tests = []
+        self.method_skips = []
+        self.subtest_skips = []
+        self.setup_skips = []
+        self.unsupported_results = []
+        self.method_inventory = list(method_inventory)
+        self._current_method = None
 
     def startTest(self, test):
+        self._current_method = test
+        self.started_tests.append(str(test))
         self.progress.test_started(test)
         super().startTest(test)
 
@@ -128,27 +139,105 @@ class ProgressTestResult(unittest.TextTestResult):
             super().stopTest(test)
         finally:
             self.progress.test_stopped(test)
+            self._current_method = None
+
+    def addSkip(self, test, reason):
+        # Only real subtests have a running parent. Fixture holders never do.
+        if test is self._current_method:
+            self.method_skips.append((test, reason))
+        elif isinstance(test, unittest.case._SubTest) and test.test_case is self._current_method:
+            self.subtest_skips.append((test, reason, self._current_method))
+        elif isinstance(test, unittest.suite._ErrorHolder) and self._current_method is None:
+            match = re.fullmatch(r'(setUpClass|setUpModule) \((.+)\)', str(test))
+            if match is not None:
+                scope = 'class' if match[1] == 'setUpClass' else 'module'
+                methods = [row['test'] for row in self.method_inventory if row[scope] == match[2]]
+                self.setup_skips.append({'test': str(test), 'reason': reason, 'scope': scope,
+                                         'identity': match[2], 'methods': methods or None,
+                                         'method_count': len(methods) if methods else None})
+            else:
+                self.unsupported_results.append({'event': 'skip', 'test': str(test), 'reason': reason})
+        else:
+            self.unsupported_results.append({'event': 'skip', 'test': str(test), 'reason': reason})
+        super().addSkip(test, reason)
 
     def addError(self, test, err):
         if isinstance(err, tuple) and len(err) == 3 and issubclass(err[0], TimeoutError):
             raise err[1].with_traceback(err[2])
+        if test is not self._current_method and not (
+                isinstance(test, unittest.case._SubTest) and test.test_case is self._current_method):
+            self.unsupported_results.append({'event': 'error', 'test': str(test), 'reason': str(err[1])})
         super().addError(test, err)
 
 
 class ProgressTestRunner(unittest.TextTestRunner):
-    def __init__(self, *args, progress, **kwargs):
+    def __init__(self, *args, progress, method_inventory=(), **kwargs):
         self.progress = progress
+        self.method_inventory = method_inventory
         super().__init__(*args, **kwargs)
 
     def _makeResult(self):
-        return ProgressTestResult(self.stream, self.descriptions, self.verbosity, self.progress)
+        return ProgressTestResult(self.stream, self.descriptions, self.verbosity, self.progress,
+                                  self.method_inventory)
 
 
 def execute_test_suite(suite, progress):
     output = io.StringIO()
-    result = ProgressTestRunner(stream=output, verbosity=2, progress=progress).run(suite)
+    # Snapshot before unittest removes executed cases from its suites.
+    def methods(tests):
+        for test in tests:
+            if isinstance(test, unittest.TestSuite):
+                yield from methods(test)
+            else:
+                cls = type(test)
+                yield {'test': str(test), 'class': cls.__module__ + '.' + cls.__qualname__,
+                       'module': cls.__module__}
+    inventory = list(methods(suite))
+    result = ProgressTestRunner(stream=output, verbosity=2, progress=progress,
+                                method_inventory=inventory).run(suite)
     deterministic_log = re.sub(r'Ran (\d+) tests? in [0-9.]+s', r'Ran \1 tests', output.getvalue())
     return result, deterministic_log
+
+
+def ac42_execution_inventory(result):
+    """Separate methods, subtests, setup coverage and refused fixture outcomes."""
+    method_skips = [{'test': str(test), 'reason': reason} for test, reason in result.method_skips]
+    skipped_ids = {row['test'] for row in method_skips}
+    inventory = {'method_skips': method_skips,
+            'subtest_skips': [{'test': str(test), 'reason': reason,
+                               'method': str(method) if method is not None else ''}
+                              for test, reason, method in result.subtest_skips],
+            'executed': [test for test in result.started_tests if test not in skipped_ids]}
+    # Ordinary method/subtest reports retain their existing shape.
+    if result.setup_skips:
+        inventory.update(setup_skips=result.setup_skips, method_inventory=result.method_inventory)
+    if result.unsupported_results:
+        inventory['unsupported_results'] = result.unsupported_results
+    return inventory
+
+
+def ac42_report_identity(root, run_id):
+    """Observe the installed project and committed candidate for an AC42 invocation."""
+    from agentic.canonical import load_yaml
+    from agentic.child_process import child_env, isolated_git_env
+    config = (root / '.agentic/PROJECT_CONFIG.yaml').read_bytes()
+    project_id = load_yaml(config)['project']['id']
+    if not isinstance(run_id, str) or not run_id or not isinstance(project_id, str) or not project_id:
+        raise ValueError('Missing AC42 run or project identity')
+
+    def resolve(ref):
+        done = subprocess.run(['git', '--no-replace-objects', '-C', str(root), 'rev-parse', '--verify', ref],
+                              capture_output=True, text=True, encoding='utf-8', errors='strict',
+                              timeout=60, check=True, stdin=subprocess.DEVNULL,
+                              env=child_env(isolated_git_env(dict(os.environ))))
+        value = done.stdout.strip()
+        if re.fullmatch('[0-9a-f]{40}', value) is None:
+            raise ValueError('Invalid AC42 candidate identity')
+        return value
+
+    return {'run_id': run_id, 'project_id': project_id,
+            'project_sha256': hashlib.sha256(config).hexdigest(),
+            'candidate_head': resolve('HEAD'), 'candidate_tree': resolve('HEAD^{tree}')}
 
 
 def render_final_report(report, *, include_details=False):
@@ -251,6 +340,7 @@ def main(argv=None):
     parser.add_argument('--expected-reviews-sha256')
     parser.add_argument('--review-required-paths', type=Path)
     parser.add_argument('--expected-review-required-paths-sha256')
+    parser.add_argument('--ac42-run-id', help='Bind an AC42 report to this run and independently observed project/candidate')
     parser.add_argument('--shard', type=int)
     parser.add_argument('--selection-file', type=Path)
     parser.add_argument('--expected-selection-sha256')
@@ -325,6 +415,8 @@ def main(argv=None):
             report['dependencies'][package] = importlib.metadata.version(package)
         report['source_manifest_sha256'] = verify_installed(ROOT)
         report['checks']['integrity'] = 'PASS'
+        if args.ac42_run_id is not None:
+            report.update(ac42_report_identity(ROOT, args.ac42_run_id))
         if report_in_temp:
             args.report.parent.mkdir(parents=True, exist_ok=True)
         review_values = (args.expected_manifest_sha256, args.reviews, args.expected_reviews_sha256,
@@ -481,6 +573,11 @@ def main(argv=None):
         report['tests'] = {'run': result.testsRun, 'failures': len(result.failures), 'errors': len(result.errors),
             'skipped': [{'test': str(test), 'reason': reason} for test, reason in result.skipped],
             'successful': result.wasSuccessful()}
+        if args.ac42_run_id is not None:
+            report['tests'].update(ac42_execution_inventory(result))
+            identity = ac42_report_identity(ROOT, args.ac42_run_id)
+            if any(report[key] != value for key, value in identity.items()):
+                raise ValueError('AC42 project or candidate changed during self-test')
         report['test_log'] = test_log
         report['status'] = 'PASS' if result.wasSuccessful() else 'FAILED'
         progress.complete_phase('test_suite')
