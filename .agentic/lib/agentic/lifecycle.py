@@ -261,6 +261,12 @@ def transition(state, event, facts=None, resume_state=None, *, budgeting=None, r
             raise ValidationError("Missing verified guards: " + ", ".join(missing))
     if state == "PR_DRAFT" and event == "PR_READY":
         _require_ready_authorization(facts)
+    if ((state, event) in {("PR_DRAFT", "PR_READY"), ("AMENDING", "AMENDMENT_COMPLETED")}
+            or (event == "RECOVER" and resume_state in REVIEW)):
+        from .ci_review import admit
+        if not isinstance(facts.get("head_sha"), str):
+            raise ValidationError("CI admission requires the observed current head")
+        admit(facts.get("ci_context"), head_sha=facts["head_sha"])
     if event == "CAP_EXTEND_ONE_CYCLE" and facts.get("risk_tier") != 2:
         raise ValidationError("CAP_EXTEND_ONE_CYCLE is a Tier 2-only transition; Tier 3 is hard-capped at three rounds")
     if state == "FINAL_REVIEW" and event == "FINAL_GATE_PASSED":
@@ -305,7 +311,7 @@ def transition(state, event, facts=None, resume_state=None, *, budgeting=None, r
             return "BLOCKED"
         if event in {"HEAD_CHANGED", "BASE_CHANGED", "BASE_RETARGETED", "MERGE_METHOD_CHANGED"}:
             require("prior_evidence_invalidated")
-            return "READY_FOR_CRITIC" if state in REVIEW else state
+            return "PR_DRAFT" if state in REVIEW else state
         if event == "AUTHORIZATION_REVOKED":
             require("prior_evidence_invalidated")
             return "READY_FOR_OWNER_AUTHORIZATION" if state in {"OWNER_AUTHORIZED", "READY_FOR_OWNER_AUTHORIZATION"} else state
@@ -342,8 +348,13 @@ def review_round_transition(tier, round_number, *, verdict="PENDING", open_findi
                             previous_diff_sha=None, current_diff_sha=None, base_only=False, config=None,
                             overcap_approvals=(), trusted_owner_ids=(), round_started_at=None,
                             repository_id=None, pr_number=None,
-                            overcap_approval_context=None, accepted_policy_root=None):
+                            overcap_approval_context=None, accepted_policy_root=None,
+                            ci_context=None):
     """Lifecycle-facing review policy API with provider-authenticated authority."""
+    from .ci_review import admit
+    admit(ci_context, head_sha=(expected_candidate_binding or {}).get("head_sha"))
+    if config is not None and ci_context['config'] != config:
+        raise ValidationError("CI admission refused: review policy differs")
     if previous_diff_sha is not None and current_diff_sha is not None:
         diff = diff_effect(previous_diff_sha, current_diff_sha, base_only=base_only)
     else:

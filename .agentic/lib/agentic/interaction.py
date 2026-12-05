@@ -357,6 +357,9 @@ def render_markdown(value):
     summary=value.get('summary') or value.get('reason') or value.get('status') or value.get('phase') or 'Progress recorded'
     state=value.get('status') or value.get('phase') or value.get('decision') or 'RECORDED'
     lines=[f'State: {state}',_markdown_diagnostic(summary),'',_markdown_diagnostic(f'Next: {step["action"]}'),f'Owner: {step["owner"]}.',f'Trigger: {step["trigger"]}.']
+    ci = value.get('ci_observation')
+    if ci:
+        lines.append(f"CI: {ci['status']} head={ci['head_sha']} passed={ci['passed']} failed={ci['failed']} pending={ci['pending']}")
     auth=step['authorization']
     if auth['required']:
         lines += ['',f'Authorization required: {auth["reason"]}',f'Required by: {auth["source"]}']

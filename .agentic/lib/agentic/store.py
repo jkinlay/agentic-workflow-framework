@@ -25,6 +25,7 @@ CREATE TABLE IF NOT EXISTS events(sequence INTEGER PRIMARY KEY, event_id TEXT UN
 CREATE TRIGGER IF NOT EXISTS events_no_update BEFORE UPDATE ON events BEGIN SELECT RAISE(ABORT,'append-only events'); END;
 CREATE TRIGGER IF NOT EXISTS events_no_delete BEFORE DELETE ON events BEGIN SELECT RAISE(ABORT,'append-only events'); END;
 CREATE TABLE IF NOT EXISTS tickets(issue_id TEXT PRIMARY KEY,state TEXT NOT NULL,revision INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS review_ci(issue_id TEXT PRIMARY KEY,candidate_id TEXT NOT NULL,context TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS ownership(issue_id TEXT PRIMARY KEY,owner_id TEXT NOT NULL,generation INTEGER NOT NULL,expires_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS operations(operation_id TEXT PRIMARY KEY,kind TEXT NOT NULL,payload TEXT NOT NULL,
  status TEXT NOT NULL,generation INTEGER NOT NULL,result TEXT);
@@ -303,6 +304,41 @@ class Store:
                                    "revision": revision + 1, "facts": facts, "resume_state": resume_state,
                                    **({'budgeting': budgeting} if budgeting is not None else {})})
             return new_state, revision + 1
+
+    def record_ci_observation(self, issue_id, context):
+        """Collect before calling; validate before opening the write transaction."""
+        from .ci_review import status
+        context = loads(canonical(context).decode())
+        result = status(context)
+        if result['candidate_id'] != context['bundle']['ci']['binding']['candidate_id']:
+            raise ValidationError('CI observation candidate differs')
+        if issue_id != context['bundle']['snapshot']['issue_id']:
+            raise ValidationError('CI observation belongs to another issue')
+        if context['config']['project']['id'] != self.project_id:
+            raise ValidationError('CI observation belongs to another project')
+        with self.transaction() as db:
+            db.execute('INSERT INTO review_ci VALUES(?,?,?) ON CONFLICT(issue_id) DO UPDATE SET '
+                       'candidate_id=excluded.candidate_id,context=excluded.context',
+                       (issue_id, result['candidate_id'], canonical(context).decode()))
+            self._event(db, 'CI_OBSERVED', {'issue_id': issue_id, 'ci': result})
+        return result
+
+    def ci_status(self, issue_id, context):
+        """Revalidate retained bytes against the caller's fresh exact candidate."""
+        from .canonical import candidate_id
+        from .ci_review import status
+        candidate = context['bundle']['candidate']
+        with self.connection() as db:
+            row = db.execute('SELECT * FROM review_ci WHERE issue_id=?', (issue_id,)).fetchone()
+        if row is None or row['candidate_id'] != candidate_id(candidate):
+            return {'head_sha': candidate['head_sha'], 'status': 'UNOBSERVED',
+                    'passed': 0, 'failed': 0,
+                    'pending': len(context['config']['validation']['required_ci_checks'])}
+        retained = loads(row['context'])
+        if retained['config'] != context['config']:
+            raise ValidationError('CI observation policy changed')
+        retained['now'] = context['now']
+        return status(retained)
 
     def claim_issue(self, issue_id, owner_id, now, ttl_seconds):
         if ttl_seconds <= 0:

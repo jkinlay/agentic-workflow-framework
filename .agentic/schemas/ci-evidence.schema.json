@@ -150,6 +150,7 @@
               "skipped",
               "neutral",
               "pending",
+              "queued",
               "cancelled"
             ]
           },

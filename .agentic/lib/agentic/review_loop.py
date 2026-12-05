@@ -711,6 +711,7 @@ def tick(store, config, driver):
                 store.save(state)
                 return state
             if current != state['candidate']:
+                state['ci_observation'] = None
                 # Unsolicited head changes break writer ownership; base-only changes
                 # safely invalidate review and re-review the complete new tuple.
                 require(current['head'] == state['candidate']['head'] and current['head_ref'] == state['candidate']['head_ref'] and current['base_ref'] == state['candidate']['base_ref'], 'Unexpected writer/head/target change')
@@ -720,17 +721,37 @@ def tick(store, config, driver):
                 require(age >= 0, 'Host clock moved backwards')
                 if age > config.get('max_review_age_seconds', 3600):
                     state.update(phase='REVIEW', last_review=None, wait_ticks=0, reason='Review freshness expired')
-            if state['phase'] == 'READY_FOR_FINAL_GATE':
-                ci = driver.ci(current)
+            if state['phase'] in {'REVIEW', 'WAIT_CI', 'READY_FOR_FINAL_GATE'}:
+                # Provider reads precede state write transactions and charges.
+                # Reobserve after review too: a rerun may invalidate old green.
+                state['ci_observation'] = None
+                observe_ci = getattr(driver, 'observe_review_ci', None)
+                require(callable(observe_ci), 'CI_CONTEXT_UNAVAILABLE: hosted CI collector context required before review')
+                context = observe_ci(deepcopy(current))
                 require(driver.snapshot() == current, 'PR moved during CI observation')
+                from .ci_review import status as review_ci_status
+                observed = review_ci_status(context)
+                candidate = context['bundle']['candidate']
+                require((candidate['head_sha'], candidate['target_base_sha'], candidate['repository_id'], candidate['pr_number'])
+                        == (current['head'], current['base'], current['repository_id'], current['pr']),
+                        'CI observation belongs to another review candidate')
+                state['ci_observation'] = observed
+                ci = {'PASS': 'PASS', 'FAILED': 'FAIL'}.get(observed['status'], 'WAIT')
+                store.save(state)
+            if state['phase'] == 'READY_FOR_FINAL_GATE':
                 if ci != 'PASS':
                     state.update(phase='WAIT_CI', reason='CI readiness invalidated', wait_ticks=0)
                     store.save(state)
                 return state
             phase = state['phase']
+            if phase == 'REVIEW':
+                if observed['status'] != 'PASS':
+                    state['wait_ticks'] += 1
+                    require(state['wait_ticks'] <= config['max_ci_wait_ticks'], 'CI wait budget exhausted')
+                    state['reason'] = 'Hosted CI before review: ' + observed['status']
+                    store.save(state)
+                    return state
             if phase == 'WAIT_CI':
-                ci = driver.ci(current)
-                require(driver.snapshot() == current, 'PR moved during CI observation')
                 if ci == 'FAIL':
                     finding = next((x for x in state['findings'] if x['id'] == 'AWF-CI'), None)
                     if finding is None:
@@ -810,7 +831,7 @@ def tick(store, config, driver):
                 if paths is not None and evidence_only(paths, config.get('evidence_paths', [])):
                     state['cycles'] -= 1  # Evidence/documentation-only amendments do not consume a cycle.
                     state['evidence_only_amendments'] += 1
-                state.update(candidate=amended, phase='REVIEW', last_review=None, reason='Amendment published; fresh critic required', wait_ticks=0)
+                state.update(candidate=amended, phase='REVIEW', last_review=None, ci_observation=None, reason='Amendment published; fresh critic required', wait_ticks=0)
             state['history'].append(state['inflight'])
             state['inflight'] = None
             store.save(state)

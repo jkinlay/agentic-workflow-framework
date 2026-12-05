@@ -1037,7 +1037,7 @@ def catalog(*, include_ticket_plan=True):
     schemas["specialist-dispatch"] = bound({"domain": text(), "required": TRUE, "trigger_evidence": EVIDENCE,
         "reviewer_identity": text(), "permission_profile_hash": DIGEST, "deadline": TIME})
     check = obj({"name": text(), "check_id": text(), "app_id": integer(1), "workflow_path": text(), "workflow_sha": SHA,
-        "attempt": integer(1), "event": const("pull_request"), "conclusion": enum("success", "failure", "skipped", "neutral", "pending", "cancelled"),
+        "attempt": integer(1), "event": const("pull_request"), "conclusion": enum("success", "failure", "skipped", "neutral", "pending", "queued", "cancelled"),
         "tested_tree_sha": SHA, "tested_commit_sha": SHA, "tests_executed": integer(), "completed_at": TIME, "evidence": EVIDENCE,
         "checkout_depth": enum("full", "shallow", "unknown")})
     schemas["ci-evidence"] = bound({"retrieval_complete": BOOL, "candidate_type": const("synthetic_merge"), "checks": arr(check, 1),

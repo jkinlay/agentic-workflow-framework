@@ -251,6 +251,63 @@ def local_ci_parity(config, contract, worker, ci):
     return not mismatches, mismatches
 
 
+def required_ci_status(config, candidate, ci, now, *, repository=None, strict_freshness=True):
+    """Shared final-gate/review CI evaluation; no provider reads or authority.
+
+    Counts describe configured required checks for this candidate only. Missing
+    checks remain pending. A successful conclusion alone cannot establish PASS.
+    """
+    unique(ci["checks"], "name", "CI check name")
+    checks = {check["name"]: check for check in ci["checks"]}
+    required_checks = config["validation"]["required_ci_checks"]
+    passed = failed = pending = 0
+    problems, history_problems = [], []
+    runtime = config.get("_awf_runtime", {})
+    runtime_repository = runtime.get("repository") if isinstance(runtime, dict) else None
+    repository = repository or runtime_repository or Path(__file__).resolve().parents[3]
+    for required in required_checks:
+        check = checks.get(required["name"])
+        if check is None:
+            pending += 1
+            problems.append(f"{required['name']}: no CI evidence")
+            continue
+        candidate_blob_sha = (candidate_workflow_blob_sha(
+            repository, candidate["integration_tree_sha"], required.get("workflow_path"))
+            if "workflow_blob_sha" in required else None)
+        bound = (ci_workflow_provenance_matches(required, check, candidate_blob_sha)
+                 and candidate["tested_merge_sha"] is not None
+                 and check["tested_tree_sha"] == candidate["integration_tree_sha"]
+                 and check["tested_commit_sha"] == candidate["tested_merge_sha"])
+        if not bound:
+            pending += 1
+            problems.append(f"{required['name']}: no matching candidate/workflow evidence")
+            continue
+        if check["conclusion"] in {"pending", "queued"}:
+            pending += 1
+            continue
+        # Keep the final gate's freshness refusal, including future evidence.
+        try:
+            fresh(check["completed_at"], now, config["validation"]["max_evidence_age_seconds"])
+        except ValidationError:
+            if strict_freshness:
+                raise
+            failed += 1
+            problems.append(f"{required['name']}: stale or future CI completion")
+            continue
+        if required.get("verifies_history") and check["checkout_depth"] != "full":
+            history_problems.append(f"{required['name']}: verifies_history requires a full-history checkout, observed {check['checkout_depth']}")
+        if check["conclusion"] == "success" and check["tests_executed"] >= required["min_tests_executed"]:
+            passed += 1
+        else:
+            failed += 1
+    green = (bool(required_checks) and ci["retrieval_complete"]
+             and not pending and not failed and not problems)
+    return {"head_sha": candidate["head_sha"], "candidate_id": candidate_id(candidate),
+            "passed": passed, "failed": failed, "pending": pending,
+            "status": "PASS" if green else ("FAILED" if failed else "PENDING"),
+            "problems": problems, "history_problems": history_problems}
+
+
 def candidate_workflow_blob_sha(repository, integration_tree_sha, workflow_path):
     """Resolve one regular file blob from the recorded candidate tree.
 
@@ -1348,9 +1405,6 @@ def evaluate(config, workflow, bundle, contracts, now, *, posting_collector_regi
                  and owner_review_ok)
     provenance_problems = [f"exclusive resource {name} held by overlapping COMPLETE runs {a} and {b}"
                            for name, a, b in resource_overlaps(bundle["runs"], config["execution"]["host_broker"].get("resources", {}))]
-    unique(ci["checks"], "name", "CI check name")
-    checks = {check["name"]: check for check in ci["checks"]}
-    ci_ok = bool(config["validation"]["required_ci_checks"]) and ci["retrieval_complete"] and candidate["tested_merge_sha"] is not None
     runtime = config.get("_awf_runtime", {})
     runtime_repository = runtime.get("repository") if isinstance(runtime, dict) else None
     repository = repository or runtime_repository or Path(__file__).resolve().parents[3]
@@ -1408,21 +1462,9 @@ def evaluate(config, workflow, bundle, contracts, now, *, posting_collector_regi
                 provenance_problems.append("Commit provenance did not pass")
     except (ValidationError, OSError, subprocess.SubprocessError) as exc:
         provenance_problems.append(f"Commit provenance unavailable: {exc}")
-    for required in config["validation"]["required_ci_checks"]:
-        check = checks.get(required["name"])
-        if not check:
-            ci_ok = False
-            continue
-        candidate_blob_sha = (candidate_workflow_blob_sha(
-            repository, candidate["integration_tree_sha"], required.get("workflow_path"))
-            if "workflow_blob_sha" in required else None)
-        if not ci_workflow_provenance_matches(required, check, candidate_blob_sha):
-            ci_ok = False
-        fresh(check["completed_at"], now, config["validation"]["max_evidence_age_seconds"])
-        ci_ok = ci_ok and check["conclusion"] == "success" and check["tests_executed"] >= required["min_tests_executed"]
-        ci_ok = ci_ok and check["tested_tree_sha"] == candidate["integration_tree_sha"] and check["tested_commit_sha"] == candidate["tested_merge_sha"]
-        if required.get("verifies_history") and check["checkout_depth"] != "full":
-            provenance_problems.append(f"{required['name']}: verifies_history requires a full-history checkout, observed {check['checkout_depth']}")
+    ci_status = required_ci_status(config, candidate, ci, now, repository=repository)
+    ci_ok = ci_status["status"] == "PASS"
+    provenance_problems.extend(ci_status["history_problems"])
     commands = unique(worker["validation"], "command", "validation command")
     commands_ok = set(contract["validation"]["commands"]).issubset(commands) and set(config["validation"]["commands"]).issubset(commands)
     for command in worker["validation"]:

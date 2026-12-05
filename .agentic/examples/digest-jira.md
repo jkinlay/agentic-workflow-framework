@@ -23,6 +23,7 @@ Open findings:
 - F1 MAJOR basis=AC1 status=OPEN
 
 Validation: tests_executed=2 exit_codes=[0]
+CI observed checks (required coverage UNOBSERVED): head=UNOBSERVED passed=1 failed=0 pending=0
 CI: unit-tests success tests_executed=2 depth=full
 Reviewer: engine=codex run=r-1
 

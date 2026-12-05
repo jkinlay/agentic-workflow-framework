@@ -40,7 +40,7 @@ def footer(applicable=AUTHORITIES):
 
 
 def render(state, *, audience="owner", gate=None, findings=(), validation=None, reviewer=None, ci=None,
-           owner_config=None, accepted_policy_root=None, reference_reader=None):
+           owner_config=None, accepted_policy_root=None, reference_reader=None, ci_context=None):
     """Render one digest. `state` carries AWF state, PR, head, base, tree and tier."""
     if audience not in AUDIENCES:
         raise ValidationError("Digest audience must be jira, pr or owner")
@@ -54,6 +54,19 @@ def render(state, *, audience="owner", gate=None, findings=(), validation=None, 
               f"head {state.get('head_sha', '-')} | base {state.get('base_sha', '-')} | tree {state.get('tree_sha', '-')} | "
               f"tier {state.get('risk_tier', '-')}")
     lines = [header, ""]
+    if gate and gate.get('candidate', {}).get('head_sha') != state.get('head_sha'):
+        gate = None
+    ci_status = None
+    if ci_context is not None:
+        from .ci_review import status as review_ci_status
+        ci_status = review_ci_status(ci_context)
+        if ci_status['head_sha'] != state.get('head_sha'):
+            raise ValidationError('CI digest observation belongs to another head')
+        if gate and (gate['candidate'] != ci_context['bundle']['candidate']
+                     or ci_status['status'] != 'PASS'):
+            gate = None
+    if ci and any(c['conclusion'] != 'success' for c in ci):
+        gate = None
     if gate:
         lines += ["| Gate | Result |", "| --- | --- |"]
         lines += [f"| {name} | {value['result']} |" for name, value in gate["gates"].items()]
@@ -77,7 +90,14 @@ def render(state, *, audience="owner", gate=None, findings=(), validation=None, 
         lines.append(f"Validation: tests_executed={executed} exit_codes=[{codes}]")
     else:
         lines.append("Validation: none recorded")
-    if ci:
+    if ci_status:
+        lines.append(f"CI: {ci_status['status']} head={ci_status['head_sha']} "
+                     f"passed={ci_status['passed']} failed={ci_status['failed']} pending={ci_status['pending']}")
+    elif ci:
+        passed = sum(c['conclusion'] == 'success' for c in ci)
+        pending = sum(c['conclusion'] in {'pending', 'queued'} for c in ci)
+        lines.append(f"CI observed checks (required coverage UNOBSERVED): head=UNOBSERVED "
+                     f"passed={passed} failed={len(ci) - passed - pending} pending={pending}")
         lines.append("CI: " + "; ".join(f"{c['name']} {c['conclusion']} tests_executed={c['tests_executed']} depth={c.get('checkout_depth', 'unknown')}" for c in ci))
     if reviewer:
         lines.append(f"Reviewer: engine={reviewer.get('engine', '-')} run={reviewer.get('run_id', '-')}")
