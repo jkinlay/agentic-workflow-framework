@@ -29,8 +29,6 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
-          cache: pip
-          cache-dependency-path: .agentic/requirements.lock
       - name: Configure git identity for local-git fixtures
         run: |
           git config --global user.name "awf-ci"
@@ -266,8 +264,6 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
-          cache: pip
-          cache-dependency-path: .agentic/requirements.lock
       - name: Install hash-locked dependencies
         run: |
           python -m pip install --require-hashes "--only-binary=:all:" -r requirements.txt
@@ -290,11 +286,6 @@ jobs:
             throw "Expected one release root in $extracted; found $($releaseRoots.Count)"
           }
           "AWF_RELEASE_ROOT=$($releaseRoots[0].FullName)" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-      - name: Cache the offline runtime wheelhouse
-        uses: actions/cache@v4
-        with:
-          path: ${{ env.AWF_WORK_DIR }}\wheelhouse
-          key: ${{ runner.os }}-wheelhouse-${{ matrix.python-version }}-${{ hashFiles('.agentic/requirements.lock') }}
       - name: Prepare the offline runtime wheelhouse
         shell: pwsh
         run: |
