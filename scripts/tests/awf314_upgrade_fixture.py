@@ -14,12 +14,17 @@ import argparse
 import base64
 import hashlib
 import json
+import subprocess
 from pathlib import Path, PurePosixPath
 import zlib
 
 ROOT = Path(__file__).resolve().parents[2]
-FIXTURE_SHA256 = '13b60b04b52903978824d759909c60c197fd1b999d3bd0bcecbc13691c8e9974'
+FIXTURE_SHA256 = '66303548bb82b14a60198478e3e347ae28f21636da50de95a52d9ac37c024584'
 FIXTURE = 'scripts/tests/fixtures/awf314/' + FIXTURE_SHA256
+MAIN_COMMIT = '819990fea643100543433f48bd1323a137196ddf'
+MAIN_GATES_SHA256 = '76d309e937b030a1702599cdadd758e9ad8ad46f1544d5f1ff4632062e81d1a6'
+MAIN_GATES = '.agentic/tests/fixtures/awf314/main-gates-819990fe'
+GATES = '.agentic/lib/agentic/gates.py'
 
 
 def digest(raw):
@@ -60,11 +65,56 @@ def load_overlay(root=ROOT):
     return overlay, before
 
 
+def record_main_gates(root=ROOT):
+    """Record exact local comparison-main bytes; never infer them from AWF-314."""
+    raw = subprocess.check_output(['git', 'show', MAIN_COMMIT + ':' + GATES], cwd=root)
+    if digest(raw) != MAIN_GATES_SHA256:
+        raise AssertionError('Comparison-main gate integrity mismatch')
+    target = root / MAIN_GATES
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(raw)
+    return raw
+
+
+def refresh_main_gates(root=ROOT):
+    """Regenerate only gate before-bytes, retaining all other undo assertions."""
+    overlay, unused = load_overlay(root)
+    raw = record_main_gates(root)
+    overlay['modified'][GATES] = dict(
+        after_sha256=digest((root / GATES).read_bytes()),
+        before_sha256=digest(raw),
+        before_zlib_base64=base64.b64encode(zlib.compress(raw, 9)).decode('ascii'))
+    overlay['added'] = sorted(set(overlay['added']) | {MAIN_GATES})
+    payload = (json.dumps(overlay, indent=2, sort_keys=True) + '\n').encode('utf-8')
+    pin = digest(payload)
+    destination = root / 'scripts/tests/fixtures/awf314' / pin
+    if destination.exists() and destination.read_bytes() != payload:
+        raise AssertionError('Pre-slice fixture destination integrity mismatch')
+    destination.write_bytes(payload)
+    tool = root / 'scripts/tests/awf314_upgrade_fixture.py'
+    source = tool.read_text(encoding='utf-8')
+    old = "FIXTURE_SHA256 = '" + FIXTURE_SHA256 + "'"
+    if source.count(old) != 1:
+        raise AssertionError('Pre-slice fixture pin identity mismatch')
+    tool.write_text(source.replace(old, "FIXTURE_SHA256 = '" + pin + "'"),
+                    encoding='utf-8', newline='\n')
+    print('Regenerated comparison-main gate fixture:', pin)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--check', action='store_true', required=True)
-    parser.parse_args()
-    overlay, unused = load_overlay()
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument('--check', action='store_true')
+    mode.add_argument('--refresh-main-gates', action='store_true',
+                      help='regenerate gate before-bytes from the pinned local comparison main')
+    args = parser.parse_args()
+    if args.refresh_main_gates:
+        refresh_main_gates()
+        return
+    overlay, before = load_overlay()
+    main_gates = (ROOT / MAIN_GATES).read_bytes()
+    if digest(main_gates) != MAIN_GATES_SHA256 or before[GATES] != main_gates:
+        raise AssertionError('Pre-slice gate differs from comparison main')
     members = json.loads((ROOT / 'MANIFEST.json').read_bytes())['files']
     missing = (set(overlay['added']) | set(overlay['modified'])) - set(members)
     if missing:

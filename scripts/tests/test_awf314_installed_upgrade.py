@@ -18,7 +18,8 @@ sys.path[:0] = [str(ROOT / 'scripts'), str(ROOT / 'scripts/tests'),
 from agentic.child_process import child_env
 from agentic.installer import install, verify_installed
 from build_release import ROUTING, ROUTING_SOURCE, SOURCE_CONFIGS, render_manifests
-from awf314_upgrade_fixture import FIXTURE, load_overlay
+from awf314_upgrade_fixture import (FIXTURE, GATES, MAIN_GATES, MAIN_GATES_SHA256,
+                                    load_overlay)
 from generate_prompts import render_prompts
 from installed_self_test_fixture import prepare_project
 from release_hygiene import count_words
@@ -163,6 +164,12 @@ class PreSliceFixtureTests(unittest.TestCase):
         self.work = Path(tempfile.gettempdir()) / ('awf314-fixture-' + uuid.uuid4().hex)
         self.work.mkdir()
         self.addCleanup(shutil.rmtree, self.work)
+
+    def test_gate_before_bytes_match_comparison_main(self):
+        unused, before = load_overlay(ROOT)
+        main_gates = (ROOT / MAIN_GATES).read_bytes()
+        self.assertEqual(MAIN_GATES_SHA256, digest(main_gates))
+        self.assertEqual(main_gates, before[GATES])
 
     def test_pre_slice_fixture_reconstructs_every_member_without_git(self):
         destination = self.work / 'source'
