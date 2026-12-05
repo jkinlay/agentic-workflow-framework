@@ -22,15 +22,16 @@ class _DiagnosticParser(argparse.ArgumentParser):
         super().error(sanitize_validation_message(message))
 
 
-def _sanitize_cli_diagnostics(value):
+def _sanitize_cli_diagnostics(value, *, preserve_context=False):
     """Cover exception fields, warning values and keys before JSON escaping."""
     if isinstance(value, str):
-        return sanitize_validation_message(value)
+        return sanitize_validation_message(value, preserve_context=preserve_context)
     if isinstance(value, dict):
-        return {_sanitize_cli_diagnostics(key): _sanitize_cli_diagnostics(child)
+        return {_sanitize_cli_diagnostics(key, preserve_context=preserve_context):
+                _sanitize_cli_diagnostics(child, preserve_context=preserve_context)
                 for key, child in value.items()}
     if isinstance(value, list):
-        return [_sanitize_cli_diagnostics(child) for child in value]
+        return [_sanitize_cli_diagnostics(child, preserve_context=preserve_context) for child in value]
     return value
 
 
@@ -711,5 +712,6 @@ def main(argv=None, default_root=None):
         if diagnostic_warnings:
             output['warnings'] = diagnostic_warnings
         output = with_jira_owner_warnings(output, visibility)
-        emit_json(_sanitize_cli_diagnostics(output), stream=sys.stderr)
+        emit_json(_sanitize_cli_diagnostics(
+            output, preserve_context=args.command == "validate-record"), stream=sys.stderr)
         return 2
