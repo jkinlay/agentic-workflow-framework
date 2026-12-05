@@ -70,6 +70,124 @@ class FinalAdmissionTests(unittest.TestCase):
             self.publish(config)
             self.assertEqual(self.evaluate()['conclusion'], 'READY_FOR_OWNER_AUTHORIZATION')
 
+    def test_unenrolled_layouts_preserve_byte_identical_gate(self):
+        config = deepcopy(self.config)
+        config.pop('coding_standards_file')
+        self.publish(config)
+        self.gate.config.pop('coding_standards_file', None)
+        self.gate.rebind()
+        registry = self.gate.prepare_test_gate()
+        def result():
+            with patch.object(gates.uuid, 'uuid4', return_value=uuid.UUID(int=1)):
+                return canonical(gates.evaluate(self.gate.config, definition(), self.gate.bundle,
+                    self.gate.contracts, native.NOW, posting_collector_registry=registry,
+                    accepted_policy_root=self.repo.root))
+        baseline = result()
+        commit = self.repo.run_git(self.repo.root, 'rev-parse', accepted.REF).decode()
+        self.repo.run_git(self.repo.root, 'update-ref', 'refs/remotes/origin/develop', commit)
+        for url in (config['github']['host'] + '/' + config['github']['repository'] + '.git',
+                    'https://github.com/mirror/other.git',
+                    'ssh://git@github.com/' + config['github']['repository'] + '.git'):
+            for head in (accepted.REF, 'refs/remotes/origin/develop', None):
+                with self.subTest(url=url, head=head):
+                    self.repo.run_git(self.repo.root, 'remote', 'set-url', 'origin', url)
+                    if head is None:
+                        self.repo.run_git(self.repo.root, 'symbolic-ref', '--delete',
+                            'refs/remotes/origin/HEAD')
+                    else:
+                        self.repo.run_git(self.repo.root, 'symbolic-ref',
+                            'refs/remotes/origin/HEAD', head)
+                    self.assertEqual(result(), baseline)
+
+    def test_reviewed_base_enrollment_survives_missing_or_disagreeing_origin_head(self):
+        for head in (None, 'refs/remotes/origin/develop'):
+            for supplied in (None, 'ABSENT'):
+                with self.subTest(head=head, supplied=supplied):
+                    self.repo.run_git(self.repo.root, 'symbolic-ref',
+                        'refs/remotes/origin/HEAD', accepted.REF)
+                    if head is None:
+                        self.repo.run_git(self.repo.root, 'symbolic-ref', '--delete',
+                            'refs/remotes/origin/HEAD')
+                    else:
+                        # The alternate ref and working bytes both opt out.
+                        disabled = deepcopy(self.config)
+                        disabled.pop('coding_standards_file')
+                        self.repo.write(accepted.CONFIG, canonical(disabled) +
+                            (b'\n' if supplied is None else b'\n\n'))
+                        commit = self.repo.commit(publish=False)
+                        self.repo.run_git(self.repo.root, 'update-ref', head, commit)
+                        self.repo.run_git(self.repo.root, 'symbolic-ref',
+                            'refs/remotes/origin/HEAD', head)
+                    if supplied is None:
+                        self.gate.config['coding_standards_file'] = None
+                    else:
+                        self.gate.config.pop('coding_standards_file', None)
+                    self.gate.rebind()
+                    with self.assertRaisesRegex(ValidationError, 'CODING_STANDARDS_EVIDENCE_MISSING'):
+                        self.evaluate()
+
+    def test_batch_gate_passes_current_standards_context_and_refuses_missing(self):
+        import test_merge_train_batch_gate as batch
+        from agentic.canonical import fingerprint
+        candidate = self.gate.bundle['candidate']
+        candidate['tested_merge_sha'] = candidate['head_sha']
+        for check in self.gate.bundle['ci']['checks']:
+            check['tested_commit_sha'] = candidate['head_sha']
+        context = self.current_context()
+        posting = self.gate.prepare_test_gate()
+        provider = {key: candidate[key] for key in ('host', 'repository', 'repository_id')}
+        generation = dict(format='awf-merge-train-generation-1', batch_id='standards-batch',
+            target_branch=candidate['target_base_branch'], target_sha=candidate['target_base_sha'],
+            generation=1, provider_identity=provider,
+            sources=[dict(pr_number=candidate['pr_number'] + 1, head_sha='1'*40,
+                tree_sha='2'*40, admission_evidence_sha256='3'*64)],
+            authorization_scope='CONSTRUCTION_ONLY', may_publish=False, may_merge=False)
+        generation['generation_id'] = fingerprint('merge_train_generation', generation)
+        # Reuse the registered observation adapter, without its unrelated
+        # Tier 3 history mutations. The normal gate remains the native fixture.
+        observer = batch.BatchGateTests(methodName='runTest')
+        observer.config, observer.provider = self.gate.config, provider
+        observer.events, observer.corrupt = [], None
+        options = dict(generation=generation, observer_id='batch-observer',
+            observer_registry={'batch-observer': observer.registration()},
+            posting_collector_registry=posting, accepted_policy_root=self.repo.root)
+        with self.assertRaisesRegex(ValidationError, 'CODING_STANDARDS_EVIDENCE_MISSING'):
+            gates.evaluate_batch_final_gate(self.gate.config, definition(), self.gate.bundle,
+                self.gate.contracts, native.NOW, **options)
+        result = gates.evaluate_batch_final_gate(self.gate.config, definition(), self.gate.bundle,
+            self.gate.contracts, native.NOW, standards_context=context, **options)
+        self.assertEqual(result['conclusion'], 'READY_FOR_OWNER_AUTHORIZATION')
+
+
+    def test_integration_queue_passes_current_context_and_refuses_missing(self):
+        import test_integration_queue as queue
+        from types import SimpleNamespace
+        config = deepcopy(queue.PROJECT_CONFIG)
+        config['coding_standards_file'] = accepted.STANDARD
+        self.config = config
+        self.repo.run_git(self.repo.root, 'remote', 'set-url', 'origin',
+            config['github']['host'] + '/' + config['github']['repository'] + '.git')
+        self.publish(config)
+        def initial_gate(c, workflow, bundle, contracts, now, **options):
+            self.gate = SimpleNamespace(config=c, bundle=bundle,
+                rebind=lambda: gates.expected_binding(c, workflow, bundle))
+            self.context = self.current_context()
+            return gates.evaluate(c, workflow, bundle, contracts, now,
+                standards_context=self.context, accepted_policy_root=self.repo.root, **options)
+        self.enterContext(patch.object(queue, 'PROJECT_CONFIG', config))
+        with patch.object(queue, 'evaluate', side_effect=initial_gate):
+            (state, bundle, gate, request, authorization, delta, c, contracts,
+             posting, delta_registry, mode_registry) = queue.trusted_readiness()
+        options = dict(config=c, contracts=contracts, posting_collector_registry=posting,
+            delta_review_observer_registry=delta_registry, mode_observer_registry=mode_registry,
+            now=queue.GATE_NOW, accepted_policy_root=self.repo.root)
+        args = (state, 7, bundle, gate, request, authorization, delta)
+        missing = queue.integration_status(*args, **options)
+        self.assertEqual(missing['status'], 'pending')
+        self.assertIn('CODING_STANDARDS_EVIDENCE_MISSING', missing['reason'])
+        ready = queue.integration_status(*args, standards_context=self.context, **options)
+        self.assertEqual(ready['status'], 'success', ready)
+
     def current_context(self):
         from agentic.coding_standards_host import StandardsHost, require_current_admission
         from agentic.safeio import Tree
@@ -128,6 +246,12 @@ class FinalAdmissionTests(unittest.TestCase):
             with self.subTest(change=change), self.assertRaisesRegex(
                     ValidationError, 'CODING_STANDARDS_REVIEW_INVALID'):
                 self.evaluate(bad)
+
+    def test_real_retained_enrollment_refuses_unobserved_root_after_supplied_removal(self):
+        context = self.current_context()
+        self.gate.config.pop('coding_standards_file', None)
+        with self.assertRaisesRegex(ValidationError, 'CODING_STANDARDS_UNOBSERVED'):
+            gates.final_gate_standards_context(self.gate.config, None, context)
 
     def test_stale_accepted_policy_refuses_retained_enabled_evidence(self):
         context = self.current_context()
@@ -242,6 +366,13 @@ class LintConfigurationTests(unittest.TestCase):
                 self.assertEqual(report['status'], 'REJECTED')
                 self.assertTrue(any(item['path'].startswith('$.validation.lint_command_indexes')
                     for item in report['unresolved']))
+
+    def test_float_lint_index_names_the_setting(self):
+        self.config['validation']['lint_command_indexes'] = [0.0]
+        report = self.inspect()
+        self.assertEqual(report['status'], 'REJECTED')
+        self.assertTrue(any(item['path'].startswith('$.validation.lint_command_indexes')
+            for item in report['unresolved']), report['unresolved'])
 
     @source_only.skip_unless_source_repo(source_only.SOURCE_ONLY_REASON,
         '.agentic/templates/source-config/PROJECT_CONFIG.yaml')

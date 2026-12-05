@@ -202,6 +202,13 @@ def inspect_config(config, workflow, contracts, project_instructions=None, proje
         from .review_policy import BOUNDARY_SENTENCE, project_instructions_errors
         for sentence in project_instructions_errors(project_instructions):
             problems.append(issue('PROJECT_INSTRUCTIONS.md', f'contradicts the mandatory boundary rule ("{BOUNDARY_SENTENCE}"): "{sentence}"'))
+    if isinstance(config, dict) and isinstance(config.get('validation'), dict):
+        indexes = config['validation'].get('lint_command_indexes')
+        if isinstance(indexes, list):
+            for position, index in enumerate(indexes):
+                if type(index) is not int:
+                    problems.append(issue(f'$.validation.lint_command_indexes[{position}]',
+                        'lint command index must be an integer'))
     try:
         validate_value(config)
     except ValidationError as exc:

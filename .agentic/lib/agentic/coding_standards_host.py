@@ -157,12 +157,15 @@ def _native_default_ref(reader, root):
     return ref, None
 
 
-def _native_default_commit(reader, root, expected_ref):
+def _native_default_commit(reader, root, expected_ref, *, reviewed_default=False):
     """Bind both names and a parsed commit in one fresh native metadata read.
 
     The expected name only selects a batching opportunity. Indirect, unusual,
     unsupported or changing refs fall back to the original observation route.
+    Final-gate discovery instead selects the reviewed base ref explicitly;
+    origin/HEAD never chooses that enrollment source.
     """
+    _require(not reviewed_default or _native_tracking_ref(expected_ref), 'UNOBSERVED')
     if isinstance(expected_ref, str) and len(expected_ref) <= 4096 and _native_tracking_ref(expected_ref):
         head, target = b'refs/remotes/origin/HEAD', expected_ref.encode('utf-8')
         try:
@@ -171,6 +174,15 @@ def _native_default_commit(reader, root, expected_ref):
             pass
         else:
             rows = [line.split(b'\0') for line in raw.splitlines()]
+            if reviewed_default:
+                branches = [row for row in rows if len(row) == 5 and row[0] == target]
+                if len(branches) == 1:
+                    branch = branches[0]
+                    if (not branch[1] and branch[3] == b'commit'
+                            and re.fullmatch(rb'(?:[0-9a-f]{40}|[0-9a-f]{64})', branch[2])
+                            and len(branch[4]) == len(branch[2])
+                            and re.fullmatch(rb'[0-9a-f]+', branch[4])):
+                        return expected_ref, branch[2].decode('ascii')
             if (len(rows) == 2 and all(len(row) == 5 for row in rows)
                     and {row[0] for row in rows} == {head, target}):
                 entries = {row[0]: row for row in rows}
@@ -181,7 +193,7 @@ def _native_default_commit(reader, root, expected_ref):
                         and len(branch[4]) == len(branch[2])
                         and re.fullmatch(rb'[0-9a-f]+', branch[4])):
                     return expected_ref, branch[2].decode('ascii')
-    ref, _ = _native_default_ref(reader, root)
+    ref = expected_ref if reviewed_default else _native_default_ref(reader, root)[0]
     if ref is None:
         return None, None
     return ref, reader._git(root, 'rev-parse', '--verify', ref + '^{commit}').decode('ascii').strip()
@@ -288,7 +300,7 @@ def _native_policy_files(reader, root, commit, *, include_policy=True):
 
 
 def accepted_enabled(root, config, *, previously_enabled=False, repository_identity=None,
-                     registered_host=None, observation=None):
+                     registered_host=None, observation=None, reviewed_default=False):
     """Bind enrollment and registration before observing the standards setting.
 
     ``root`` and repository/config identity are independently trusted caller
@@ -324,7 +336,7 @@ def accepted_enabled(root, config, *, previously_enabled=False, repository_ident
             failure = 'SCOPE'
             raise
         if not needed and (_definitely_no_git_metadata(root)
-                or (_native_files_policy_reader(reader)
+                or (not reviewed_default and _native_files_policy_reader(reader)
                     and _definitely_no_symbolic_origin_head(root))):
             return False
         with reader.independent_policy_read(root, *reader._enclosing_checkouts(root)):
@@ -333,10 +345,11 @@ def accepted_enabled(root, config, *, previously_enabled=False, repository_ident
             expected_ref = ('refs/remotes/origin/' + hint['base_branch'] if isinstance(hint, dict)
                 and isinstance(hint.get('base_branch'), str) else None)
             if native_reader:
-                ref, commit = _native_default_commit(reader, root, expected_ref)
+                ref, commit = _native_default_commit(reader, root, expected_ref,
+                    reviewed_default=reviewed_default)
             else:
-                ref, _ = reader._default_ref(root)
-            _require(ref is not None, 'UNOBSERVED')
+                ref = expected_ref if reviewed_default else reader._default_ref(root)[0]
+            _require(ref is not None and (not reviewed_default or _native_tracking_ref(ref)), 'UNOBSERVED')
             if not native_reader:
                 commit = reader._git(root, 'rev-parse', '--verify', ref + '^{commit}').decode('ascii').strip()
             native_files = (_native_policy_files(reader, root, commit, include_policy=observation is not None)
@@ -345,7 +358,14 @@ def accepted_enabled(root, config, *, previously_enabled=False, repository_ident
                 else reader._blob(root, commit, '.agentic/PROJECT_CONFIG.yaml'))
             accepted = _policy_config(raw) if raw is not None else None
             _require(isinstance(accepted, dict), 'UNOBSERVED')
-            # Conflicting identity is a refusal regardless of the setting.
+            enabled = accepted.get('coding_standards_file') is not None
+            needed = needed or enabled
+            # Final-gate discovery must not add repository-layout requirements
+            # to projects whose accepted bytes do not enroll standards. A live
+            # registration or retained enrollment still requires full identity.
+            if reviewed_default and not enabled and registered_host is None and not previously_enabled:
+                return False
+            # Conflicting identity is a refusal for enrolled/registered use.
             # An unobservable, never-registered legacy project remains distinct
             # from an authenticated DISABLED observation.
             failure = 'IDENTITY'
@@ -385,8 +405,9 @@ def accepted_enabled(root, config, *, previously_enabled=False, repository_ident
                     instructions_sha256=sha256((native_files('PROJECT_INSTRUCTIONS.md', regular=True)
                         if native_files is not None else reader._policy_blob(
                             root, commit, 'PROJECT_INSTRUCTIONS.md')) or b''))
-            unchanged = (_native_default_commit(reader, root, ref) == (ref, commit) if native_reader else
-                reader._default_ref(root)[0] == ref and reader._git(
+            unchanged = (_native_default_commit(reader, root, ref,
+                reviewed_default=reviewed_default) == (ref, commit) if native_reader else
+                (reviewed_default or reader._default_ref(root)[0] == ref) and reader._git(
                     root, 'rev-parse', '--verify', ref + '^{commit}').decode('ascii').strip() == commit)
             _require(unchanged
                 and reader._origin_url(root) == origin,
@@ -407,6 +428,7 @@ class AdmissionObservation:
     host: object
     root: object
     repository_identity_json: bytes
+    reviewed_default: bool = False
 
 
 @dataclass(frozen=True)
@@ -417,12 +439,13 @@ class RetainedAdmission:
     run_id: str
 
 
-def observe_admission(host, root, config, *, repository_identity=None, previously_enabled=False):
+def observe_admission(host, root, config, *, repository_identity=None, previously_enabled=False,
+                      reviewed_default=False):
     """Bind every result, including legacy/unobserved results, in host memory."""
     evidence = {}
     enabled = accepted_enabled(root, config, registered_host=host,
         previously_enabled=previously_enabled or (host.previously_enabled() if host else False),
-        repository_identity=repository_identity, observation=evidence)
+        repository_identity=repository_identity, observation=evidence, reviewed_default=reviewed_default)
     identity = repository_identity if repository_identity is not None else config.get('github', {})
     evidence.update(enabled=enabled, root_sha256=sha256(canonical(
         str(Path(root).resolve()) if root is not None else None)),
@@ -433,14 +456,14 @@ def observe_admission(host, root, config, *, repository_identity=None, previousl
             config_sha256=sha256(canonical(host.config)),
             limits_sha256=sha256(canonical(host.limits)),
             lint_enrollment_sha256=sha256(canonical(host.lint_enrollment))))
-    return enabled, AdmissionObservation(canonical(evidence), host, root, canonical(repository_identity))
+    return enabled, AdmissionObservation(canonical(evidence), host, root, canonical(repository_identity), reviewed_default)
 
 
 def require_observation(observation, host, root, config, *, repository_identity=None, previously_enabled=False):
     """Reobserve through the shared identity check before any retained use."""
     _require(type(observation) is AdmissionObservation, 'READ_REPLAY')
     enabled, current = observe_admission(host, root, config, repository_identity=repository_identity,
-        previously_enabled=previously_enabled)
+        previously_enabled=previously_enabled, reviewed_default=observation.reviewed_default)
     _require(observation.host is host, 'REGISTRATION_CHANGED')
     _require(current.evidence_json == observation.evidence_json, 'POLICY_CHANGED')
     return enabled

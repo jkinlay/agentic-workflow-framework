@@ -1266,7 +1266,8 @@ def integration_status(state, pr_number, gate_bundle, final_gate,
                        project_config_selector=None,
                        project_config_observer_registry=None,
                        build_producer_registry=None,
-                       now=None, accepted_policy_root=None, reference_reader=None):
+                       now=None, accepted_policy_root=None, reference_reader=None,
+                       standards_context=None):
     """Enforce front-only readiness using the existing gate and authorization contracts."""
     _pr(pr_number)
     now = now or now_text()
@@ -1326,6 +1327,7 @@ def integration_status(state, pr_number, gate_bundle, final_gate,
             evaluated_gate = evaluate(
                 config, definition(), deepcopy(gate_bundle), contracts, now,
                 posting_collector_registry=posting_collector_registry,
+                **({"standards_context": standards_context} if standards_context is not None else {}),
                 **({"accepted_policy_root": accepted_policy_root}
                    if accepted_policy_root is not None else {}))
         contracts.validate("final-gate", final_gate)

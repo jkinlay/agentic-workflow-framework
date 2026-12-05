@@ -41,12 +41,7 @@ def final_gate_standards_context(config, root, context=None):
     """Observe enrollment independently; caller context only supplies evidence."""
     from .coding_standards_host import (StandardsHost, observe_admission,
                                         require_observation)
-    enabled, observation = observe_admission(None, root, config)
-    if not enabled:
-        return context
-    if not _enrolled_standards(context):
-        raise ValidationError('CODING_STANDARDS_EVIDENCE_MISSING')
-    driver_ref = context.get('_admission_driver')
+    driver_ref = context.get('_admission_driver') if isinstance(context, dict) else None
     driver = driver_ref() if callable(driver_ref) else None
     host = None
     if type(driver) is StandardsHost:
@@ -54,6 +49,13 @@ def final_gate_standards_context(config, root, context=None):
     elif type(driver) is AdmissionDriver:
         host = (driver.config.get(driver.registration_key)
                 if driver.registration_key is not None else driver.host)
+    # The metadata observer retains the registered host's protected history;
+    # a claimed policy in a dormant consistency fixture cannot establish it.
+    enabled, observation = observe_admission(host, root, config, reviewed_default=True)
+    if not enabled:
+        return context
+    if not _enrolled_standards(context):
+        raise ValidationError('CODING_STANDARDS_EVIDENCE_MISSING')
     if type(host) is not StandardsHost:
         raise ValidationError('CODING_STANDARDS_HOST_UNAVAILABLE')
     # Evidence cannot select a different repository/root or an older accepted
@@ -64,7 +66,7 @@ def final_gate_standards_context(config, root, context=None):
         raise ValidationError('CODING_STANDARDS_POLICY_CHANGED')
 
     def revalidate():
-        require_observation(observation, None, root, config, previously_enabled=True)
+        require_observation(observation, host, root, config, previously_enabled=True)
         observe_admission(host, root, config, previously_enabled=True)
         require_current_admission(context)
 
@@ -215,7 +217,8 @@ def validate_batch_candidate(generation, candidate, config):
 
 def evaluate_batch_final_gate(config, workflow, bundle, contracts, now, *,
                               generation, observer_id, observer_registry,
-                              posting_collector_registry=None, repository=None):
+                              posting_collector_registry=None, repository=None,
+                              accepted_policy_root=None, standards_context=None):
     """Layer full-batch CI observation over the unchanged normal final gate.
 
     This library-only record introduces no schema, provider mutation or permit.
@@ -226,7 +229,8 @@ def evaluate_batch_final_gate(config, workflow, bundle, contracts, now, *,
     validate_batch_candidate(generation, bundle["candidate"], config)
     final_gate = require_current_admission(None, None, effect=lambda: evaluate(config, workflow, bundle, contracts, now,
                           posting_collector_registry=posting_collector_registry,
-                          repository=repository))
+                          repository=repository, accepted_policy_root=accepted_policy_root,
+                          standards_context=standards_context))
     _require(final_gate["conclusion"] == "READY_FOR_OWNER_AUTHORIZATION",
              "Batch requires a passing normal final gate")
     _require(all(check.get("tested_commit_sha") == bundle["candidate"]["head_sha"]
