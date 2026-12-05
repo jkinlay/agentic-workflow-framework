@@ -6,6 +6,8 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+
+from runtime_fixture_modes import set_runtime_fixture_modes
 from unittest.mock import patch
 
 import test_provision_runtime as provision_tests
@@ -94,6 +96,8 @@ class StaticComparisonTests(unittest.TestCase):
             for name in ('pyvenv.cfg', 'python.exe', 'RECORD', 'module.py'):
                 (old / name).write_bytes(b'original')
                 (stage / name).write_bytes(b'original')
+            for fixture in (old, stage):
+                set_runtime_fixture_modes(fixture)
             self.assertIsNone(compare_runtime(old, stage))
             for name in ('pyvenv.cfg', 'python.exe', 'RECORD', 'module.py', 'extra'):
                 with self.subTest(name=name):
@@ -109,6 +113,31 @@ class StaticComparisonTests(unittest.TestCase):
             (old / 'extra-directory').mkdir()
             self.assertIsNotNone(compare_runtime(old, stage))
 
+    @unittest.skipUnless(os.name == 'posix', 'POSIX hand-built writable runtime contract')
+    def test_hand_built_group_writable_runtime_refuses_before_byte_comparison(self):
+        import stat
+        from agentic.runtime_reuse import compare_runtime
+        from agentic.safeio import Tree
+        for mask in (0o002, 0o022):
+            with self.subTest(umask=oct(mask)), tempfile.TemporaryDirectory() as raw:
+                old, stage = Path(raw) / 'old', Path(raw) / 'stage'
+                previous = os.umask(mask)
+                try:
+                    for root in (old, stage):
+                        (root / 'bin').mkdir(parents=True)
+                        (root / 'bin/python').write_bytes(b'interpreter')
+                        (root / 'module.py').write_bytes(b'module')
+                        set_runtime_fixture_modes(root, executables=('bin/python',))
+                finally:
+                    os.umask(previous)
+                for root in (old, stage):
+                    self.assertEqual({'.': 0o755, 'bin': 0o755, 'bin/python': 0o755, 'module.py': 0o644},
+                        {relative: stat.S_IMODE((root / relative).stat().st_mode)
+                         for relative in ('.', 'bin', 'bin/python', 'module.py')})
+                self.assertIsNone(compare_runtime(old, stage))
+                (old / 'module.py').chmod(0o664)
+                with patch.object(Tree, 'read', side_effect=AssertionError('byte comparison before permission refusal')):
+                    self.assertIn('group- or world-writable', compare_runtime(old, stage))
     def test_link_and_junction_targets_are_never_read(self):
         from agentic.runtime_reuse import compare_runtime
         with tempfile.TemporaryDirectory() as raw:

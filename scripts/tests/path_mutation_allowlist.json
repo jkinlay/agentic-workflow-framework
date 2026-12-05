@@ -4276,6 +4276,6 @@
     "object": "read-only fresh runtime stage file",
     "created_by_us": true,
     "disposition": "NON-MUTATING",
-    "justification": "Opens a fresh stage file read-only with O_RDONLY, O_NOFOLLOW and O_NONBLOCK relative to its pinned parent descriptor; this open mutates nothing. The separate identity-checked fchmod removes only group/world write bits. Windows lacks the POSIX flags, so the guard cannot resolve this exact read-only expression."
+    "justification": "Opens only AWF's fresh stage file read-only with O_RDONLY, O_NOFOLLOW and O_NONBLOCK relative to its pinned parent descriptor; this open mutates nothing. The guard conservatively inventories this flag expression on Windows and POSIX. Separate identity-checked fchmod calls narrow group/world write bits under exclusive installer custody, never repairing an existing runtime."
   }
 ]

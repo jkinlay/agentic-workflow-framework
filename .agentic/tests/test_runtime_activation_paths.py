@@ -5,6 +5,8 @@ import shlex
 import shutil
 import tempfile
 import unittest
+
+from runtime_fixture_modes import set_runtime_fixture_modes
 from unittest.mock import patch
 
 import test_provision_runtime as provision_tests
@@ -40,6 +42,7 @@ def write_posix(root, version=13):
         (root / relative).write_bytes(('\n'.join(['# unchanged', *lines, '# tail']) + '\n').encode())
     (root / 'bin/python').write_bytes(b'ELF-independent-interpreter')
     (root / 'pyvenv.cfg').write_bytes(b'home = host\n')
+    set_runtime_fixture_modes(root, executables=('bin/python',))
 
 
 class PosixActivationTests(unittest.TestCase):
@@ -62,6 +65,7 @@ class PosixActivationTests(unittest.TestCase):
                                                       target_is_directory=True)
                         except (OSError, NotImplementedError):
                             self.skipTest('Cannot create symlinks')
+                    set_runtime_fixture_modes(root, executables=('bin/python',))
                 original = Tree._pin_absolute
                 linked_roots = {root for root, kind in ((final, left), (stage, right))
                                 if kind in ('link', 'other')}

@@ -6,6 +6,8 @@ import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
+
+from runtime_fixture_modes import set_runtime_fixture_modes
 import venv
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'lib'))
@@ -106,6 +108,7 @@ class ActivationTemplateTests(unittest.TestCase):
                     (root / 'bin').mkdir(parents=True)
                     for name in scripts:
                         (root / 'bin' / name).write_bytes(literal(version, name, root))
+                    set_runtime_fixture_modes(root)
                 self.assertIsNone(compare_runtime(final, stage))
                 for name in scripts:
                     path = final / 'bin' / name
