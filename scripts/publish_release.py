@@ -30,7 +30,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / ".agentic/lib"))
 sys.path.insert(0, str(ROOT / "scripts"))
 from agentic.child_process import child_env, isolated_git_env
-from agentic import ValidationError
+from agentic import ValidationError, publication
 from agentic import safeio
 from agentic.contracts import Contracts
 from agentic.safeio import relative_parts
@@ -38,6 +38,13 @@ import safe_materialize
 from release_modes import write_mode_manifest
 from release_self_test import ShardFailure
 RECORD_PREFIX = "AWF-RELEASE-RECORD: "
+# Reviewed, non-personal publication identity. This reserved .invalid address
+# is an attribution label, not a contact mailbox; changing it needs release review.
+RELEASE_TAGGER_NAME = "AWF Release"
+RELEASE_TAGGER_EMAIL = "release@awf.invalid"
+RELEASE_TAGGER = f"{RELEASE_TAGGER_NAME} <{RELEASE_TAGGER_EMAIL}>".encode("ascii")
+_TAG_EMAIL = re.compile(r"[A-Za-z0-9_.+-]{1,64}@[A-Za-z0-9.-]{1,253}\.[A-Za-z]{2,63}")
+_TAG_CREDENTIAL = re.compile(r"\bgh[pousr]_[A-Za-z0-9_]{36,255}\b")
 RAW_GIT_ARGUMENTS = ("--no-replace-objects", "-c", "core.useReplaceRefs=false")
 RELEASE_TAG = re.compile(r"^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$")
 GENERATORS = (
@@ -807,6 +814,29 @@ def hold_upload_assets(paths, recorded_hashes):
         yield
 
 
+def scan_tag_object(repository, commit, raw):
+    """Scan all stored bytes, including headers, without historical allowances."""
+    rejected = "TAG_OBJECT_SCAN_REJECTED: release tag object is unscannable or contains forbidden content"
+    if not isinstance(raw, bytes) or len(raw) > publication.MAX_TEXT_BYTES or b"\0" in raw:
+        raise ReleaseError(rejected)
+    try:
+        text = raw.decode("utf-8", "strict")
+        mapping, _digest, _path = publication.load_mapping(repository)
+        environment = publication._safe_env()
+        declarations, _digest = publication._head_project_declarations(
+            repository, publication._tree(repository, commit, environment), environment)
+        detectors, _allows = publication._detectors(mapping, declarations)
+        detectors.append(publication.Detector("release.credential", _TAG_CREDENTIAL))
+        findings = publication._scan_text(
+            text, commit=commit, path="release-tag-object", source="pr_body",
+            detectors=detectors, allows=(), force_blocking=True)
+        if findings or any(match.group() != RELEASE_TAGGER_EMAIL
+                           for match in _TAG_EMAIL.finditer(text)):
+            raise ReleaseError(rejected)
+    except (UnicodeError, ValidationError, OSError, ValueError):
+        raise ReleaseError(rejected) from None
+
+
 def checked_tag_object(repository, tag, commit, message):
     """Check stored bytes, returning the immutable object ID used by the push."""
     remedy = (f"Release tag object mismatch or unavailable; local tag remains at refs/tags/{tag}; "
@@ -822,6 +852,16 @@ def checked_tag_object(repository, tag, commit, message):
             or [line for line in lines if line.startswith(b"type ")] != [b"type commit"]
             or [line for line in lines if line.startswith(b"tag ")] != [b"tag " + tag.encode("ascii")]):
         raise ReleaseError(remedy)
+    # A closed four-line header prevents alternate/duplicate identity fields.
+    # Check the stored identity even though creation pins it: hooks, races and
+    # future creation paths must never turn repository-local identity into output.
+    tagger = re.escape(b"tagger " + RELEASE_TAGGER) + rb" [0-9]+ [+-](?:[01][0-9]|2[0-3])[0-5][0-9]"
+    if len(lines) != 4 or re.fullmatch(tagger, lines[3]) is None:
+        raise ReleaseError("TAGGER_IDENTITY_REJECTED: release tagger differs from the reviewed identity; " + remedy)
+    try:
+        scan_tag_object(repository, commit, raw)
+    except ReleaseError as exc:
+        raise ReleaseError(str(exc) + "; " + remedy) from None
     framed = b"tag " + str(len(raw)).encode("ascii") + b"\0" + raw
     return (hashlib.sha256(framed) if len(commit) == 64 else hashlib.sha1(framed)).hexdigest()
 
@@ -927,7 +967,10 @@ def publish(repository, commit, output_dir, windows_check, windows_check_sha256,
         with hold_upload_assets(upload_assets, record["assets"]):
             verify_publication_files(text_files, assets, upload_assets, record["assets"])
             git_run(repository, "-c", "tag.gpgSign=false", "tag", "-a", tag, commit,
-                    "--cleanup=verbatim", "-F", "-", text=False, input_data=contents["tag-message.txt"])
+                    "--cleanup=verbatim", "-F", "-", text=False, input_data=contents["tag-message.txt"],
+                    environment=isolated_git_env(extra={
+                        "GIT_COMMITTER_NAME": RELEASE_TAGGER_NAME,
+                        "GIT_COMMITTER_EMAIL": RELEASE_TAGGER_EMAIL}))
             object_id = checked_tag_object(repository, tag, commit, contents["tag-message.txt"])
             try:
                 verify_publication_files(text_files, assets, upload_assets, record["assets"])

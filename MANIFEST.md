@@ -918,7 +918,7 @@ The machine manifest excludes itself and this human-readable file to avoid recur
 | `scripts/prompt_templates/specification-critic.md` | `7021b2bea6bbe778a2efbd26e96c00f290bbe96a731267865e545f91a8572426` |
 | `scripts/prompt_templates/worker.md` | `6f4306e5fb1c7c75c272237c7b08da95a2f9f45e16f55b3741d4949a12465a37` |
 | `scripts/publish_catalog.py` | `08ac16f70f87960dc3a90f7532788d40eef28becb9283687c7591c8d50908dd9` |
-| `scripts/publish_release.py` | `1536f82082e2d6c218b8cd7070a29e867b8eddf70f68f86c9c1feda89bc59765` |
+| `scripts/publish_release.py` | `8e5e14e09fe508d861b4d4f7c8ec2de76b8ea3d58c375dab99b535921d0fd1ab` |
 | `scripts/qualify_upgrade.py` | `3bc8dfd1f1e582f3cc09338097360438c1dc64a64abe6335a7c4c9209761ce83` |
 | `scripts/release_hygiene.py` | `7ec0b1985008de272d82a3ee4da089a158d825679c659187887617c628d18877` |
 | `scripts/release_modes.py` | `826010f26b85c40e4e63668b872263e829daf63357ac6a2538ad2628b2921c50` |
@@ -939,6 +939,7 @@ The machine manifest excludes itself and this human-readable file to avoid recur
 | `scripts/tests/test_awf266_auxiliary.py` | `572a92fd402cf4be4bb8f0a379ef0f06dd30380c2524bb4d5ecabcceeafbf205` |
 | `scripts/tests/test_awf266_round1.py` | `0dd1bb7351efbb5ee933b15474d176370cad967b11a883395f9326814733bfa8` |
 | `scripts/tests/test_awf275_git_guard.py` | `994113784978377607056a52fa5ada7eab3c93a3d3a3533ee786849d12f01953` |
+| `scripts/tests/test_awf291_release_tagger.py` | `96a2e00124e9c048bb3f5aa0340a576d7a72c974191ff1be1fa168855a963740` |
 | `scripts/tests/test_awf307_jira_configuration_defaults.py` | `7150492e1e6ede1bfb710dcb362fd19b8e288bae4fd2b50a9d95c2e7f03cf1cd` |
 | `scripts/tests/test_awf307_shared_owner_source_forms.py` | `422e110cdf21c8cb40c1d61b37a25fa9c7242eb74d512e03a75c42c88df2904d` |
 | `scripts/tests/test_awf312_link_checks.py` | `e39f3c31853e22697fe3768899ebaa8c3312a913a553eb581f8f630c94c8ab1d` |
@@ -972,7 +973,7 @@ The machine manifest excludes itself and this human-readable file to avoid recur
 | `scripts/tests/test_pre_push_gate_portable.py` | `26b165c8be6b9e8f403744d87935c6b3cd96755e8e59e9205009f3a58902b553` |
 | `scripts/tests/test_publication_release_history.py` | `135abf25ed55db67370ac0734159b6635c8333cafcef4b26919a77dd69ccb79a` |
 | `scripts/tests/test_publish_catalog.py` | `8819957e524f852093bd483db2f92098e371b9ff0281bfefc764c8e3b06a1492` |
-| `scripts/tests/test_publish_release.py` | `53e65843e9c38a319d841a498d9541016ddb5fd16e2e7788154edc8d6bb0fc6c` |
+| `scripts/tests/test_publish_release.py` | `c6476efc480e05581af7dd1a963c834980c9c86a73014f7407b35fb5233c5d75` |
 | `scripts/tests/test_qualify_upgrade.py` | `8c2c284a84ad7029a99f35fa2540267fe209eaed89dcbca2217cf8f3a53d6384` |
 | `scripts/tests/test_qualify_upgrade_r1.py` | `bae57f2874ef72d39848505eaf5d3e4268ac3ad5de61f85787976c090710e014` |
 | `scripts/tests/test_qualify_upgrade_r2.py` | `f1b154531349b270b89669a9af301b4985acdcbfe4f2e8730038b550867b0972` |

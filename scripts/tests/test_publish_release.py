@@ -1237,10 +1237,10 @@ class QualifiedTagReadbackTests(unittest.TestCase):
                 b"committer Synthetic <test@example.invalid> 1234567890 +0000\n\nfixture\n")).strip().decode()
             message = b"synthetic release message\n"
             objects = []
-            for tagger in (b"Synthetic", b"Mallory"):
+            for tagger in (b"AWF Release <release@awf.invalid>", b"Mallory <test@example.invalid>"):
                 objects.append(git_bytes("mktag", data=(
                     b"object " + commit.encode() + b"\ntype commit\ntag v9.9.9\ntagger "
-                    + tagger + b" <test@example.invalid> 1234567890 +0000\n\n" + message)).strip().decode())
+                    + tagger + b" 1234567890 +0000\n\n" + message)).strip().decode())
             own, shadow = objects
             git_bytes("update-ref", "refs/tags/v9.9.9", own)
             git_bytes("update-ref", "refs/v9.9.9", shadow)
@@ -1289,6 +1289,16 @@ class PublicationBoundaryTests(unittest.TestCase):
         self.download_edit = lambda paths: None
         self.original_push = publisher.push_release_tag
         self.scan_edit = lambda report, path: None
+        # The fake repository has empty history and the same deny mapping for
+        # provider-file scans and the complete stored-tag scan.
+        mapping = {"version": 1, "aliases": {}, "deny_literals": ["AWF278_" + "DENIED"]}
+        for name, replacement in (
+            ("_tree", lambda *a: {}),
+            ("load_mapping", lambda *a: (mapping, None, None)),
+        ):
+            patcher = patch.object(publication, name, replacement)
+            patcher.start()
+            self.addCleanup(patcher.stop)
         self.windows = self.root / "windows.json"
         self.windows.write_text(json.dumps({
             "format": "awf-clean-windows-portable-check-1", "status": "PASS", "version": "1.9.6",
@@ -1327,7 +1337,7 @@ class PublicationBoundaryTests(unittest.TestCase):
         if args[:2] == ("cat-file", "tag"):
             return SimpleNamespace(stdout=self.tag_object_edit(
                 b"object " + self.commit.encode() + b"\ntype commit\ntag v1.9.6\n"
-                b"tagger Synthetic <test@example.invalid> 1234567890 +0000\n\n" + self.tag_bytes))
+                b"tagger AWF Release <release@awf.invalid> 1234567890 +0000\n\n" + self.tag_bytes))
         self.assertIn("tag", args)
         self.events.append("local-tag")
         self.before_tag_read()
