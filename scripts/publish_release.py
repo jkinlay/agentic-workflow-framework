@@ -603,10 +603,20 @@ def default_validations(source, output, env):
     # Installation/setup keep their existing fixture budgets; each self-test
     # child gets the same 3600 seconds as a source child, never a whole-suite cap.
     installed_report = output / "installed-self-test.json"
-    with tempfile.TemporaryDirectory(prefix="awf-release-installed-") as raw:
-        project = Path(raw) / 'project'
-        interpreter = prepare_project(source, project, run=subprocess.run, env=child_env(env))
-        assert_unborn_head(project, run=subprocess.run, env=child_env(env))
+    with contextlib.ExitStack() as fixture:
+        fixture_step = "temporary directory"
+        try:
+            raw = fixture.enter_context(tempfile.TemporaryDirectory(prefix="awf-release-installed-"))
+            project = Path(raw) / 'project'
+            fixture_step = "prepare_project"
+            interpreter = prepare_project(source, project, run=subprocess.run, env=child_env(env))
+            fixture_step = "assert_unborn_head"
+            assert_unborn_head(project, run=subprocess.run, env=child_env(env))
+        except (subprocess.SubprocessError, AssertionError, OSError, ValueError, KeyError):
+            # Fixture diagnostics can contain command output and private paths.
+            # Keep the step, but never interpolate the underlying exception.
+            raise ReleaseError(
+                f"Installed self-test fixture preparation failed at {fixture_step}; details redacted.") from None
         installed = run_self_test(source, installed_report, timeout=3600, env=env,
                                   installed_root=project, interpreter=interpreter)
     coverage = reconcile_installed_acceptance(aggregate, installed)
