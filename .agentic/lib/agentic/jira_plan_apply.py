@@ -281,13 +281,18 @@ def apply_plan(plan, verified_approval, ports, config, now):
             _APPLY_CAPABILITIES.pop(capability, None)
         if not isinstance(exc, (KeyError, TypeError, ValueError, AttributeError, OverflowError)):
             raise
-        # Native parsing exceptions can quote arbitrary provider values. Keep
-        # only a static reason; governed validation messages use the same
-        # retention redactor as records and reports.
-        reason = 'Plan apply admission refused'
-        if isinstance(exc, ValidationError):
-            jira = config.get('jira') if isinstance(config, dict) else None
-            reason += ': ' + safe_retained(str(exc), jira if isinstance(jira, dict) else {})
+        # Every refusal class has fixed public details. Even validation
+        # exceptions can contain provider values; never retain their text.
+        refusals = (
+            (ValidationError, 'validation failed'),
+            (KeyError, 'required input missing'),
+            (TypeError, 'input type invalid'),
+            (ValueError, 'input value invalid'),
+            (AttributeError, 'input shape invalid'),
+            (OverflowError, 'input numeric range invalid'),
+        )
+        detail = next(message for kind, message in refusals if isinstance(exc, kind))
+        reason = 'Plan apply admission refused: ' + detail
         raise ValidationError(render_bounded_diagnostic(
             reason, code='PLAN_APPLY_ADMISSION_REFUSED')) from None
 

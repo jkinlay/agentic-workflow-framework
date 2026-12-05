@@ -128,12 +128,19 @@ def value_sha256(value):
 def safe_retained(value, jira):
     """Apply the existing diagnostic redactors at every retention boundary.
 
-    Preserve safe approved multiline text. Unsafe strings and keys become digests of
-    their entire original value, rather than partially disclosing diagnostics.
+    Drop credential fields recursively, including their entire values. Preserve
+    safe approved multiline text. Other unsafe strings and keys become digests
+    of their entire original value, rather than partially disclosing diagnostics.
     """
     if isinstance(value, dict):
         result = {}
         for name, item in value.items():
+            normalized = re.sub(r'[^a-z0-9]', '', name.casefold()) if isinstance(name, str) else ''
+            if normalized in ('auth', 'pwd') or any(part in normalized for part in (
+                    'token', 'password', 'passwd', 'authorization', 'cookie',
+                    'apikey', 'secret', 'bearer', 'credential', 'passphrase',
+                    'privatekey', 'accesskey', 'sessionkey')):
+                continue
             retained_name = safe_retained(name, jira) if isinstance(name, str) else name
             require(retained_name not in result, 'Retained diagnostic key collision')
             result[retained_name] = safe_retained(item, jira)
