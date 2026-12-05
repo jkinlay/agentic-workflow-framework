@@ -43,24 +43,24 @@ GIT_REPOSITORY = text(pattern=r"^(?!\.+/)(?![^/]+/\.+$)[A-Za-z0-9_.-]+/[A-Za-z0-
 
 def reference_schemas():
     """Closed, portable references; target contents are never embedded."""
-    atom = text(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")
-    digest = text(pattern=r"^[0-9a-f]{64}$")
-    git_sha = text(pattern=r"^[0-9a-f]{40}$")
+    atom = text(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}\Z")
+    digest = text(pattern=r"^[0-9a-f]{64}\Z")
+    git_sha = text(pattern=r"^[0-9a-f]{40}\Z")
     # Closed artifact forms: DNS HTTPS paths, AWF evidence IDs and SHA-256 URNs.
     # Components exclude colons/equality, escapes and dot-only path segments.
     label = r"[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?"
     component = r"[A-Za-z0-9_-][A-Za-z0-9_.-]*"
     evidence_uri = (rf"^(?:https://{label}(?:\.{label})+(?::[0-9]+)?/"
                     rf"{component}(?:/{component})*|urn:awf:evidence:{component}|"
-                    r"urn:sha256:[0-9a-f]{64})$")
+                    r"urn:sha256:[0-9a-f]{64})\Z")
     native = {
-        "jira": obj({"namespace": atom, "key": text(pattern=r"^[A-Z][A-Z0-9_]*-[1-9][0-9]*$")}),
+        "jira": obj({"namespace": atom, "key": text(pattern=r"^[A-Z][A-Z0-9_]*-[1-9][0-9]*\Z")}),
         "document": obj({"namespace": atom, "id": atom}),
-        "git": obj({"repository": GIT_REPOSITORY}),
+        "git": obj({"repository": text(pattern=r"^(?!\.+/)(?![^/]+/\.+\Z)[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+\Z")}),
         "evidence": obj({"uri": text(pattern=evidence_uri)}),
-        "awf_state": obj({"path": text(pattern=r"^records/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+\.json$")}),
+        "awf_state": obj({"path": text(pattern=r"^records/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+\.json\Z")}),
     }
-    provisional = obj({"provisional_id": text(pattern=r"^urn:awf:provisional:[A-Za-z0-9_-]+$")})
+    provisional = obj({"provisional_id": text(pattern=r"^urn:awf:provisional:[A-Za-z0-9_-]+\Z")})
     revisions = {
         "jira": obj({"id": atom, "field_set": arr(enum("objective", "acceptance_criteria", "accountable_owner", "dependencies", "status"), 1, uniqueItems=True)}),
         "document": obj({"version": integer(1)}),

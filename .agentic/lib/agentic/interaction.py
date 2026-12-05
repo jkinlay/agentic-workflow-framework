@@ -315,6 +315,8 @@ def gate_handoff(gate, request, config, contracts, now, *, reference_reader=None
     from .authorization import render_request
     from .lifecycle import definition
     from .policy import validate_config
+    from .references import snapshot
+    gate, request = snapshot([gate, request])
     reject_git_sha_candidate_ids(gate)
     reject_git_sha_candidate_ids(request)
     contracts.validate('final-gate',gate)

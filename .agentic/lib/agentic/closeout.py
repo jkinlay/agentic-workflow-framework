@@ -180,10 +180,12 @@ def validate_relationship(record, repository):
 
 def validate_closeout(record, repository, contracts=None, *, reference_reader=None):
     """Resolve commit -> tree -> path/blob -> content digest; fail closed on any gap."""
+    from .references import snapshot
+    record = snapshot(record)
     if contracts is not None:
         contracts.validate("closeout-record", record)
     from .references import require_record_references
-    require_record_references("closeout-record", record, reference_reader)
+    record = require_record_references("closeout-record", record, reference_reader)
     repository = Path(repository)
     report = {"record_id": record["record_id"], "pr_number": record["pr_number"], "checked": [], "working_tree_read": False}
     for field in ("reviewed_head_sha", "base_sha", "merge_commit_sha"):
@@ -227,7 +229,7 @@ def validate_closeout(record, repository, contracts=None, *, reference_reader=No
 def render_markdown(record, *, reference_reader=None):
     """Derived rendering for humans; never parsed back."""
     from .references import citation_lines, require_record_references
-    require_record_references("closeout-record", record, reference_reader)
+    record = require_record_references("closeout-record", record, reference_reader)
     lines = [f"# Closeout PR #{record['pr_number']}", "",
              f"Reviewed head: `{record['reviewed_head_sha']}`", f"Base: `{record['base_sha']}`",
              f"Merge commit: `{record['merge_commit_sha']}` (tree `{record['merge_tree_sha']}`)", "",
@@ -519,6 +521,8 @@ def require_jira_reconciliation_before_counts(
     re-observed through a registered producer for the exact closeout binding;
     disabled Jira needs no synthetic transition record.
     """
+    from .references import snapshot
+    closeout_record = snapshot(closeout_record)
     if isinstance(closeout_record, dict) and ('batch_id' in closeout_record or 'constituents' in closeout_record):
         raise ValidationError('batch progress cannot authorize counts; independent constituent reconciliation remains required')
     ordinary_closeout_guard(closeout_record)
@@ -539,7 +543,7 @@ def require_jira_reconciliation_before_counts(
     _refuse_hidden_opt_out(project_config, repository)
     contracts.validate("closeout-record", closeout_record)
     from .references import require_record_references
-    require_record_references("closeout-record", closeout_record, reference_reader)
+    closeout_record = require_record_references("closeout-record", closeout_record, reference_reader)
     if (not isinstance(closeout_selector, dict) or
             set(closeout_selector) != {"producer_id"} or
             closeout_selector["producer_id"] != closeout_record["producer_id"]):
