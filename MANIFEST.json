@@ -218,7 +218,7 @@
     ".agentic/lib/agentic/runtime_commands.py": "45cb03cf7f2348e266cef0d7d74f5e8d9fb81a429bd49da48f45e9227d8d5e9e",
     ".agentic/lib/agentic/runtime_provision.py": "bb13c4dc3a47556cf26da8f763ca983d6ce5ea951c899472080bbfd287ccf3a8",
     ".agentic/lib/agentic/runtime_tags.py": "f8119f049548c026ea11718a17bf75779ee416905a3732628ee07ee40fc6d1ed",
-    ".agentic/lib/agentic/safeio.py": "acec2921ed152f499118f05af32c3253415edf5af62282ff8c8cc2698b37b4aa",
+    ".agentic/lib/agentic/safeio.py": "5c5f4ba477ce21ecb5b87b8175b79058344a882cdd87224ecb6d41d24b596a1e",
     ".agentic/lib/agentic/self_test_shards.py": "87c3976c4ff0619a169960dc600ae3de2c7ad2c3d48cef527afba88e6b51bd3b",
     ".agentic/lib/agentic/shared_owner_policy.py": "836edfd5c4f0f2adf2fa013fcc4b54a041a1b5be547a74f077450b495776a417",
     ".agentic/lib/agentic/specification_checks.py": "9487fe3bfb3162214e66e4e264d29a84edf38587cd127407e9a93b78b310215d",
