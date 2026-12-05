@@ -231,7 +231,8 @@ def load_config(path, runtime_root, *, require_qualification=True):
     optional = {'github_host', 'evidence_paths', 'max_cap_extensions', 'governed_source_paths', 'risk_tier',
                 'first_draft',
                 'reasoning_effort', 'approved_model_effort_pairs', 'codex_config_overrides',
-                'trusted_owner_ids', 'provenance', 'budget_ledger_path', 'budget_stream'}
+                'trusted_owner_ids', 'provenance', 'budget_ledger_path', 'budget_stream',
+                'review_ci_context_path', 'review_ci_context_sha256'}
     if 'budget_stream' in config:
         require(config['budget_stream'] in tuple('ABCDEFGHIJKL'), 'budget_stream must be an observed stream A through L')
     if 'budget_ledger_path' in config:
@@ -320,6 +321,8 @@ def load_config(path, runtime_root, *, require_qualification=True):
         roots.append(Path(config[key]).resolve(strict=True))
     require(all(not a.is_relative_to(b) and not b.is_relative_to(a) for i,a in enumerate(roots) for b in roots[i+1:]), 'Runtime, state and two checkouts must be physically separate directories')
     require(is_within(path, roots[1]), 'Host configuration must be in the external state directory')
+    if {'review_ci_context_path', 'review_ci_context_sha256'} & config.keys():
+        _review_ci_context_bytes(config, roots[1])
     contract = Path(config['contract_path']).resolve(strict=True)
     require(is_within(contract, roots[1]) and sha256(contract.read_bytes()) == config['contract_sha256'], 'Contract must be pinned in external state')
     review_qualification.validate_config_qualification(
@@ -375,6 +378,22 @@ class _HostCommandFailure(ValidationError):
     def __init__(self, message, *, failure_kind):
         super().__init__(message)
         self.failure_kind = failure_kind
+
+
+def _review_ci_context_bytes(config, state):
+    """Read pinned final-gate input from host state, never a candidate checkout."""
+    path = config.get('review_ci_context_path')
+    digest = config.get('review_ci_context_sha256')
+    require(isinstance(path, str) and Path(path).is_absolute()
+            and isinstance(digest, str) and re.fullmatch('[0-9a-f]{64}', digest),
+            'CI_CONTEXT_UNAVAILABLE: configure review_ci_context_path and review_ci_context_sha256 '
+            'for retained final-gate CI evidence in external host state')
+    relative = relative_within(Path(path), Path(state))
+    require(relative is not None, 'CI context must be in external host state')
+    with Tree(state) as tree:
+        raw = tree.read(relative.as_posix(), maximum=8 * 1024 * 1024)
+    require(sha256(raw) == digest, 'CI context differs from its reviewed byte pin')
+    return raw
 
 
 class HostDriver:
@@ -2131,6 +2150,9 @@ class HostDriver:
     @_terminal_agent_call
     def review(self, candidate, findings, run_id, files):
         self._controller_run_id(run_id)
+        from ..ci_review import admit
+        context = self.observe_review_ci(candidate)
+        admit(context, head_sha=candidate['head'])
         observation = self._ordinary_provenance_observation()
         require(observation.get('head') == candidate['head']
                 and observation.get('base') == candidate['base']
@@ -2259,12 +2281,83 @@ class HostDriver:
         self.git(self.worker,'push','origin',new_head+':refs/heads/'+candidate['head_ref'])
         return {**candidate,'head':new_head}
 
+    def observe_review_ci(self, candidate):
+        """Recheck retained final-gate CI through bounded read-only provider calls.
+
+        Count parity and producer attestations come from the same pinned context
+        consumed by the final gate. Live IDs, attempts, conclusions and the Git
+        tuple must still match; legacy PASS strings never supply this evidence.
+        The loop calls this before its state writes and run accounting.
+        """
+        from ..canonical import now_text, load_yaml
+        from ..ci_review import status
+        try:
+            raw = _review_ci_context_bytes(self.c, self.state)
+            context = loads(raw.decode('utf-8'))
+            with Tree(self.root) as tree:
+                governance = load_yaml(tree.read('.agentic/PROJECT_CONFIG.yaml', maximum=1024 * 1024))
+            require(context['config'] == governance, 'CI context policy differs from installed governance')
+            context['now'] = now_text()
+            context['repository'] = str(self.critic)
+            status(context)
+            observed = context['bundle']['candidate']
+            require((observed['repository_id'], observed['repository'], observed['pr_number'],
+                     observed['head_sha'], observed['target_base_sha'], observed['target_base_branch'])
+                    == (self.c['repository_id'], self.c['repository'], candidate['pr'],
+                        candidate['head'], candidate['base'], candidate['base_ref']),
+                    'CI context belongs to another canonical review candidate')
+            required = governance['validation']['required_ci_checks']
+            require(len(required) == len(self.c['required_checks']) and
+                    {(item['name'], item['app_id'], item['workflow_path']) for item in required}
+                    == {(item['name'], item['app_id'], item['workflow_path'])
+                        for item in self.c['required_checks']}, 'CI host checks differ from reviewed required checks')
+            require(self.snapshot() == candidate, 'CI candidate moved before observation')
+            budget = HOST_PROVIDER_RUNNER_POLICY.make_budget('provider-review-ci-observation')
+            _, checks = self._observe_ci_checks(candidate, operation_budget=budget)
+            retained = {item['name']: item for item in context['bundle']['ci']['checks']}
+            require(len(checks) == len(required), 'CI required check is missing')
+            for name, (check, run) in checks.items():
+                item = retained[name]
+                conclusion = (check['conclusion'] if check['status'] == 'completed' else
+                              'queued' if check['status'] == 'queued' else 'pending')
+                require((item['check_id'], item['attempt'], item['conclusion'])
+                        == (str(check['id']), run['run_attempt'], conclusion),
+                        'CI live check identity, attempt or conclusion differs from retained evidence')
+                policy_check = next(entry for entry in required if entry['name'] == name)
+                require(('workflow_blob_sha' in policy_check
+                         or item['workflow_sha'] == policy_check['workflow_sha'])
+                        and item['event'] == run['event'],
+                        'CI workflow pin or live event differs from retained evidence')
+                if check['status'] == 'completed':
+                    require(item['completed_at'] == check['completed_at'], 'CI completion time differs')
+            pr = self._provider_read(f'pulls/{candidate["pr"]}', operation_budget=budget)
+            require(observed['tested_merge_sha'] is not None
+                    and pr['merge_commit_sha'] == observed['tested_merge_sha'],
+                    'CI synthetic merge differs from current PR')
+            head = self._provider_read(f'git/commits/{candidate["head"]}', operation_budget=budget)
+            merge = self._provider_read(f'git/commits/{observed["tested_merge_sha"]}', operation_budget=budget)
+            require(head['tree']['sha'] == observed['head_tree_sha']
+                    and merge['tree']['sha'] == observed['integration_tree_sha']
+                    and [parent['sha'] for parent in merge['parents']]
+                    == [candidate['base'], candidate['head']], 'CI head/tree/base binding differs')
+            require(self.snapshot() == candidate, 'CI candidate moved during observation')
+            require(_review_ci_context_bytes(self.c, self.state) == raw,
+                    'CI context changed during provider observation')
+            return context
+        except (OSError, UnicodeError, KeyError, TypeError, ValueError) as exc:
+            raise ValidationError(f'CI observation refused: {exc}') from exc
+
     def ci(self, candidate):
-        result = self.api(f'commits/{candidate["head"]}/check-runs?per_page=100&filter=latest')
+        return self._observe_ci_checks(candidate)[0]
+
+    def _observe_ci_checks(self, candidate, *, operation_budget=None):
+        result = self._provider_read(f'commits/{candidate["head"]}/check-runs?per_page=100&filter=latest',
+                                     operation_budget=operation_budget)
         require(isinstance(result, dict) and type(result.get('total_count')) is int
             and isinstance(result.get('check_runs'), list), 'Malformed GitHub check-runs response: expected total_count and check_runs')
         require(0 <= result['total_count'] <= 100 and result['total_count'] == len(result['check_runs']), 'CI result truncated; operator must narrow provider or extend collector')
-        pending = False
+        pending = failed = False
+        observed = {}
         for required in self.c['required_checks']:
             matches = []
             for check in result['check_runs']:
@@ -2283,17 +2376,18 @@ class HostDriver:
             check = matches[0]
             url = re.fullmatch(r'https://github.com/'+re.escape(self.c['repository'])+r'/actions/runs/(\d+)(?:/job/\d+)?', check['details_url'] or '')
             require(url is not None, 'Required check lacks a pinned GitHub Actions run')
-            run = self.api(f'actions/runs/{url[1]}')
+            run = self._provider_read(f'actions/runs/{url[1]}', operation_budget=operation_budget)
             require(run['head_sha'] == candidate['head'] and run['path'] == required['workflow_path'] and run['repository']['id'] == self.c['repository_id'] and run['event'] in {'push','pull_request'}, 'CI run provenance mismatch')
             content = self.git(self.critic, 'show', candidate['head']+':'+required['workflow_path'],
                                strip=False, binary=True)
             require(sha256(content) == required['workflow_sha256'],
                     'CI workflow content changed from approved pin')
+            observed[required['name']] = (check, run)
             if check['status'] != 'completed':
                 pending = True
             elif check['conclusion'] != 'success':
-                return 'FAIL'
-        return 'WAIT' if pending else 'PASS'
+                failed = True
+        return ('FAIL' if failed else 'WAIT' if pending else 'PASS'), observed
 
 
 def manifest_reproducer_sha256():

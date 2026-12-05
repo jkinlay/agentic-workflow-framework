@@ -266,7 +266,8 @@ def transition(state, event, facts=None, resume_state=None, *, budgeting=None, r
         from .ci_review import admit
         if not isinstance(facts.get("head_sha"), str):
             raise ValidationError("CI admission requires the observed current head")
-        admit(facts.get("ci_context"), head_sha=facts["head_sha"])
+        admit(facts.get("ci_context"), head_sha=facts["head_sha"],
+              candidate=facts.get("candidate"), candidate_binding=facts.get("candidate_binding"))
     if event == "CAP_EXTEND_ONE_CYCLE" and facts.get("risk_tier") != 2:
         raise ValidationError("CAP_EXTEND_ONE_CYCLE is a Tier 2-only transition; Tier 3 is hard-capped at three rounds")
     if state == "FINAL_REVIEW" and event == "FINAL_GATE_PASSED":
@@ -352,7 +353,11 @@ def review_round_transition(tier, round_number, *, verdict="PENDING", open_findi
                             ci_context=None):
     """Lifecycle-facing review policy API with provider-authenticated authority."""
     from .ci_review import admit
-    admit(ci_context, head_sha=(expected_candidate_binding or {}).get("head_sha"))
+    admit(ci_context, candidate_binding=expected_candidate_binding)
+    current_candidate = ci_context['bundle']['candidate']
+    if ((repository_id is not None and repository_id != current_candidate['repository_id'])
+            or (pr_number is not None and pr_number != current_candidate['pr_number'])):
+        raise ValidationError("CI admission refused: review repository or PR differs")
     if config is not None and ci_context['config'] != config:
         raise ValidationError("CI admission refused: review policy differs")
     if previous_diff_sha is not None and current_diff_sha is not None:
@@ -372,6 +377,9 @@ def review_round_transition(tier, round_number, *, verdict="PENDING", open_findi
         try:
             cap_config = owner_cap_context["config"]
             cap_candidate = owner_cap_context["candidate"]
+            admit(ci_context, candidate=cap_candidate)
+            if cap_config != ci_context['config']:
+                raise ValidationError("CI admission refused: cap policy differs")
             context_binding = owner_cap_context["binding"]
             assignment_record = owner_cap_context["assignment_record"]
             if (cap_candidate["head_sha"] != owner_cap_context["head_sha"]
@@ -445,6 +453,9 @@ def review_round_transition(tier, round_number, *, verdict="PENDING", open_findi
             raise ValidationError("Lifecycle requires an authenticated over-cap approval context")
         approval_config = overcap_approval_context["config"]
         candidate = overcap_approval_context["candidate"]
+        admit(ci_context, candidate=candidate)
+        if approval_config != ci_context['config']:
+            raise ValidationError("CI admission refused: over-cap policy differs")
         runs = overcap_approval_context["runs"]
         collectors = overcap_approval_context["trusted_posting_collectors"]
         if (not isinstance(approval_config, dict) or not isinstance(candidate, dict)

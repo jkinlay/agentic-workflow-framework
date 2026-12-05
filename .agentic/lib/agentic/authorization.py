@@ -252,7 +252,7 @@ def verify_batch_authorization(request, source_id, generation, candidate, config
 
 def batch_mark_ready(request, source_id, generation, candidate, config, *,
                      observer_id, observer_registry, now, log_record, mark_ready,
-                     accepted_policy_root=None):
+                     accepted_policy_root=None, ci_context=None):
     """Log observed approval before a host's conditional exact-head ready call.
 
     The host must durably log the record and enforce the supplied candidate as
@@ -262,12 +262,19 @@ def batch_mark_ready(request, source_id, generation, candidate, config, *,
     from .merge_train import _require, _registered_observation
     _require(callable(log_record) and callable(mark_ready),
              "Batch ready requires host logging and conditional mutation adapters")
+    from .ci_review import admit
+    frozen_candidate, frozen_config = copy.deepcopy(candidate), copy.deepcopy(config)
+    def require_ci():
+        admit(ci_context, candidate=frozen_candidate)
+        _require(ci_context['config'] == frozen_config == config and candidate == frozen_candidate,
+                 "CI admission refused: batch candidate or policy changed")
     try:
         _require(isinstance(request, dict) and request.get("action") == "MARK_READY",
                  "Batch ready requires a separate MARK_READY approval")
         record = verify_batch_authorization(
             request, source_id, generation, candidate, config, observer_id=observer_id,
             observer_registry=observer_registry, now=now, accepted_policy_root=accepted_policy_root)
+        require_ci()
     except ValidationError as exc:
         record = {"format": "awf-batch-ready-refusal-1", "decision": "REFUSED",
                   "reason": str(exc), "draft": True, "execution_authority": False}
@@ -278,6 +285,7 @@ def batch_mark_ready(request, source_id, generation, candidate, config, *,
     policy = _authorization_owner_policy(config, accepted_policy_root)
     _retained_authorization_policy(request, policy, config["github"]["expected_actor_id"])
     _retained_authorization_policy(record, policy, record["actor_id"])
+    require_ci()
     preconditions = {
         "candidate": copy.deepcopy(candidate), "generation_id": generation["generation_id"],
         "authorization_sha256": fingerprint("batch_authorization", record),
@@ -290,6 +298,7 @@ def batch_mark_ready(request, source_id, generation, candidate, config, *,
         max_age_seconds=config["validation"]["max_evidence_age_seconds"])
     _require(result == {"candidate": candidate, "draft": False},
              "Batch mark-ready outcome is unknown or differs from the exact candidate; reconcile without replay")
+    require_ci()
     return dict(record, status="READY_FOR_CRITIC", draft=False, ready_observation=receipt)
 
 

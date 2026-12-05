@@ -68,8 +68,15 @@ def status(context):
         raise ValidationError(f'CI admission refused: {exc}') from exc
 
 
-def admit(context, *, head_sha=None):
+def admit(context, *, head_sha=None, candidate=None, candidate_binding=None):
     result = status(context)
+    from .canonical import candidate_id
+    from .lifecycle import definition
+    if candidate is not None and result['candidate_id'] != candidate_id(candidate):
+        raise ValidationError('CI admission refused: observation is for another canonical candidate')
+    if candidate_binding is not None and candidate_binding != expected_binding(
+            context['config'], definition(), context['bundle']):
+        raise ValidationError('CI admission refused: canonical candidate binding differs')
     if head_sha is not None and result['head_sha'] != head_sha:
         raise ValidationError('CI admission refused: observation is for another head')
     if result['status'] != 'PASS':
