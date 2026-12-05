@@ -276,9 +276,24 @@ class Launcher {
             repository_id=12, pr_number=7, head_sha=self.head,
             target_base_sha=accepted, merge_base_sha=accepted,
             head_tree_sha=ci_tree, integration_tree_sha=ci_tree, tested_merge_sha=ci_merge))
+        self.pin_review_ci(context)
+        pin_synthetic_qualification(self.config, self.state, self.head)
+        self.config_path = self.state / 'host.json'
+        self.config_path.write_text(json.dumps(self.config), encoding='utf-8')
+        self.calls = self.base / 'process-calls.jsonl'
+        self.fixture_path = self.base / 'fixture.json'
+        self.fixture_config = {'real_git': self.real_git, 'remote': str(self.remote), 'calls': str(self.calls),
+                               'review_ci_context_path': self.config['review_ci_context_path']}
+        self.fixture_path.write_text(json.dumps(self.fixture_config), encoding='utf-8')
+        self.env = dict(os.environ, AWF_FIXTURE_CONFIG=str(self.fixture_path), PYTHONDONTWRITEBYTECODE='1')
+        for name in ['GH_TOKEN', 'GITHUB_TOKEN', 'ANTHROPIC_API_KEY', 'OPENAI_API_KEY', 'CODEX_API_KEY']:
+            self.env[name] = 'synthetic-not-a-secret'
+        self.env.update(GIT_CONFIG_COUNT='1', GIT_CONFIG_KEY_0='core.fsmonitor', GIT_CONFIG_VALUE_0='synthetic-invalid-program')
+
+    def pin_review_ci(self, context):
         context['repository'] = str(self.critic)
         for check in context['bundle']['ci']['checks']:
-            check.update(name='test', app_id=1, workflow_path='.github/workflows/ci.yml')
+            check.update(name='test', app_id=1, workflow_path='.github/workflows/ci.yml', check_id='1')
         observed_at = now_text()
         elapsed = timestamp(observed_at) - timestamp(context['now'])
         def rebase_times(value):
@@ -301,17 +316,24 @@ class Launcher {
         ci_path.write_bytes(ci_raw)
         self.config.update(review_ci_context_path=str(ci_path),
                            review_ci_context_sha256=sha256(ci_raw))
-        pin_synthetic_qualification(self.config, self.state, self.head)
-        self.config_path = self.state / 'host.json'
+
+    def refresh_review_ci(self):
+        context = json.loads(Path(self.config['review_ci_context_path']).read_text(encoding='utf-8'))
+        head = self.command('--git-dir', str(self.remote), 'rev-parse', 'codex/test').strip()
+        if head == context['bundle']['candidate']['head_sha']:
+            return
+        base = self.command('--git-dir', str(self.remote), 'rev-parse', 'main').strip()
+        tree = self.command('-C', str(self.worker), 'rev-parse', head + '^{tree}').strip()
+        merge = self.command('-C', str(self.worker), 'commit-tree', tree,
+                             '-p', base, '-p', head, '-m', 'Synthetic CI merge').strip()
+        self.command('-C', str(self.critic), 'fetch', '--no-tags', str(self.worker), merge)
+        self.command('--git-dir', str(self.remote), 'fetch', '--no-tags', str(self.worker), merge)
+        candidate = dict(context['bundle']['candidate'], head_sha=head,
+                         target_base_sha=base, merge_base_sha=base,
+                         head_tree_sha=tree, integration_tree_sha=tree, tested_merge_sha=merge)
+        self.pin_review_ci(fixture_ci_context(context['config'], candidate))
+        pin_synthetic_qualification(self.config, self.state, head)
         self.config_path.write_text(json.dumps(self.config), encoding='utf-8')
-        self.calls = self.base / 'process-calls.jsonl'
-        self.fixture_path = self.base / 'fixture.json'
-        self.fixture_config = {'real_git': self.real_git, 'remote': str(self.remote), 'calls': str(self.calls)}
-        self.fixture_path.write_text(json.dumps(self.fixture_config), encoding='utf-8')
-        self.env = dict(os.environ, AWF_FIXTURE_CONFIG=str(self.fixture_path), PYTHONDONTWRITEBYTECODE='1')
-        for name in ['GH_TOKEN', 'GITHUB_TOKEN', 'ANTHROPIC_API_KEY', 'OPENAI_API_KEY', 'CODEX_API_KEY']:
-            self.env[name] = 'synthetic-not-a-secret'
-        self.env.update(GIT_CONFIG_COUNT='1', GIT_CONFIG_KEY_0='core.fsmonitor', GIT_CONFIG_VALUE_0='synthetic-invalid-program')
 
     def command(self, *args):
         result = subprocess.run([self.real_git, *args], capture_output=True, text=True, encoding='utf-8', timeout=30)
@@ -324,6 +346,8 @@ class Launcher {
         self.fixture_path.write_text(json.dumps(self.fixture_config), encoding='utf-8')
 
     def cli(self, command, code=0):
+        if command == 'tick':
+            self.refresh_review_ci()
         result = subprocess.run([sys.executable, '-B', str(self.runtime / '.agentic/scripts/review_loop.py'),
             '--config', str(self.config_path), command], cwd=self.base, env=self.env,
             capture_output=True, text=True, encoding='utf-8', timeout=120)

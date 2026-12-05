@@ -727,7 +727,21 @@ def tick(store, config, driver):
                 state['ci_observation'] = None
                 observe_ci = getattr(driver, 'observe_review_ci', None)
                 require(callable(observe_ci), 'CI_CONTEXT_UNAVAILABLE: hosted CI collector context required before review')
-                context = observe_ci(deepcopy(current))
+                from .ci_review import CIAppIdentityUnavailable
+                try:
+                    context = observe_ci(deepcopy(current))
+                except CIAppIdentityUnavailable as exc:
+                    # Preserve the initial WAIT_CI handoff, without running a
+                    # critic on an unverified App identity. A repeated refusal
+                    # in WAIT_CI pauses through the ordinary failure path.
+                    if state['phase'] != 'REVIEW':
+                        raise
+                    state['wait_ticks'] += 1
+                    require(state['wait_ticks'] <= config['max_ci_wait_ticks'], 'CI wait budget exhausted')
+                    state.update(phase='WAIT_CI', last_review=None,
+                                 reason=_pause_diagnostic('CI_APP_IDENTITY_UNAVAILABLE', str(exc)))
+                    store.save(state)
+                    return state
                 require(driver.snapshot() == current, 'PR moved during CI observation')
                 from .ci_review import status as review_ci_status
                 observed = review_ci_status(context)
@@ -736,6 +750,9 @@ def tick(store, config, driver):
                         == (current['head'], current['base'], current['repository_id'], current['pr']),
                         'CI observation belongs to another review candidate')
                 state['ci_observation'] = observed
+                if state['phase'] == 'WAIT_CI' and state['last_review'] is None:
+                    # Identity recovery still needs its first independent review.
+                    state['phase'] = 'REVIEW'
                 ci = {'PASS': 'PASS', 'FAILED': 'FAIL'}.get(observed['status'], 'WAIT')
                 store.save(state)
             if state['phase'] == 'READY_FOR_FINAL_GATE':

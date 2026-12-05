@@ -254,6 +254,7 @@ class ProductionPreA10Tests(unittest.TestCase):
     def test_review_wrapper_validation_precedes_success(self):
         self.value['budgeting']['accounting_enabled'] = False
         driver = self.review()
+        pre_a6.ProductionPreA6Tests.pin_review_ci(self, driver)
         driver.collect_provenance_observation = lambda: deepcopy(self.candidate)
         driver.validate_local_provenance = lambda *args, **kwargs: None
         driver.publish_critic_evidence = lambda binding: {}

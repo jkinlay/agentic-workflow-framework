@@ -2290,7 +2290,7 @@ class HostDriver:
         The loop calls this before its state writes and run accounting.
         """
         from ..canonical import now_text, load_yaml
-        from ..ci_review import status
+        from ..ci_review import CIAppIdentityUnavailable, status
         try:
             raw = _review_ci_context_bytes(self.c, self.state)
             context = loads(raw.decode('utf-8'))
@@ -2344,6 +2344,8 @@ class HostDriver:
             require(_review_ci_context_bytes(self.c, self.state) == raw,
                     'CI context changed during provider observation')
             return context
+        except CIAppIdentityUnavailable:
+            raise
         except (OSError, UnicodeError, KeyError, TypeError, ValueError) as exc:
             raise ValidationError(f'CI observation refused: {exc}') from exc
 
@@ -2365,8 +2367,10 @@ class HostDriver:
                 if check.get('name') != required['name'] or check.get('head_sha') != candidate['head']:
                     continue
                 app = check.get('app')
-                require(isinstance(app, dict) and type(app.get('id')) is int,
-                    f'Required current-head check {required["name"]!r} has missing/null app identity; cannot verify the pinned GitHub App')
+                if not (isinstance(app, dict) and type(app.get('id')) is int):
+                    from ..ci_review import CIAppIdentityUnavailable
+                    raise CIAppIdentityUnavailable(
+                        f'Required current-head check {required["name"]!r} has missing/null app identity; cannot verify the pinned GitHub App')
                 if app['id'] == required['app_id']:
                     matches.append(check)
             if not matches:

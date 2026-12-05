@@ -7,6 +7,10 @@ from .contracts import Contracts
 from .gates import expected_binding, local_ci_parity, required_ci_status
 
 
+class CIAppIdentityUnavailable(ValidationError):
+    """A required live check cannot yet be bound to its pinned GitHub App."""
+
+
 def status(context):
     """Recompute exact-head status, never trusting a caller's green boolean.
 
