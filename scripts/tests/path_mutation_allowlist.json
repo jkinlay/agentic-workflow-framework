@@ -4500,13 +4500,13 @@
   },
   {
     "path": ".agentic/adapters/reference_controller_adapter.py",
-    "context": "_write_record",
-    "line": 558,
-    "call": "os.replace(temporary, path)",
-    "fingerprint": "65de350c7de46d65809c6f14786c3445cc389256663b07e724c76e81e8fcaec2",
-    "object": "host-owned detached-run record",
+    "context": "_rename_record_noreplace",
+    "line": 538,
+    "call": "os.rename(parent / source_name, parent / target_name)",
+    "fingerprint": "1097cdbbbc6f26972c0d4531a0c633ea9e33db4664812939c2b5fcc8ca4fe76a",
+    "object": "host-owned detached-run record and retained prior leaf",
     "created_by_us": true,
     "disposition": "SAFE-UNDER-BOUNDARY",
-    "justification": "The concurrent detached watcher replaces the identical handoff and publishes sibling startup/terminal proofs; exclusive unique temporaries are flushed and fsynced, pinned parents and safe destination identities are checked before atomic leaf replacement, identical concurrent handoffs are accepted, and no post-publication identity or directory-snapshot claim is made. Failed temporaries are retained."
+    "justification": "Windows os.rename refuses occupied destinations; Tree holds every parent directory handle against deletion/reparse redirection. POSIX uses pinned dir_fd renameat2 RENAME_NOREPLACE or renameatx_np RENAME_EXCL and refuses unavailable operations. Existing records are displaced without replacement and identity-verified before new publication; changed displaced records are restored only into an absent name. Different concurrent arrivals are never replaced; identical handoffs are accepted in place. Tree.write_exclusive temporaries are unique and fsynced; failed temporaries and displaced prior records are retained. Readers can observe absence between displacement and publication. Target-bound prior/proposal names refuse a different retry after interrupted displacement; only identical proposed bytes can complete. Ticket creation retains a separate immutable O_EXCL intent fence through every mutable-record update, preventing another POST even during the absence window."
   }
 ]

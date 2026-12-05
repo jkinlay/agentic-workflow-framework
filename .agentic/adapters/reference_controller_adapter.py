@@ -524,40 +524,143 @@ def _read_record(path):
 	_require(isinstance(value, dict), 'Detached run record is not an object')
 	return value
 
+def _rename_record_noreplace(tree, source, destination):
+	"""Move one sibling without ever replacing an occupied destination.
+
+	Windows parents are held against deletion by Tree. POSIX always uses the
+	pinned directory descriptor, including when its pathname has been replaced.
+	Unsupported kernels refuse rather than emulate this with check-then-rename.
+	"""
+	parent, handle, source_name = tree.parent(source)
+	_, target_handle, target_name = tree.parent(destination)
+	_require(handle == target_handle, 'Detached record publication must stay in one directory')
+	if os.name == 'nt':
+		os.rename(parent / source_name, parent / target_name)
+	else:
+		import ctypes
+		library = ctypes.CDLL(None, use_errno=True)
+		if sys.platform == 'darwin':
+			operation, flag = getattr(library, 'renameatx_np', None), 4  # RENAME_EXCL
+		else:
+			operation, flag = getattr(library, 'renameat2', None), 1  # RENAME_NOREPLACE
+		_require(operation is not None, 'Atomic no-replace record publication is unavailable')
+		operation.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint]
+		operation.restype = ctypes.c_int
+		if operation(handle, os.fsencode(source_name), handle, os.fsencode(target_name), flag):
+			code = ctypes.get_errno()
+			raise OSError(code, os.strerror(code), destination)
+		os.fsync(handle)
+
+
 def _write_record(path, value):
 	data = require_record_bytes(canonical(value) + b'\n')
 	try:
-		# The detached watcher concurrently replaces the identical handoff and
-		# publishes sibling proofs. Pin parents without scanning transient leaves;
-		# each writer owns a private temporary, not an exclusive directory snapshot.
+		# The watcher publishes only the identical LAUNCHED handoff; sibling
+		# proofs do not authenticate this leaf or require a directory snapshot.
 		with Tree(path.parent, authenticate_root=False) as tree:
 			parent, handle, name = tree.parent(path.name)
-			def identity():
+			def identity(leaf):
 				try:
-					info = (os.lstat(parent / name) if os.name == 'nt' else
-						os.stat(name, dir_fd=handle, follow_symlinks=False))
+					info = (os.lstat(parent / leaf) if os.name == 'nt' else
+						os.stat(leaf, dir_fd=handle, follow_symlinks=False))
 				except FileNotFoundError:
 					return None
 				_require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1
 					and not getattr(info, 'st_file_attributes', 0) & 0x400,
 					'Detached run record is not a regular unlinked leaf')
-				return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
-			# Metadata observations must not deny the watcher's delete sharing.
-			expected = identity()
-			fd, temporary = tempfile.mkstemp(prefix='.awf-record-', dir=path.parent)
-			with os.fdopen(fd, 'wb') as stream:
-				stream.write(data)
-				stream.flush()
-				os.fsync(stream.fileno())
+				# Rename can change ctime; object, size and mtime must survive.
+				return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns)
+			def read(leaf):
+				if os.name != 'nt':
+					return tree.read(leaf, maximum=MAX_OUTPUT)
+				# Read only a changed occupant, with all sharing allowed. The
+				# known watcher has finished its sole handoff rename by then.
+				import msvcrt
+				from agentic.safeio import win_open, kernel
+				raw = win_open(parent / leaf, shared_write=True)
+				try:
+					fd = msvcrt.open_osfhandle(raw, os.O_RDONLY | os.O_BINARY)
+				except BaseException:
+					kernel.CloseHandle(raw)
+					raise
+				with os.fdopen(fd, 'rb') as stream:
+					result = require_record_bytes(stream.read(MAX_OUTPUT + 1))
+					info = os.fstat(stream.fileno())
+					_require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1,
+						'Detached run record read is not a regular unlinked leaf')
+					return result
+			expected = identity(name)
+			key = sha256(name.encode('utf-8'))
+			temporary_prefix = '.awf-record-' + key + '-'
+			prior_prefix = '.awf-prior-' + key + '-'
+			if expected is None:
+				# A crash in an update must not turn a missing record into a new
+				# dispatch. Authenticate only this target's proposed bytes; never
+				# stat transient sibling entries during directory enumeration.
+				with os.scandir(parent if os.name == 'nt' else handle) as entries:
+					names = [entry.name for entry in entries if
+						entry.name.startswith((temporary_prefix, prior_prefix))]
+				if any(leaf.startswith(prior_prefix) for leaf in names):
+					identical = False
+					for leaf in names:
+						if leaf.startswith(temporary_prefix):
+							try:
+								identical = read(leaf) == data
+							except FileNotFoundError:
+								continue
+							if identical:
+								break
+					if not identical and identity(name) is not None:
+						_require(read(name) == data, 'Detached run record changed during recovery; replacement retained')
+						if os.name != 'nt':
+							os.fsync(handle)
+						return
+					_require(identical, 'Detached run record update interrupted; prior retained; owner recovery required')
+			temporary = temporary_prefix + uuid.uuid4().hex + '.tmp'
+
+			# Exclusive descriptor-relative creation, write and file/directory
+			# fsync; Windows Tree directory handles deny parent redirection.
+			tree.write_exclusive(temporary, data)
+			created = identity(temporary)
 			tree.check_parents()
-			if identity() != expected:
-				_require(tree.read(path.name, maximum=MAX_OUTPUT) == data,
+			if identity(name) != expected:
+				_require(read(name) == data,
 					'Detached run record changed before publication; replacement retained')
-			# No post-publication identity assertion: the watcher may already have
-			# published its identical handoff. Failed writes retain their temporary.
-			os.replace(temporary, path)
+				if os.name != 'nt':
+					os.fsync(handle)
+				return
+			if expected is not None:
+				# Portable rename has no compare-and-swap. Retain the old leaf,
+				# then verify what was actually displaced BEFORE publishing bytes.
+				# Readers may observe absence until the no-replace publication.
+				previous = prior_prefix + uuid.uuid4().hex
+				_rename_record_noreplace(tree, name, previous)
+				if identity(previous) != expected:
+					identical = read(previous) == data
+					try:
+						_rename_record_noreplace(tree, previous, name)
+					except FileExistsError:
+						pass  # Never replace a later arrival, even during recovery.
+					_require(identical, 'Detached run record changed during displacement; replacement retained: ' + previous)
+					_require(read(name) == data,
+						'Detached run record changed during recovery; replacement retained')
+					return
+			tree.check_parents()
+			tree.check_entry(temporary, tree._authenticated[temporary])
+			try:
+				_rename_record_noreplace(tree, temporary, name)
+			except FileExistsError:
+				pass  # Verify the arrival below without replacing it or reopening twice.
+			tree.check_parents()
+			# Avoid opening our own published leaf: on Windows even a shared
+			# read can deny the watcher's MoveFileEx replacement. If the watcher
+			# won already, its sole identical handoff write is finished.
+			observed = identity(name)
+			_require(observed is not None and (observed == created or read(name) == data),
+				'Detached run record changed at or after publication; replacement retained')
 			if os.name != 'nt':
 				os.fsync(handle)
+			# Failed/new temporaries and displaced prior records remain evidence.
 	except OSError as exc:
 		raise ValidationError('Detached run record could not be made durable') from exc
 
@@ -864,7 +967,11 @@ def _build(config):
 			# Detached watchers also publish here; exclusive intent creation needs
 			# pinned parents, not a snapshot of their transient sibling files.
 			with Tree(record_dir, authenticate_root=False) as tree:
-				tree.write_exclusive(path.name, canonical(dict(status='INTENT', request_digest=digest)) + b'\n', mode=0o600)
+				# Immutable creation fence survives every later record update,
+				# including a crash while its mutable name is temporarily absent.
+				intent = canonical(dict(status='INTENT', request_digest=digest)) + b'\n'
+				tree.write_exclusive(path.name + '.intent', intent, mode=0o600)
+				tree.write_exclusive(path.name, intent, mode=0o600)
 		except FileExistsError:
 			raise ValidationError('Ticket creation intent already exists; reconcile without another POST') from None
 		response = jira_json('POST', '/rest/api/3/issue', dict(fields=fields))

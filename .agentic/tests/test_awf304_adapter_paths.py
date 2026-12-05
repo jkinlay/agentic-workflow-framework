@@ -1,4 +1,5 @@
 """AWF-304: managed adapter writes retain unrelated namespace objects."""
+import ast
 import json
 import os
 from pathlib import Path
@@ -94,7 +95,26 @@ class AdapterPathTests(unittest.TestCase):
                         os.fsync(stream.fileno())
                     replace(temporary, target)
 
-        with patch.object(os, 'replace', publish_then_watcher):
+        namespace = self.adapter['_write_record'].__globals__
+        rename = namespace.get('_rename_record_noreplace')
+        def published(tree, source, destination):
+            rename(tree, source, destination)
+            # Keep the same post-publication watcher injection at the new syscall.
+            publish_then_watcher_no_move(tree.root / destination)
+        def publish_then_watcher_no_move(destination):
+            if Path(destination).name == path.name and not watcher_writes:
+                watcher_writes.append(True)
+                for target in (path, self.root / 'run.startup.json',
+                               self.root / 'run.terminal.json'):
+                    fd, temporary = tempfile.mkstemp(prefix='.awf-durable-', dir=self.root)
+                    with os.fdopen(fd, 'wb') as stream:
+                        stream.write(raw)
+                        stream.flush()
+                        os.fsync(stream.fileno())
+                    replace(temporary, target)
+        injection = (patch.dict(namespace, {'_rename_record_noreplace': published}) if rename
+                     else patch.object(os, 'replace', publish_then_watcher))
+        with injection:
             self.adapter['_write_record'](path, value)
         self.assertEqual([True], watcher_writes)
         for name in ('run.handoff.json', 'run.startup.json', 'run.terminal.json'):
@@ -103,13 +123,17 @@ class AdapterPathTests(unittest.TestCase):
     def test_overlapping_record_writers_own_distinct_temporaries(self):
         path = self.root / 'run.handoff.json'
         value = dict(pid=123, launch_nonce='fixture', status='LAUNCHED')
-        fsync, mkstemp = os.fsync, tempfile.mkstemp
+        fsync, mkstemp, exclusive = os.fsync, tempfile.mkstemp, Tree.write_exclusive
         watcher_writes, temporaries = [], []
 
         def created(*args, **kwargs):
             fd, temporary = mkstemp(*args, **kwargs)
             temporaries.append(temporary)
             return fd, temporary
+
+        def create_record(tree, relative, *args, **kwargs):
+            temporaries.append(str(tree.root / relative))
+            return exclusive(tree, relative, *args, **kwargs)
 
         def flushed(fd):
             fsync(fd)
@@ -118,13 +142,252 @@ class AdapterPathTests(unittest.TestCase):
                 self.adapter['_write_record'](path, value)
                 self.adapter['_write_record'](self.root / 'run.startup.json', value)
 
-        with patch.object(os, 'fsync', flushed), patch.object(tempfile, 'mkstemp', created):
+        with patch.object(os, 'fsync', flushed), patch.object(tempfile, 'mkstemp', created), \
+                patch.object(Tree, 'write_exclusive', create_record):
             self.adapter['_write_record'](path, value)
         self.assertEqual([True], watcher_writes)
         self.assertEqual(3, len(temporaries))
         self.assertEqual(3, len(set(temporaries)))
         for name in ('run.handoff.json', 'run.startup.json'):
             self.assertEqual(canonical(value) + b'\n', (self.root / name).read_bytes())
+
+    def publication_interleaving(self, path, value, concurrent):
+        # Pause A at the publication syscall, after every identity observation.
+        function = self.adapter['_write_record']
+        namespace = function.__globals__
+        key = '_rename_record_noreplace'
+        original = namespace.get(key, os.replace)
+        arrivals = []
+        initially_present = path.exists()
+        def paused(*args, **kwargs):
+            destination = args[-1] if key in namespace else args[1]
+            if Path(destination).name == path.name and not arrivals:
+                arrivals.append(None)
+                if initially_present and not path.exists():
+                    # A different API retry in this gap now fails closed. Inject
+                    # a noncooperating publisher to test the latest fault window.
+                    replacement = self.root / 'concurrent-fault'
+                    with replacement.open('wb') as stream:
+                        stream.write(canonical(concurrent) + b'\n')
+                        stream.flush()
+                        os.fsync(stream.fileno())
+                    os.replace(replacement, path)
+                else:
+                    function(path, concurrent)
+                arrivals[0] = path.stat().st_ino
+            return original(*args, **kwargs)
+        target = patch.dict(namespace, {key: paused}) if key in namespace else patch.object(os, 'replace', paused)
+        with target:
+            function(path, value)
+        return arrivals
+
+    def test_different_arrival_at_final_publication_is_never_overwritten(self):
+        for existing in (False, True):
+            with self.subTest(existing=existing):
+                path = self.root / ('existing.json' if existing else 'absent.json')
+                if existing:
+                    path.write_bytes(b'old')
+                other = dict(status='OTHER')
+                with self.assertRaises(ValidationError):
+                    self.publication_interleaving(path, dict(status='A'), other)
+                self.assertEqual(canonical(other) + b'\n', path.read_bytes())
+                self.assertTrue(list(self.root.glob('.awf-record-*')))
+
+    def test_identical_arrival_at_final_publication_is_accepted_without_replacement(self):
+        path = self.root / 'run.handoff.json'
+        value = dict(pid=123, launch_nonce='fixture', status='LAUNCHED')
+        arrivals = self.publication_interleaving(path, value, value)
+        self.assertEqual(1, len(arrivals))
+        self.assertEqual(arrivals[0], path.stat().st_ino)
+        self.assertEqual(canonical(value) + b'\n', path.read_bytes())
+
+    def test_metadata_verification_allows_an_identical_watcher_rename(self):
+        path = self.root / 'run.handoff.json'
+        value = dict(pid=123, launch_nonce='fixture', status='LAUNCHED')
+        raw = canonical(value) + b'\n'
+        observed = []
+        stat_call = os.lstat if os.name == 'nt' else os.stat
+        def reading(target, *args, **kwargs):
+            info = stat_call(target, *args, **kwargs)
+            matches = (Path(target) == path if os.name == 'nt' else
+                       target == path.name and kwargs.get('dir_fd') is not None)
+            if matches and not observed:
+                replacement = self.root / 'watcher'
+                replacement.write_bytes(raw)
+                os.replace(replacement, path)
+                observed.append(True)
+            return info
+        with patch.object(os, 'lstat' if os.name == 'nt' else 'stat', reading):
+            self.adapter['_write_record'](path, value)
+        self.assertEqual([True], observed)
+        self.assertEqual(raw, path.read_bytes())
+
+    def test_different_arrival_at_displacement_is_restored_and_refused(self):
+        path = self.root / 'existing.json'
+        path.write_bytes(b'old')
+        other = canonical(dict(status='OTHER')) + b'\n'
+        namespace = self.adapter['_write_record'].__globals__
+        rename = namespace.get('_rename_record_noreplace')
+        if rename is None:
+            self.skipTest('No displacement syscall on slice 2; final-publication regression covers baseline')
+        arrivals = []
+        def paused(tree, source, destination):
+            if source == path.name and not arrivals:
+                arrivals.append(True)
+                replacement = self.root / 'other'
+                replacement.write_bytes(other)
+                os.replace(replacement, path)
+            return rename(tree, source, destination)
+        with patch.dict(namespace, {'_rename_record_noreplace': paused}), self.assertRaises(ValidationError):
+            self.adapter['_write_record'](path, dict(status='A'))
+        self.assertEqual([True], arrivals)
+        self.assertEqual(other, path.read_bytes())
+
+    def test_interrupted_update_refuses_different_retry_without_recreating_record(self):
+        path = self.root / 'interrupted.json'
+        path.write_bytes(b'old')
+        namespace = self.adapter['_write_record'].__globals__
+        rename = namespace['_rename_record_noreplace']
+        def interrupted(tree, source, destination):
+            rename(tree, source, destination)
+            if source == path.name:
+                raise OSError('injected crash after prior retention')
+        with patch.dict(namespace, {'_rename_record_noreplace': interrupted}), self.assertRaises(ValidationError):
+            self.adapter['_write_record'](path, dict(status='A'))
+        self.assertFalse(path.exists())
+        with self.assertRaises(ValidationError):
+            self.adapter['_write_record'](path, dict(status='DIFFERENT'))
+        self.assertFalse(path.exists())
+        self.assertIn(b'old', [p.read_bytes() for p in self.root.iterdir()])
+
+    def test_identical_writer_in_the_displacement_gap_is_accepted(self):
+        path = self.root / 'run.handoff.json'
+        path.write_bytes(b'old')
+        value = dict(pid=123, launch_nonce='fixture', status='LAUNCHED')
+        namespace = self.adapter['_write_record'].__globals__
+        rename = namespace['_rename_record_noreplace']
+        arrivals = []
+        def paused(tree, source, destination):
+            rename(tree, source, destination)
+            if source == path.name and not arrivals:
+                self.assertFalse(path.exists())
+                arrivals.append(None)
+                self.adapter['_write_record'](path, value)
+                arrivals[0] = path.stat().st_ino
+        with patch.dict(namespace, {'_rename_record_noreplace': paused}):
+            self.adapter['_write_record'](path, value)
+        self.assertEqual(1, len(arrivals))
+        self.assertEqual(arrivals[0], path.stat().st_ino)
+        self.assertEqual(canonical(value) + b'\n', path.read_bytes())
+
+    def test_ticket_creation_displacement_gap_cannot_allow_a_second_post(self):
+        from test_awf316_w8 import creation_host
+        from test_reference_controller_adapter import FakeHttp
+        config = _base_config(self.root)
+        config.update(usage={}, test_reporting_on=False)
+        accepted_path = Path(config['observations']['accepted_project_config']['path'])
+        accepted = json.loads(accepted_path.read_text(encoding='utf-8'))
+        accepted['jira']['scope'].update(allow_entire_project=True, included_epics=[],
+            labels_any=[], components_any=[], additional_jql='')
+        accepted_path.write_text(json.dumps(accepted), encoding='utf-8')
+        config['observations']['accepted_project_config']['sha256'] = sha256(accepted_path.read_bytes())
+        ports = creation_host(config)
+        request = dict(operation_id='gap-retry', preparation=None, fields=dict(
+            project=dict(id='project-1'), issuetype=dict(name='Task'),
+            summary='Synthetic ticket', labels=['awf-created']))
+        namespace = ports['create_ticket'].__globals__
+        rename = namespace['_rename_record_noreplace']
+        http_request = FakeHttp.request
+        posts, arrivals = [], []
+        def counted(http, method, url, **kwargs):
+            if method == 'POST' and url.endswith('/rest/api/3/issue'):
+                posts.append(True)
+            return http_request(http, method, url, **kwargs)
+        def paused(tree, source, destination):
+            rename(tree, source, destination)
+            if source.startswith('ticket-create-') and not arrivals:
+                arrivals.append(True)
+                self.assertFalse((tree.root / source).exists())
+                with self.assertRaises(ValidationError):
+                    ports['create_ticket'](request)
+        with patch.dict(os.environ, {'AWF_JIRA_TOKEN': 'fixture-token'}), \
+                patch.object(FakeHttp, 'request', counted), \
+                patch.dict(namespace, {'_rename_record_noreplace': paused}):
+            self.assertEqual(dict(id='100', key='EX-42'), ports['create_ticket'](request))
+            self.assertEqual(dict(id='100', key='EX-42'), ports['create_ticket'](request))
+        self.assertEqual([True], arrivals)
+        self.assertEqual([True], posts)
+
+    def test_watcher_handoff_contains_only_the_parents_identical_process_identity(self):
+        handoff = self.root / 'watcher.handoff.json'
+        spec = self.root / 'spec.json'
+        value = dict(pid=123, launch_nonce='fixture', status='LAUNCHED')
+        spec.write_text(json.dumps(dict(launch_nonce='fixture', handoff_path=str(handoff),
+            terminal_proof_path=str(self.root / 'terminal'), startup_proof_path=str(self.root / 'startup'))))
+        script = self.adapter['_SubprocessRunner']._WATCHER
+        program = ast.parse(script)
+        # Execute exactly the shipped prelude through its first durable call.
+        handoffs = [node for node in program.body if isinstance(node, ast.Expr)
+                    and isinstance(node.value, ast.Call)
+                    and isinstance(node.value.func, ast.Name) and node.value.func.id == 'durable'
+                    and isinstance(node.value.args[0], ast.Name) and node.value.args[0].id == 'handoff']
+        self.assertEqual(1, len(handoffs))
+        prefix = ast.Module(body=program.body[:program.body.index(handoffs[0]) + 1], type_ignores=[])
+        with patch.object(sys, 'argv', ['watcher', str(spec)]), patch.object(os, 'getpid', return_value=123):
+            exec(compile(prefix, '<watcher-prelude>', 'exec'), {})
+        self.assertEqual(canonical(value) + b'\n', handoff.read_bytes())
+        self.adapter['_write_record'](handoff, value)
+        self.assertEqual(canonical(value) + b'\n', handoff.read_bytes())
+
+    @unittest.skipIf(os.name == 'nt', 'POSIX directory-descriptor swap; Windows pins deny directory replacement')
+    def test_parent_swap_before_temporary_creation_never_writes_outward(self):
+        parent, retained, outward = (self.root / name for name in ('parent', 'retained', 'outward'))
+        parent.mkdir()
+        outward.mkdir()
+        original_create, original_temp = Tree.write_exclusive, tempfile.mkstemp
+        swapped = []
+        def swap():
+            if not swapped:
+                swapped.append(True)
+                parent.rename(retained)
+                parent.symlink_to(outward, target_is_directory=True)
+        def create(tree, *args, **kwargs):
+            swap()
+            return original_create(tree, *args, **kwargs)
+        def temporary(*args, **kwargs):
+            swap()
+            return original_temp(*args, **kwargs)
+        with patch.object(Tree, 'write_exclusive', create), patch.object(tempfile, 'mkstemp', temporary):
+            with self.assertRaises(ValidationError):
+                self.adapter['_write_record'](parent / 'record.json', dict(status='A'))
+        self.assertEqual([True], swapped)
+        self.assertEqual([], list(outward.iterdir()))
+
+    @unittest.skipUnless(os.name == 'nt', 'Windows directory sharing denial; POSIX uses descriptor confinement')
+    def test_windows_parent_pin_prevents_reparse_redirection_before_creation(self):
+        parent, moved, outward = (self.root / name for name in ('parent', 'moved', 'outward'))
+        parent.mkdir()
+        outward.mkdir()
+        original_create, original_temp = Tree.write_exclusive, tempfile.mkstemp
+        denied = []
+        def redirect():
+            if not denied:
+                # Renaming the pinned directory is the prerequisite to installing
+                # an outward junction/reparse point at this pathname.
+                with self.assertRaises(PermissionError):
+                    os.rename(parent, moved)
+                denied.append(True)
+        def create(tree, *args, **kwargs):
+            redirect()
+            return original_create(tree, *args, **kwargs)
+        def temporary(*args, **kwargs):
+            redirect()
+            return original_temp(*args, **kwargs)
+        with patch.object(Tree, 'write_exclusive', create), patch.object(tempfile, 'mkstemp', temporary):
+            self.adapter['_write_record'](parent / 'record.json', dict(status='A'))
+        self.assertEqual([True], denied)
+        self.assertEqual([], list(outward.iterdir()))
+        self.assertFalse(moved.exists())
 
     def ports(self):
         return self.adapter['build_adapters']({**_base_config(self.root),
