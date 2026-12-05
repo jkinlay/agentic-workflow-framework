@@ -713,6 +713,10 @@ def _ensure_installed_runtime(destination, wheelhouse=None, *, prepared_wheelhou
         backup = Path(transaction.backup)
         had_previous = transaction.had_previous
     runtime_swap_started = False
+    decision = 'REPLACED'
+    reason = ('Existing runtime replaced by verified installation stage' if had_previous else
+              'Canonical runtime absent; verified fresh stage installed')
+    unused = None
     try:
         stage_relative = _relative_path(tree, stage)
         backup_relative = _relative_path(tree, backup)
@@ -735,13 +739,28 @@ def _ensure_installed_runtime(destination, wheelhouse=None, *, prepared_wheelhou
         site_packages.mkdir(parents=True, exist_ok=True)
         expected_files = _extract_locked_wheels(artifacts, site_packages)
         _validate_runtime(stage_interpreter, root, stage, expected_versions, expected_files)
-        if transaction is not None:
-            transaction.record_staged_runtime()
-        if had_previous:
-            tree.rename_checked('.agentic/.venv', backup_relative, previous_identity, directory=True)
-        runtime_swap_started = True
-        tree.rename_checked(stage_relative, '.agentic/.venv', stage_identity, directory=True)
-        _validate_runtime(interpreter, root, runtime_root, expected_versions, expected_files)
+        if runtime_only and had_previous:
+            from .runtime_reuse import compare_runtime
+            reason = compare_runtime(runtime_root, stage)
+            if reason is None:
+                tree.check_entry('.agentic/.venv', previous_identity, directory=True)
+                unused = _transaction_sibling(runtime_root, 'unused-stage')
+                unused_relative = _relative_path(tree, unused)
+                tree.rename_checked(stage_relative, unused_relative, stage_identity, directory=True)
+                decision = 'REUSED'
+                reason = 'Complete runtime matches the verified fresh stage by static comparison'
+        if decision != 'REUSED':
+            from .runtime_reuse import relocate_activation
+            tree.check_entry(stage_relative, stage_identity, directory=True)
+            relocate_activation(stage, runtime_root)
+            tree.check_entry(stage_relative, stage_identity, directory=True)
+            if transaction is not None:
+                transaction.record_staged_runtime()
+            if had_previous:
+                tree.rename_checked('.agentic/.venv', backup_relative, previous_identity, directory=True)
+            runtime_swap_started = True
+            tree.rename_checked(stage_relative, '.agentic/.venv', stage_identity, directory=True)
+            _validate_runtime(interpreter, root, runtime_root, expected_versions, expected_files)
         # Final-path validation is the standalone commit point. A coordinated
         # install hands the intact backup to the outer transaction, which must
         # prove managed/runtime commit before it may perform cleanup.
@@ -753,7 +772,7 @@ def _ensure_installed_runtime(destination, wheelhouse=None, *, prepared_wheelhou
         try:
             # Before canonical replacement, the previous runtime is still live,
             # including when its rename to the backup fails. Report only residue.
-            candidates = (stage, backup) + ((runtime_root,) if runtime_swap_started else ())
+            candidates = (stage, backup) + ((unused,) if unused is not None else ()) + ((runtime_root,) if runtime_swap_started else ())
             retained = [path for path in candidates
                         if path.exists() or path.is_symlink()]
             if retained:
@@ -768,12 +787,15 @@ def _ensure_installed_runtime(destination, wheelhouse=None, *, prepared_wheelhou
             original.add_note('Retained cleanup diagnostic could not be written: ' + type(diagnostic_error).__name__)
         raise
     cleanup = []
+    if unused is not None:
+        cleanup = [{'path': str(unused), 'reason': 'Unused verified fresh stage retained for owner cleanup'}]
     if transaction is None and (backup.exists() or backup.is_symlink()):
         if runtime_only:
             cleanup = [{'path': str(backup), 'reason': 'Previous runtime retained for owner recovery'}]
         else:
             cleanup = _record_cleanup_pending(tree, [backup], status='COMMITTED_CLEANUP_PENDING')
     result = {"interpreter": str(interpreter), "entry_point": str(entry_point),
+            "status": decision, "reason": reason,
             "transaction_cleanup": "COMMITTED_CLEANUP_PENDING" if cleanup else "COMPLETE",
             "transaction_cleanup_failures": cleanup,
             "dependency_source": "operator-supplied offline wheelhouse; complete wheel SHA-256 pinned by requirements.lock; RECORD and extracted inventory verified",

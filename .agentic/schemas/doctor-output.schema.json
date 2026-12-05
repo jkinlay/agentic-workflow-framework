@@ -13,6 +13,40 @@
     "execution_authority"
   ],
   "properties": {
+    "runtime_provision": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "status",
+          "path",
+          "trusted",
+          "basis"
+        ],
+        "properties": {
+          "status": {
+            "enum": [
+              "REUSED",
+              "REPLACED",
+              "REFUSED"
+            ]
+          },
+          "path": {
+            "type": "string",
+            "minLength": 1
+          },
+          "trusted": {
+            "const": false
+          },
+          "basis": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "minItems": 0
+    },
     "warnings": {
       "type": "array",
       "items": {

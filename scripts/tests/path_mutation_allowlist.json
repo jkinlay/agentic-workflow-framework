@@ -4257,6 +4257,17 @@
     "justification": "Creates a new external wrapper for raw local-tag verification; no pathname cleanup, existing-object mutation or adopter destination is permitted; retained materializations remain for owner-controlled cleanup."
   },
   {
+    "path": ".agentic/lib/agentic/adoption_config.py",
+    "context": "_ensure_installed_runtime",
+    "line": 750,
+    "call": "tree.rename_checked(stage_relative, unused_relative, stage_identity, directory=True)",
+    "fingerprint": "86cba43c92c78111d191bb3425ea5afaf31bea5bb5abc2301a9eb2ee020a9d29",
+    "object": "fresh unused stage retained sibling",
+    "created_by_us": true,
+    "disposition": "SAFE-UNDER-BOUNDARY",
+    "justification": "Identity-bound rename_checked retires only the recorded fresh stage to an absent unused-stage UUID sibling under the installer lock and pinned parents; no recursive deletion; doc 38 non-cooperating-writer boundary remains."
+  },
+  {
     "path": ".agentic/lib/agentic/jira_plan_writes.py",
     "context": "validate_write_request",
     "line": 175,
