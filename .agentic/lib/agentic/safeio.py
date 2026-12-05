@@ -291,7 +291,14 @@ def run_bounded(argv, *, stdin=None, cwd=None, env=None, timeout=60,
             input_thread.start()
             input_thread_started = True
         while process.poll() is None:
-            if stop.wait(0.01):
+            # Child exit wakes the caller immediately. Keep the existing 10 ms
+            # inspection bound for cancellation, output issues and watched files,
+            # without waiting beyond the operation's remaining deadline.
+            try:
+                process.wait(timeout=min(0.01, max(0, deadline - time.monotonic())))
+            except subprocess.TimeoutExpired:
+                pass
+            if stop.is_set():
                 reason = issues[0]
                 break
             if cancel_event is not None and cancel_event.is_set():

@@ -224,7 +224,7 @@ The machine manifest excludes itself and this human-readable file to avoid recur
 | `.agentic/lib/agentic/runtime_commands.py` | `45cb03cf7f2348e266cef0d7d74f5e8d9fb81a429bd49da48f45e9227d8d5e9e` |
 | `.agentic/lib/agentic/runtime_provision.py` | `bb13c4dc3a47556cf26da8f763ca983d6ce5ea951c899472080bbfd287ccf3a8` |
 | `.agentic/lib/agentic/runtime_tags.py` | `f8119f049548c026ea11718a17bf75779ee416905a3732628ee07ee40fc6d1ed` |
-| `.agentic/lib/agentic/safeio.py` | `8782ac7be60f17d80d5f070389d2b4cc13e1b7d8c1df177e946ea14e5d157292` |
+| `.agentic/lib/agentic/safeio.py` | `acec2921ed152f499118f05af32c3253415edf5af62282ff8c8cc2698b37b4aa` |
 | `.agentic/lib/agentic/self_test_shards.py` | `87c3976c4ff0619a169960dc600ae3de2c7ad2c3d48cef527afba88e6b51bd3b` |
 | `.agentic/lib/agentic/shared_owner_policy.py` | `836edfd5c4f0f2adf2fa013fcc4b54a041a1b5be547a74f077450b495776a417` |
 | `.agentic/lib/agentic/specification_checks.py` | `9487fe3bfb3162214e66e4e264d29a84edf38587cd127407e9a93b78b310215d` |
@@ -720,6 +720,7 @@ The machine manifest excludes itself and this human-readable file to avoid recur
 | `.agentic/tests/test_safeio_cli_inputs.py` | `39b0d08968c8f493fe306e210fac3f9472fce4b53efb6e7bb08fc869b9c944e2` |
 | `.agentic/tests/test_safeio_process.py` | `35ba2b9bcac3da50eae522d20b170c2642486ca3f35d224646793a449b99a601` |
 | `.agentic/tests/test_safeio_unlink.py` | `86d91b38a4e930fc1af316caf359b04cf8748dc53958465a141aeab200c1457f` |
+| `.agentic/tests/test_safeio_wait.py` | `587aaf5db38cca757f47ef92203bd6f0673163b3d2c9fac996988722996e1f50` |
 | `.agentic/tests/test_safeio_windows_errors.py` | `e497029ec9a4a339995425a988c5a9b81ebeea2d5b24209f9c5845af02a0690c` |
 | `.agentic/tests/test_shipped_defaults.py` | `1a34ced93d130c40a252bb920da46022d5903561f577638355cd03425d3d9f3d` |
 | `.agentic/tests/test_source_only.py` | `4dd1a4cb5d590c738c81590a765e76c1fb16c415fb65034dd6bd078dbf559e98` |
