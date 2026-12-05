@@ -1,0 +1,135 @@
+AWF-222 slice 1b - risk tier 3, closure FULL for inventory/tests only
+Comparison: 819990fea643100543433f48bd1323a137196ddf (not the older handoff base).
+No production fix. Refusal assertions remain expectedFailure until slice 2.
+
+Source map (all locations are scripts/ac42_e2e.py on the comparison head)
+Check / producer                     | Predicate / location | Missing-evidence behavior
+fixture                              | main:576 True after materialize/verify | no added_lines assertion
+upgrade                              | main:585,588-589 exit zero / literal True | in-process result ignored
+verify_installation, validate_config  | main:593-595 exit zero | output ignored
+self_test                            | main:601-618 exit zero | unreadable report diagnostic only
+adoption_merge                       | main:620-624 True after Git helper | git:433-439 raises on failure
+active_single_status_run             | main:635-639 ACTIVE label | blockers/line/requests not required
+capability_matrix                    | main:640-641 nonempty dict | empty refused; incomplete accepted
+handoff_snapshot                     | main:642-644 matching state/head | missing checked fields raise
+project_values_preserved             | main:650-656; helper:401-419 | missing base blob raises; exact config/ignore required
+external_data_unchanged               | main:657 digest equality | two empty inventories accepted
+autocrlf_fresh_clone                  | main:660-662 verify exit zero | clone result discarded
+history_sensitive_value_blocked      | main:678 nonzero plus filename | operational errors can match
+read_only_external_resource_admission | main:679-681 unconditional NOT_COVERED | required failure (AWF-233)
+row rendering                        | Gate.record:426-430 | PASS/FAIL or NOT_COVERED; stderr line; returns ok
+aggregate                            | gate_outcome:127-140; main:684-695 | missing/FAIL/NOT_COVERED required row or error refuses
+
+There is no separate COVERED result: covered=True yields PASS or FAIL.
+
+Supporting byte/parser oracle paths:
+owner_blob:143-169 returns None for absent path, raises on Git error, oversize,
+bad metadata or short read; raw empty/binary bytes are not parser acceptance.
+_mapping_entries:172-181 checks one mapping's scalar/raw-key uniqueness.
+_line_start:184-185 identifies line boundaries; no independent PASS result.
+_insert_mapping_entry:188-215 refuses nonmapping/no opening/bad insertion;
+_compose_mapping:218-228 composes and safe-loads, checking top-level uniqueness.
+expected_project_config:231-354 scopes version to template, identity additions
+to jira, and tier insertion to execution.risk_tiers; JSON path uses setdefault.
+expected_gitignore:357-398 derives append or historical-block replacement.
+installed_active_status:493-520 rejects failed exits/bad JSON; missing log -> [].
+run:112-124 returns nonzero results, replaces invalid UTF-8, propagates timeouts.
+
+Gap inventory. ACCEPT means the named helper returns a candidate or row PASS,
+not that the entire AC42 gate passes: AWF-233 keeps the overall gate FAIL.
+Each G ID has a real refusal assertion decorated expectedFailure in the new
+test_ac42_fail_closed_inventory module. Controls reach all fourteen rows.
+
+Gap    | Function file:line (scripts/ac42_e2e.py) | Adversarial input | Current result
+A2-G1  | _compose_mapping:218; expected_project_config:231 | duplicate nested owner keys | ACCEPT
+A2-G2  | expected_project_config:301 | duplicate JSON execution.risk_tiers key | ACCEPT/collapsed
+A2-G3  | expected_project_config:307 | duplicate JSON tier3_review key | ACCEPT/collapsed
+A2-G4  | expected_project_config:301,318 | missing execution mapping | ACCEPT/synthesized
+A2-G5  | expected_project_config:304,331 | missing execution.risk_tiers | ACCEPT/synthesized
+A2-G6  | expected_gitignore:390; project_values_preserved:419 | historical block rewritten | PASS, prefix_preserved=true
+A2-G7  | expected_gitignore:392 | repeated historical blocks shrink to one | PASS
+A2-G8  | project_values_preserved:404 | new after-only owner filename | PASS/unseen
+A2-G9  | main:576 | absent/empty added_lines in fixture evidence | PASS/unchecked; AWF-228 overlap
+A2-G10 | main:585,588 | missing/FAILED installer result or absent bootstrap CLI output | upgrade PASS
+A2-G11 | main:595 | verify exit zero, missing/truncated/replacement-decoded/negative evidence | PASS
+A2-G12 | main:595 | validate exit zero, missing/unparseable/REJECTED evidence | PASS
+A2-G13 | main:607-618 | self-test report missing/empty/truncated/non-UTF-8, exit zero | PASS/UNREADABLE summary
+A2-G14 | main:618 | self-test FAILED with failures/errors, exit zero | PASS
+A2-G15 | main:609-618 | absent counts/log; zero run with FAIL log | PASS
+A2-G16 | main:590-591 | installed Python missing | ambient interpreter substituted, row PASS
+A2-G17 | main:635-639 | ACTIVE with empty checks, missing line/requests | PASS
+A2-G18 | main:635-639 | ACTIVE with FAIL blocker | PASS/blocker retained only
+A2-G19 | main:641 | capability dict containing a null entry | PASS
+A2-G20 | main:660 | clone fails with partial output; later verify succeeds | PASS
+A2-G21 | main:678 | exit 2 operational error naming notes-ac43.md | PASS
+A2-G22 | gate_outcome:134 | all required rows say PASS without evidence | aggregate PASS
+A2-G23 | Gate.record:427 | None evidence or truthy nonboolean ok | row PASS
+A2-G24 | Gate.record:427 | FAIL overwritten by later PASS for same row | PASS
+A2-G25 | main:657 | missing digest inventories both represented as {} | PASS
+A2-G26 | main:684-690 | report has no oracle_coverage inventory | absent
+A2-G27 | installed_active_status:518 | absent provider request log | accepted empty requests
+
+Already-refused probes (ordinary passing assertions in the new module)
+Before/after config: absent, empty, syntactically truncated, non-UTF-8,
+unparseable YAML, scalar/sequence/null root; missing template/jira; nonmapping
+template/jira/execution/risk_tiers; duplicate root/template/jira and YAML
+execution/tier keys. A None blob argument raises TypeError (refusal).
+After config with extra/dropped owner keys refuses; unchanged retained owner
+keys pass. Missing/empty/truncated/binary replacement of a known owner file
+refuses. New owner filenames are the separate G8 inventory gap.
+.gitignore absent after, empty, truncated, shrunk or owner-prefix rewritten
+outside a historical block refuses. Absent before permits exact template
+creation; arbitrary owner binary prefix is preserved byte-for-byte, not parsed.
+Historical block replacement/deduplication is G6/G7, not an append-only pass.
+owner_blob missing path returns None; Git failure/timeout, unreadable content,
+truncation, malformed metadata and oversize refuse. Empty/non-UTF-8 raw blobs
+may be read successfully but config parsing refuses them.
+Missing required gate rows refuse; NOT_COVERED refuses. Nonzero verify,
+validate and self-test steps refuse even with partial output. A scan error
+without the expected filename refuses; timeout propagates and is recorded as
+error/missing rows. Failed/timeout status steps and empty/truncated/binary JSON
+refuse. Nonmapping self-test report raises and main records error/refusal.
+Nonzero/timed-out bootstrap, timed-out clone and failed fixture/merge Git steps
+refuse. Missing/mismatched handoff fields and empty/nonmapping capabilities refuse.
+Blob/YAML mutations do not apply to predicates consuming process/row/status
+objects; those use absent/empty/malformed corresponding evidence above.
+
+Probe boundaries
+These are unit fault injections into real oracle functions and main predicates;
+materialization, installer, provider and Git dependencies are mocked. They are
+not installed-runtime, release-provenance or end-to-end execution evidence.
+The baseline control permits every row except the intentional AWF-233 scenario.
+The test runner must verify expected-failure tracebacks identify AssertionError as the failure,
+so incidental setup/import errors cannot masquerade as discovered gaps.
+The fixture added_lines mutation specifically demonstrates non-consumption;
+no claim is made that materialize currently emits this additional field.
+
+Slice 2 plan (production changes require a new slice)
+1. Reject duplicate keys recursively before transformation, including the JSON
+   branch. Refuse missing required mapping evidence while retaining expressly
+   documented field migrations. Bind before/after owner inventory completeness.
+2. Resolve G6/G7 append-only conflict with the owner before modifying code or
+   existing tests. Do not silently relabel a replacement as prefix preservation.
+3. Require structured successful install/integrity/config/self-test evidence,
+   real installed interpreter, successful clone, validated scan findings,
+   nonempty expected external inventory, complete capability/status/request
+   evidence, and noncontradictory ACTIVE observations.
+4. Reject absent evidence/nonboolean success and repeated row names. Emit
+   oracle_coverage keyed by REQUIRED, with source check, scenario IDs, executed
+   probes, observed outcome, coverage state and reason for each unexercised
+   clause. Report missing evidence and coverage explicitly; do not count a
+   NOT_COVERED scenario as passing. Bind coverage to the report/source digest.
+   Add tests for removed row/coverage/log entries; remove expectedFailure only
+   when the unchanged refusal assertion passes after the production fix.
+5. Coordinate G9 with AWF-228; do not implement its added_lines fix twice.
+   AWF-233 owns the missing read_only_external_resource_admission scenario.
+   Existing aggregate rejection of its NOT_COVERED row already works; keep it.
+
+NEEDS_OWNER before slice 2, existing assertions preserved here:
+scripts/tests/test_ac42_e2e.py:78-82 accepts all PASS rows without evidence (G22).
+scripts/tests/test_ac42_e2e.py:247-269 explicitly accepts historical rewrite,
+CRLF replacement, EOF replacement and deduplication (G6/G7).
+scripts/tests/test_ac42_e2e.py:271-279 also expects historical replacement while
+preserving a later owner terminal. These expectations conflict with strict
+append-only refusal. Owner must select the policy and authorize exact test
+changes; no existing assertion/file was changed in this slice.

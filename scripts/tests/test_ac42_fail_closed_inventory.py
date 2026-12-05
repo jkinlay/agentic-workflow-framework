@@ -1,0 +1,608 @@
+"""AWF-222 slice 1b: refusal contracts, deliberately red until slice 2.
+
+See ac42_gap_inventory.txt for the base-bound inventory and fix boundaries.
+The orchestration probes execute main's real row predicates, with local fixture,
+Git, installer and child-process dependencies mocked. No Git writes or children
+are needed. A passing row is tested directly: the unrelated required
+NOT_COVERED admission row must not mask a false PASS elsewhere.
+"""
+from __future__ import annotations
+
+from contextlib import ExitStack, redirect_stderr, redirect_stdout
+import copy
+import importlib.util
+import io
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest import mock
+import uuid
+
+ROOT = Path(__file__).resolve().parents[2]
+CONFIG = ".agentic/PROJECT_CONFIG.yaml"
+INSTALLED = ".agentic/installed-manifest.json"
+BEFORE = (b"template: {expected_workflow_version: 1.9.2}\n"
+          b"jira: {cloud_id: KEEP, provider_project_id: KEEP, controller_actor_id: KEEP}\n"
+          b"execution: {risk_tiers: {tier3_review: KEEP}}\n"
+          b"owner: {retained: KEEP}\n")
+
+
+def harness():
+    spec = importlib.util.spec_from_file_location("ac42_inventory_subject", ROOT / "scripts/ac42_e2e.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+class ConfigRefusalTests(unittest.TestCase):
+    def setUp(self):
+        self.h = harness()
+        self.after = BEFORE.replace(b"1.9.2", self.h.VERSION.encode(), 1)
+        self.ignore = (ROOT / ".agentic/templates/operating.gitignore").read_bytes()
+
+    def decision(self, before, after):
+        return self.h.project_values_preserved(before, after, CONFIG, INSTALLED)[0]
+
+    def pair(self):
+        return ({CONFIG: BEFORE, ".gitignore": b"owner/\n", "owner.txt": b"KEEP\n"},
+                {CONFIG: self.after, ".gitignore": b"owner/\n" + self.ignore, "owner.txt": b"KEEP\n"})
+
+    def test_valid_exact_preservation(self):
+        self.assertEqual(self.after, self.h.expected_project_config(BEFORE))
+        self.assertTrue(self.decision(*self.pair()))
+
+    def test_missing_empty_truncated_non_utf8_unparseable_nonmapping_config_refused(self):
+        cases = {"missing": None, "empty": b"", "truncated": b"template: {",
+                 "not_utf8": b"\xff", "unparseable": b"a: [}",
+                 "sequence": b"[one, two]", "scalar": b"owner", "null": b"null"}
+        for side in ("before", "after"):
+            for label, raw in cases.items():
+                with self.subTest(side=side, input=label):
+                    before, after = self.pair()
+                    target = before if side == "before" else after
+                    if raw is None:
+                        target.pop(CONFIG)
+                    else:
+                        target[CONFIG] = raw
+                    self.assertFalse(self.decision(before, after))
+
+    def test_non_byte_config_is_refused_by_exception(self):
+        with self.assertRaises(TypeError):
+            self.h.expected_project_config(None)
+
+    def test_missing_template_and_jira_refused(self):
+        for line in BEFORE.splitlines(keepends=True)[:2]:
+            with self.subTest(section=line):
+                self.assertIsNone(self.h.expected_project_config(BEFORE.replace(line, b"")))
+
+    def test_nonmapping_sections_and_root_duplicate_keys_refused(self):
+        for section in (b"template", b"jira", b"execution"):
+            for value in (b"[]", b"null", b"owner"):
+                lines = [section + b": " + value + b"\n" if line.startswith(section + b":")
+                         else line for line in BEFORE.splitlines(keepends=True)]
+                with self.subTest(section=section, value=value):
+                    self.assertIsNone(self.h.expected_project_config(b"".join(lines)))
+        self.assertIsNone(self.h.expected_project_config(BEFORE + b"owner: KEEP\n"))
+        self.assertIsNone(self.h.expected_project_config(BEFORE.replace(
+            b"risk_tiers: {tier3_review: KEEP}", b"risk_tiers: []")))
+
+    def test_template_jira_and_yaml_execution_duplicates_refused(self):
+        mutations = (
+            (b"expected_workflow_version: 1.9.2", b"expected_workflow_version: 1.9.2, expected_workflow_version: 1.9.1"),
+            (b"cloud_id: KEEP", b"cloud_id: OLD, cloud_id: KEEP"),
+            (b"risk_tiers: {tier3_review: KEEP}", b"risk_tiers: {}, risk_tiers: {tier3_review: KEEP}"),
+            (b"tier3_review: KEEP", b"tier3_review: OLD, tier3_review: KEEP"),
+        )
+        for original, replacement in mutations:
+            with self.subTest(replacement=replacement):
+                self.assertIsNone(self.h.expected_project_config(BEFORE.replace(original, replacement)))
+
+    def test_after_config_extra_and_dropped_owner_keys_refused(self):
+        before, after = self.pair()
+        for raw in (self.after + b"new_owner: EXTRA\n", self.after.replace(b"owner: {retained: KEEP}\n", b"")):
+            with self.subTest(raw=raw):
+                after[CONFIG] = raw
+                self.assertFalse(self.decision(before, after))
+
+    def test_owner_file_missing_empty_truncated_non_utf8_changes_refused(self):
+        for raw in (None, b"", b"KE", b"\xff"):
+            with self.subTest(raw=raw):
+                before, after = self.pair()
+                if raw is None:
+                    after.pop("owner.txt")
+                else:
+                    after["owner.txt"] = raw
+                self.assertFalse(self.decision(before, after))
+
+    def test_gitignore_missing_truncated_shrunk_rewritten_outside_block_refused(self):
+        for raw in (None, b"", b"own", self.ignore, b"changed/\n" + self.ignore):
+            with self.subTest(raw=raw):
+                before, after = self.pair()
+                if raw is None:
+                    after.pop(".gitignore")
+                else:
+                    after[".gitignore"] = raw
+                self.assertFalse(self.decision(before, after))
+
+    def test_gitignore_absent_before_requires_exact_creation(self):
+        before, after = self.pair()
+        before.pop(".gitignore")
+        after[".gitignore"] = self.ignore
+        self.assertTrue(self.decision(before, after))
+        after[".gitignore"] = b""
+        self.assertFalse(self.decision(before, after))
+
+    def test_binary_owner_gitignore_prefix_is_preserved_as_bytes(self):
+        before, after = self.pair()
+        before[".gitignore"] = b"owner-\xff/\n"
+        after[".gitignore"] = before[".gitignore"] + self.ignore
+        self.assertTrue(self.decision(before, after))
+
+    @unittest.expectedFailure
+    def test_g1_nested_owner_duplicate_keys_must_be_refused(self):
+        # A2-G1: top-level uniqueness leaves nested owner ambiguity accepted.
+        self.assertIsNone(self.h.expected_project_config(BEFORE.replace(
+            b"retained: KEEP", b"retained: OLD, retained: KEEP")))
+
+    @unittest.expectedFailure
+    def test_g2_json_execution_duplicate_keys_must_be_refused(self):
+        # A2-G2: the JSON migration bypasses composed execution uniqueness.
+        raw = json.dumps({"template": {"expected_workflow_version": "1.9.2"},
+                          "jira": {"cloud_id": None, "provider_project_id": None, "controller_actor_id": None},
+                          "execution": {"risk_tiers": {"tier3_review": "KEEP"}}}).encode()
+        raw = raw.replace(b'"risk_tiers":', b'"risk_tiers": {}, "risk_tiers":')
+        self.assertIsNone(self.h.expected_project_config(raw))
+
+    @unittest.expectedFailure
+    def test_g3_json_tier_duplicate_keys_must_be_refused(self):
+        # A2-G3: JSON duplicate tier values are silently collapsed.
+        raw = (b'{"template":{"expected_workflow_version":"1.9.2"},'
+               b'"jira":{"cloud_id":null,"provider_project_id":null,"controller_actor_id":null},'
+               b'"execution":{"risk_tiers":{"tier3_review":"OLD","tier3_review":"KEEP"}}}')
+        self.assertIsNone(self.h.expected_project_config(raw))
+
+    @unittest.expectedFailure
+    def test_g4_missing_execution_must_be_refused(self):
+        # A2-G4: absent evidence is synthesized instead of refused.
+        raw = BEFORE.replace(b"execution: {risk_tiers: {tier3_review: KEEP}}\n", b"")
+        self.assertIsNone(self.h.expected_project_config(raw))
+
+    @unittest.expectedFailure
+    def test_g5_missing_risk_tiers_must_be_refused(self):
+        # A2-G5: absent execution.risk_tiers is synthesized.
+        self.assertIsNone(self.h.expected_project_config(BEFORE.replace(
+            b"execution: {risk_tiers: {tier3_review: KEEP}}", b"execution: {}")))
+
+    @unittest.expectedFailure
+    def test_g6_historical_gitignore_rewrite_must_be_refused(self):
+        # A2-G6: replacement is incorrectly described as prefix preservation.
+        before, after = self.pair()
+        before[".gitignore"] += self.ignore.replace(b".agentic/.venv/\n", b".agentic/legacy-runtime/\n")
+        self.assertFalse(self.decision(before, after))
+
+    @unittest.expectedFailure
+    def test_g7_gitignore_shrink_by_deduplication_must_be_refused(self):
+        # A2-G7: removing a complete repeated block is accepted.
+        before, after = self.pair()
+        before[".gitignore"] += self.ignore + self.ignore
+        self.assertLess(len(after[".gitignore"]), len(before[".gitignore"]))
+        self.assertFalse(self.decision(before, after))
+
+    @unittest.expectedFailure
+    def test_g8_new_owner_file_must_not_escape_inventory(self):
+        # A2-G8: only before-side filenames participate in changed detection.
+        before, after = self.pair()
+        after["extra-owner.txt"] = b"UNEXPECTED\n"
+        self.assertFalse(self.decision(before, after))
+
+
+class RowRefusalTests(unittest.TestCase):
+    def setUp(self):
+        self.h = harness()
+
+    def main_report(self, *, step_name=None, code=0, output="", self_report="valid",
+                    observed=None, requests=None, install_result=None, clone_code=0,
+                    timeout=False, added_lines="present", external_missing=False,
+                    bootstrap=False, clone_timeout=False, git_failure=None, snapshot=None):
+        # Retain scratch under the caller's system TEMP; inherit permissions.
+        scratch = Path(tempfile.gettempdir()) / ("ac42-inventory-" + uuid.uuid4().hex)
+        scratch.mkdir()
+        project = scratch / "work/project"
+        after = BEFORE.replace(b"1.9.2", self.h.VERSION.encode(), 1)
+        ignore = (ROOT / ".agentic/templates/operating.gitignore").read_bytes()
+        owner_before = {CONFIG: BEFORE, ".gitignore": b"owner/\n", "owner.txt": b"KEEP\n"}
+        owner_after = {CONFIG: after, ".gitignore": b"owner/\n" + ignore, "owner.txt": b"KEEP\n"}
+        head = "a" * 40
+        status = {"project_state": "ACTIVE", "line": "ACTIVE recorded fixture",
+                  "checks": [{"name": "receipt", "state": "PASS"}],
+                  "capabilities": {"local": {"state": "PASS"}}}
+        if observed is not None:
+            status.update(observed)
+        calls = []
+
+        def materialize(version, destination):
+            for name, raw in owner_before.items():
+                path = destination / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(raw)
+            value = {"owner_files": list(owner_before)}
+            if added_lines != "missing":
+                value["added_lines"] = ["owner/" ] if added_lines == "present" else []
+            return value
+
+        def load(path):
+            return {"github": {"repository": "fixture/project", "repository_id": 7, "base_branch": "main"}}
+
+        def run(command, cwd, **kwargs):
+            command = [str(part) for part in command]
+            calls.append(command)
+            name = next((part for part in command if part in ("verify-installation", "validate-config", "publication-scan")), None)
+            if any(part.endswith("bootstrap_project.py") for part in command):
+                name = "upgrade"
+            if any(part.endswith("self_test.py") for part in command):
+                name = "self_test"
+                sidecar = Path(command[command.index("--report") + 1])
+                if self_report != "missing":
+                    raw = {"status": "PASS", "tests": {"run": 1, "failures": 0, "errors": 0}, "test_log": "Ran 1 test\nOK"}
+                    raw = raw if self_report == "valid" else self_report
+                    sidecar.write_bytes(raw if isinstance(raw, bytes) else json.dumps(raw).encode())
+            selected = name == step_name
+            if selected and timeout:
+                raise subprocess.TimeoutExpired(command, 1800, output=b"partial output")
+            stdout = output if selected else ("notes-ac43.md" if name == "publication-scan" else "{}")
+            return {"command": command, "exit_code": code if selected else (1 if name == "publication-scan" else 0),
+                    "stdout_tail": stdout, "stderr_tail": "partial output" if selected else ""}
+
+        import upgrade_fixtures
+        import agentic.canonical
+        import agentic.installer
+        import agentic.handoff
+        def git(repo, *arguments):
+            if arguments[0] == git_failure:
+                raise RuntimeError("fixture Git failure with partial output")
+            return head
+
+        with ExitStack() as stack:
+            patches = (
+                mock.patch.object(upgrade_fixtures, "materialize", materialize),
+                mock.patch.object(upgrade_fixtures, "verify_materialized"),
+                mock.patch.object(agentic.canonical, "load", load),
+                mock.patch.object(agentic.installer, "install", return_value={} if install_result is None else install_result),
+                mock.patch.object(agentic.handoff, "build_snapshot", return_value=snapshot if snapshot is not None else {
+                    "awf": {"project_state": {"value": status["project_state"]}}, "repository": {"head": {"value": head}}}),
+                mock.patch.object(self.h, "git", side_effect=git),
+                mock.patch.object(self.h, "run", run),
+                mock.patch.object(self.h, "owner_blob", side_effect=lambda repo, commit, name: (owner_before if commit == head and commit != "HEAD" else owner_after).get(name)),
+                mock.patch.object(self.h, "provider_fixture", return_value={}),
+                mock.patch.object(self.h.shutil, "copytree"),
+                mock.patch.object(self.h, "installed_active_status", return_value=(status, {"command": ["fixture"], "exit_code": 0}, ["fixture-request"] if requests is None else requests)),
+                mock.patch.object(self.h, "clone_with_autocrlf", return_value={"exit_code": clone_code, "stderr_tail": "partial output"},
+                                  side_effect=subprocess.TimeoutExpired("clone", 1800, output=b"partial") if clone_timeout else None),
+                mock.patch.object(Path, "unlink"),
+            )
+            for patch in patches:
+                stack.enter_context(patch)
+            if external_missing:
+                stack.enter_context(mock.patch.object(self.h, "tree_digest", return_value={}))
+            with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                arguments = ["--work", str(scratch / "work"), "--evidence", str(scratch / "report.json")]
+                if bootstrap:
+                    arguments += ["--runtime-wheelhouse", str(scratch / "wheelhouse")]
+                self.h.main(arguments)
+        return json.loads((scratch / "report.json").read_text(encoding="utf-8")), calls
+
+    def refused(self, report, row):
+        self.assertNotEqual("PASS", report["rows"].get(row, {}).get("result"), report["rows"])
+
+    def test_control_reaches_every_row_and_not_covered_refuses_gate(self):
+        report, _ = self.main_report()
+        self.assertNotIn("error", report)
+        self.assertEqual(set(self.h.REQUIRED), set(report["rows"]))
+        self.assertEqual({"PASS"}, {row["result"] for name, row in report["rows"].items()
+                                  if name != "read_only_external_resource_admission"})
+        self.assertEqual("NOT_COVERED", report["rows"]["read_only_external_resource_admission"]["result"])
+        self.assertEqual("FAIL", report["result"])
+        self.assertFalse(report["gate_eligible"])
+
+    def test_missing_row_nonzero_steps_and_timeout_partial_output_refused(self):
+        rows = {name: {"result": "PASS", "evidence": {"observed": True}} for name in self.h.REQUIRED}
+        for name in self.h.REQUIRED:
+            with self.subTest(missing=name):
+                missing = copy.deepcopy(rows)
+                missing.pop(name)
+                self.assertEqual("FAIL", self.h.gate_outcome(missing, execution_eligible=True)["result"])
+        for name in ("verify-installation", "validate-config", "self_test", "publication-scan"):
+            row = {"verify-installation": "verify_installation", "validate-config": "validate_config",
+                   "self_test": "self_test", "publication-scan": "history_sensitive_value_blocked"}[name]
+            with self.subTest(step=name, kind="nonzero"):
+                report, _ = self.main_report(step_name=name, code=2, output="partial output")
+                self.refused(report, row)
+            with self.subTest(step=name, kind="timeout"):
+                report, _ = self.main_report(step_name=name, timeout=True)
+                self.assertIn("TimeoutExpired", report["error"])
+                self.refused(report, row)
+
+    def test_bootstrap_clone_and_git_partial_failures_refused(self):
+        for timeout in (False, True):
+            with self.subTest(step="bootstrap", timeout=timeout):
+                report, _ = self.main_report(bootstrap=True, step_name="upgrade", code=2, timeout=timeout, output="partial")
+                self.refused(report, "upgrade")
+        report, _ = self.main_report(clone_timeout=True)
+        self.assertIn("TimeoutExpired", report["error"])
+        self.refused(report, "autocrlf_fresh_clone")
+        for command, row in (("init", "fixture"), ("merge", "adoption_merge")):
+            with self.subTest(git=command):
+                report, _ = self.main_report(git_failure=command)
+                self.assertIn("error", report)
+                self.refused(report, row)
+
+    def test_missing_handoff_fields_and_empty_capabilities_refused(self):
+        for snapshot in ({}, {"awf": {"project_state": {"value": "ACTIVE"}}, "repository": {}},
+                         {"awf": {"project_state": {"value": "CONFIGURED"}}, "repository": {"head": {"value": "a" * 40}}}):
+            with self.subTest(snapshot=snapshot):
+                report, _ = self.main_report(snapshot=snapshot)
+                self.refused(report, "handoff_snapshot")
+        for matrix in (None, {}, [], "unparseable"):
+            with self.subTest(matrix=matrix):
+                report, _ = self.main_report(observed={"capabilities": matrix})
+                self.refused(report, "capability_matrix")
+
+    @unittest.expectedFailure
+    def test_g9_fixture_added_lines_absent_must_be_refused(self):
+        # A2-G9 / AWF-228 overlap: added_lines is never asserted in main.
+        report, _ = self.main_report(added_lines="missing")
+        self.refused(report, "fixture")
+
+    @unittest.expectedFailure
+    def test_g9_fixture_added_lines_empty_must_be_refused(self):
+        # A2-G9 / AWF-228 overlap: an empty inventory is equally unchecked.
+        report, _ = self.main_report(added_lines="empty")
+        self.refused(report, "fixture")
+
+    @unittest.expectedFailure
+    def test_g10_failed_install_result_must_be_refused(self):
+        # A2-G10: in-process upgrade unconditionally records ok=True.
+        report, _ = self.main_report(install_result={"status": "FAILED", "installed": False})
+        self.refused(report, "upgrade")
+
+    @unittest.expectedFailure
+    def test_g10_missing_install_result_must_be_refused(self):
+        # A2-G10: absent status and installed fields are accepted too.
+        report, _ = self.main_report(install_result={})
+        self.refused(report, "upgrade")
+
+    @unittest.expectedFailure
+    def test_g10_bootstrap_missing_success_evidence_must_be_refused(self):
+        # A2-G10: the CLI path also accepts absent output on exit zero.
+        report, _ = self.main_report(bootstrap=True, step_name="upgrade", output="")
+        self.refused(report, "upgrade")
+
+    @unittest.expectedFailure
+    def test_g11_verify_missing_output_must_be_refused(self):
+        # A2-G11: exit zero alone proves no integrity result.
+        report, _ = self.main_report(step_name="verify-installation", output="")
+        self.refused(report, "verify_installation")
+
+    @unittest.expectedFailure
+    def test_g11_verify_negative_output_must_be_refused(self):
+        # A2-G11: contradictory structured output is ignored.
+        report, _ = self.main_report(step_name="verify-installation", output='{"integrity_valid":false}')
+        self.refused(report, "verify_installation")
+
+    @unittest.expectedFailure
+    def test_g11_verify_unparseable_output_must_be_refused(self):
+        # A2-G11: truncated and replacement-decoded evidence is unchecked.
+        report, _ = self.main_report(step_name="verify-installation", output="{partial\ufffd")
+        self.refused(report, "verify_installation")
+
+    @unittest.expectedFailure
+    def test_g12_validate_unparseable_output_must_be_refused(self):
+        # A2-G12: no accepted configuration evidence is parsed.
+        report, _ = self.main_report(step_name="validate-config", output="{partial")
+        self.refused(report, "validate_config")
+
+    @unittest.expectedFailure
+    def test_g12_validate_negative_output_must_be_refused(self):
+        # A2-G12: rejected validation output still produces PASS.
+        report, _ = self.main_report(step_name="validate-config", output='{"status":"REJECTED"}')
+        self.refused(report, "validate_config")
+
+    @unittest.expectedFailure
+    def test_g12_validate_missing_output_must_be_refused(self):
+        # A2-G12: no result bytes are required when the exit is zero.
+        report, _ = self.main_report(step_name="validate-config", output="")
+        self.refused(report, "validate_config")
+
+    @unittest.expectedFailure
+    def test_g13_missing_self_test_report_must_be_refused(self):
+        # A2-G13: the UNREADABLE summary does not affect row success.
+        report, _ = self.main_report(self_report="missing")
+        self.refused(report, "self_test")
+
+    @unittest.expectedFailure
+    def test_g13_truncated_self_test_report_must_be_refused(self):
+        # A2-G13: partial report with a zero exit is still PASS.
+        report, _ = self.main_report(self_report=b'{"status":')
+        self.refused(report, "self_test")
+
+    @unittest.expectedFailure
+    def test_g13_non_utf8_self_test_report_must_be_refused(self):
+        # A2-G13: UnicodeDecodeError is caught as ValueError, then ignored.
+        report, _ = self.main_report(self_report=b"\xff")
+        self.refused(report, "self_test")
+
+    @unittest.expectedFailure
+    def test_g13_empty_self_test_report_must_be_refused(self):
+        # A2-G13: empty report bytes become an ignored UNREADABLE summary.
+        report, _ = self.main_report(self_report=b"")
+        self.refused(report, "self_test")
+
+    @unittest.expectedFailure
+    def test_g14_failed_self_test_summary_must_be_refused(self):
+        # A2-G14: report status/failures/errors are diagnostic only.
+        report, _ = self.main_report(self_report={"status": "FAILED", "tests": {"run": 1, "failures": 1, "errors": 1}})
+        self.refused(report, "self_test")
+
+    @unittest.expectedFailure
+    def test_g15_missing_self_test_counts_and_log_must_be_refused(self):
+        # A2-G15: absent run/count/log fields do not prevent PASS.
+        report, _ = self.main_report(self_report={"status": "PASS"})
+        self.refused(report, "self_test")
+
+    @unittest.expectedFailure
+    def test_g15_zero_self_test_count_and_failure_log_must_be_refused(self):
+        # A2-G15: zero executed tests and a contradictory log still pass.
+        report, _ = self.main_report(self_report={"status": "PASS", "tests": {"run": 0, "failures": 0, "errors": 0},
+                                                  "test_log": "FAIL: retained failure"})
+        self.refused(report, "self_test")
+
+    @unittest.expectedFailure
+    def test_g16_missing_installed_interpreter_must_be_refused(self):
+        # A2-G16: main substitutes the source interpreter for absent runtime.
+        report, calls = self.main_report()
+        self.assertTrue(any("verify-installation" in call and call[0] == sys.executable for call in calls))
+        self.refused(report, "verify_installation")
+
+    @unittest.expectedFailure
+    def test_g17_active_missing_line_and_checks_must_be_refused(self):
+        # A2-G17: ACTIVE with no supporting checks or status line passes.
+        report, _ = self.main_report(observed={"checks": [], "line": None}, requests=[])
+        self.refused(report, "active_single_status_run")
+
+    @unittest.expectedFailure
+    def test_g18_active_contradictory_blocker_must_be_refused(self):
+        # A2-G18: blockers are collected but ignored by the row predicate.
+        report, _ = self.main_report(observed={"checks": [{"name": "receipt", "state": "FAIL"}]})
+        self.refused(report, "active_single_status_run")
+
+    @unittest.expectedFailure
+    def test_g19_incomplete_capability_matrix_must_be_refused(self):
+        # A2-G19: any nonempty dict, including a null row, is accepted.
+        report, _ = self.main_report(observed={"capabilities": {"missing": None}})
+        self.refused(report, "capability_matrix")
+
+    @unittest.expectedFailure
+    def test_g20_clone_failure_with_partial_output_must_be_refused(self):
+        # A2-G20: clone exit is discarded before the later verify result.
+        report, _ = self.main_report(clone_code=2)
+        self.refused(report, "autocrlf_fresh_clone")
+
+    @unittest.expectedFailure
+    def test_g21_history_operational_error_naming_file_must_be_refused(self):
+        # A2-G21: nonzero plus filename is not a scan finding.
+        report, _ = self.main_report(step_name="publication-scan", code=2, output="cannot read notes-ac43.md")
+        self.refused(report, "history_sensitive_value_blocked")
+
+    @unittest.expectedFailure
+    def test_g22_missing_row_evidence_must_be_refused(self):
+        # A2-G22: gate_outcome trusts PASS without any evidence payload.
+        rows = {name: {"result": "PASS"} for name in self.h.REQUIRED}
+        self.assertEqual("FAIL", self.h.gate_outcome(rows, execution_eligible=True)["result"])
+
+    @unittest.expectedFailure
+    def test_g23_gate_record_missing_evidence_must_be_refused(self):
+        # A2-G23: a truthy ok can create PASS with absent evidence.
+        gate = self.h.Gate()
+        with redirect_stderr(io.StringIO()):
+            gate.record("fixture", True, None)
+        self.assertNotEqual("PASS", gate.rows["fixture"]["result"])
+
+    @unittest.expectedFailure
+    def test_g23_truthy_nonboolean_ok_must_be_refused(self):
+        # A2-G23: a string meaning false is treated as successful evidence.
+        gate = self.h.Gate()
+        with redirect_stderr(io.StringIO()):
+            gate.record("fixture", "false", {"observed": False})
+        self.assertNotEqual("PASS", gate.rows["fixture"]["result"])
+
+    @unittest.expectedFailure
+    def test_g24_duplicate_row_must_not_erase_failure(self):
+        # A2-G24: second record silently overwrites an earlier refusal.
+        gate = self.h.Gate()
+        with redirect_stderr(io.StringIO()):
+            gate.record("fixture", False, {"error": "missing"})
+            gate.record("fixture", True, {"observed": True})
+        self.assertNotEqual("PASS", gate.rows["fixture"]["result"])
+
+    @unittest.expectedFailure
+    def test_g25_empty_external_inventory_must_be_refused(self):
+        # A2-G25: equality of empty inventories proves no file was checked.
+        report, _ = self.main_report(external_missing=True)
+        self.refused(report, "external_data_unchanged")
+
+    @unittest.expectedFailure
+    def test_g26_oracle_must_report_own_coverage(self):
+        # A2-G26: rows exist, but no explicit coverage inventory is emitted.
+        report, _ = self.main_report()
+        self.assertIn("oracle_coverage", report)
+        self.assertEqual(set(self.h.REQUIRED), set(report["oracle_coverage"]))
+
+    def test_nonmapping_self_test_report_refused(self):
+        report, _ = self.main_report(self_report=b"[]")
+        self.assertIn("error", report)
+        self.refused(report, "self_test")
+
+
+class InstalledStatusRefusalTests(unittest.TestCase):
+    def setUp(self):
+        self.h = harness()
+
+    def invoke(self, code=0, stdout='{"project_state":"ACTIVE"}', timeout=False):
+        work = Path(tempfile.gettempdir()) / ("ac42-status-" + uuid.uuid4().hex)
+        work.mkdir()
+        step = {"exit_code": code, "stdout": stdout, "stderr": "partial", "stderr_tail": "partial"}
+        with mock.patch.object(self.h, "run", return_value=step,
+                               side_effect=subprocess.TimeoutExpired("fixture", 1800, output=b"partial") if timeout else None):
+            return self.h.installed_active_status(Path(sys.executable), Path("workflow.py"),
+                                                  work, work, "a" * 64, {}, work)
+
+    def test_failed_timed_out_empty_truncated_non_utf8_status_refused(self):
+        for kwargs, error in (({"code": 2}, RuntimeError), ({"timeout": True}, subprocess.TimeoutExpired),
+                              ({"stdout": ""}, RuntimeError), ({"stdout": "{"}, RuntimeError),
+                              ({"stdout": b"\xff"}, RuntimeError)):
+            with self.subTest(kwargs=kwargs), self.assertRaises(error):
+                self.invoke(**kwargs)
+
+    @unittest.expectedFailure
+    def test_g27_missing_provider_request_log_must_be_refused(self):
+        # A2-G27: a missing requests.jsonl is silently replaced with [].
+        with self.assertRaises(RuntimeError):
+            self.invoke()
+
+
+class OwnerBlobRefusalTests(unittest.TestCase):
+    def test_missing_unreadable_truncated_and_invalid_metadata_blobs_refused(self):
+        h = harness()
+        def result(raw=b"", code=0):
+            return subprocess.CompletedProcess([], code, stdout=raw, stderr=b"partial")
+        listing = b"100644 blob " + b"a" * 40 + b"\towner.txt\0"
+        with mock.patch.object(h.subprocess, "run", return_value=result()):
+            self.assertIsNone(h.owner_blob(ROOT, "fixture", "owner.txt"))
+        cases = (([result(code=2)], RuntimeError),
+                 ([result(listing), result(b"4"), result(b"KE")], RuntimeError),
+                 ([result(listing), result(code=2)], RuntimeError),
+                 ([result(listing), result(b"4"), result(code=2)], RuntimeError),
+                 ([result(b"malformed\0")], ValueError),
+                 ([result(listing), result(b"999999999")], RuntimeError))
+        for replies, error in cases:
+            with self.subTest(replies=replies), mock.patch.object(h.subprocess, "run", side_effect=replies), self.assertRaises(error):
+                h.owner_blob(ROOT, "fixture", "owner.txt")
+        with mock.patch.object(h.subprocess, "run", side_effect=subprocess.TimeoutExpired("git", 60, output=b"partial")), self.assertRaises(subprocess.TimeoutExpired):
+            h.owner_blob(ROOT, "fixture", "owner.txt")
+
+    def test_empty_and_non_utf8_blobs_are_bytes_not_config_acceptance(self):
+        h = harness()
+        listing = b"100644 blob " + b"a" * 40 + b"\towner.txt\0"
+        for raw in (b"", b"\xff"):
+            replies = [subprocess.CompletedProcess([], 0, stdout=value, stderr=b"")
+                       for value in (listing, str(len(raw)).encode(), raw)]
+            with self.subTest(raw=raw), mock.patch.object(h.subprocess, "run", side_effect=replies):
+                self.assertEqual(raw, h.owner_blob(ROOT, "fixture", "owner.txt"))
+                self.assertIsNone(h.expected_project_config(raw))
+
+
+if __name__ == "__main__":
+    unittest.main()
