@@ -74,6 +74,54 @@ class GluedProseTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValidationError, r'README.md:2: GLUED_HYPHEN_PROSE'):
                     hygiene.check_release(root)
 
+    def test_sentence_punctuation_does_not_exempt_hyphen_glue(self):
+        root = self.release_root()
+        chain = 'owner-reviewer-critic-gate-owner'
+        for suffix in ('.', ',', ';', ':', '!', '?', ')', ']', '}', "'", '"',
+                       '\u2019', '\u201d', '\u00bb', '\u203a', '.)', '."',
+                       '.\u201d)', '...'):
+            with self.subTest(suffix=suffix):
+                (root / 'README.md').write_text(
+                    '# Guide\n\n(' + chain + suffix + '\nNext sentence.\n', encoding='utf-8')
+                with self.assertRaisesRegex(ValidationError, r'README.md:3: GLUED_HYPHEN_PROSE'):
+                    hygiene.check_release(root)
+
+    def test_unicode_hyphens_are_ascii_equivalent_inside_word_chains(self):
+        root = self.release_root()
+        words = ('owner', 'reviewer', 'critic', 'gate', 'owner')
+        for separator in ('\u2010', '\u2011', '\u2012', '\u2013', '\u2212'):
+            for chain in (separator.join(words),
+                          'owner-reviewer' + separator + 'critic-gate-owner'):
+                with self.subTest(separator=separator, chain=chain):
+                    (root / 'README.md').write_text('# Guide\n' + chain + '.', encoding='utf-8')
+                    with self.assertRaisesRegex(ValidationError, r'README.md:2: GLUED_HYPHEN_PROSE'):
+                        hygiene.check_release(root)
+
+    def test_full_width_comma_is_ascii_equivalent_between_letters(self):
+        root = self.release_root()
+        for body in ('owner\uff0creviewer', 'caf\u00e9\uff0creviewer',
+                     'owner-reviewer\uff0ccritic', 'OWNER\uff0creviewer.'):
+            with self.subTest(body=body):
+                (root / 'README.md').write_text('# Guide\n' + body, encoding='utf-8')
+                with self.assertRaisesRegex(ValidationError, r'README.md:2: GLUED_COMMA_PROSE'):
+                    hygiene.check_release(root)
+
+    def test_punctuation_and_unicode_keep_technical_and_prose_controls(self):
+        root = self.release_root()
+        for body in (
+                'Allow 3\u20135 minutes; 10\u201320 cases, and pages 3\u20135.',
+                'owner\u2013reviewer\u2013critic\u2013gate; human\u2011in\u2011the\u2011loop.',
+                'files owner-reviewer-critic-gate-owner.md. owner,reviewer.csv).',
+                'files owner\u2011reviewer\u2011critic\u2011gate\u2011owner.md.',
+                'versions v1.9.6-rc1. 1.9.6\u2011rc1; 1\uff0c234\uff0c567.',
+                'identifiers owner_review_id,critic_id. ownerReviewer,criticGate!',
+                'https://example.invalid/owner-reviewer-critic-gate-owner.',
+                'https://example.invalid/owner\u2011reviewer\u2011critic\u2011gate\u2011owner.',
+                '`owner\uff0creviewer` and `owner\u2011reviewer\u2011critic\u2011gate\u2011owner.`'):
+            with self.subTest(body=body):
+                (root / 'README.md').write_text('# Guide\n' + body, encoding='utf-8')
+                self.assertEqual('PASS', hygiene.check_release(root)['status'])
+
     def test_glued_stale_claims_are_detected(self):
         for body in ('Use-template-1.6.0', 'Use,template,1.6.0',
                      'AWF,release,1.6.0', 'managed-1.6.0-workflow'):

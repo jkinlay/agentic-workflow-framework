@@ -62,6 +62,12 @@ PROSE_TECHNICAL = re.compile(
     r"|\bv?\d+(?:[.,]\d+)*(?:-[A-Za-z0-9]+(?:\.[A-Za-z0-9]+)*)?\b",
     re.S | re.M,
 )
+# Normalize only the classification view; source bytes and word counts stay intact.
+PROSE_SEPARATORS = str.maketrans({
+    '\u2010': '-', '\u2011': '-', '\u2012': '-', '\u2013': '-', '\u2212': '-',
+    '\uff0c': ',',
+})
+TERMINAL_PUNCTUATION = re.compile(r"""[.,;:!?)\]}'"\u2019\u201d\u00bb\u203a]+(?=\s|$)""")
 GLUED_COMMA = re.compile(r"(?<=[^\W\d_]),(?=[^\W\d_])")
 # Deliberately conservative, syntactic 'dictionary-style' rule: an entire
 # chain of >=5 ASCII lowercase words, EACH >=3 letters. No dictionary lookup
@@ -75,7 +81,11 @@ GLUED_HYPHEN = re.compile(r"(?<![\w./-])[a-z]{3,}(?:-[a-z]{3,}){4,}(?![\w./-])")
 
 def glued_prose(body):
     """Return (original line, code) for comma glue and long plain-word chains."""
-    prose = PROSE_TECHNICAL.sub(lambda m: re.sub(r'[^\n]', ' ', m.group()), body)
+    # Remove sentence endings before classifying technical atoms, so a full stop
+    # cannot exempt a word chain. Internal filename/version dots remain intact.
+    prose = TERMINAL_PUNCTUATION.sub(
+        lambda m: ' ' * len(m.group()), body.translate(PROSE_SEPARATORS))
+    prose = PROSE_TECHNICAL.sub(lambda m: re.sub(r'[^\n]', ' ', m.group()), prose)
     findings = set()
     for pattern, code in ((GLUED_COMMA, 'GLUED_COMMA_PROSE'),
                           (GLUED_HYPHEN, 'GLUED_HYPHEN_PROSE')):
