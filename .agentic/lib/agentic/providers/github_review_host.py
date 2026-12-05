@@ -1334,44 +1334,8 @@ class HostDriver:
 
     def verify_baseline_owner_source(self, source, expected):
         """Authenticate the exact immutable owner comment through the host API."""
-        from ..baseline_review import accepted_context, identity
-        from ..canonical import now_text
-        context = accepted_context(self.root)
-        config = context['config']
-        require(expected['repository'] == identity(config)
-                and expected['configuration_sha256'] == sha256(canonical(config))
-                and self.c['repository'] == config['github']['repository']
-                and self.c['repository_id'] == config['github']['repository_id']
-                and config['github']['host'] == 'https://github.com',
-                'Baseline owner repository/configuration binding differs')
-        require(type(source['actor_id']) is int
-                and source['actor_id'] in config['merge_gate']['trusted_owner_ids']
-                and source['actor_id'] != config['github'].get('expected_actor_id'),
-                'Baseline signer is not a distinct trusted owner')
-        comment_id = source['source_id']
-        require(isinstance(comment_id, str) and re.fullmatch('[1-9][0-9]{0,19}', comment_id),
-                'Baseline owner source must name a numeric GitHub issue-comment ID')
-        budget = HOST_PROVIDER_RUNNER_POLICY.make_budget('baseline-owner-source')
-        self.require_repository_identity(operation_budget=budget)
-        comment = self._provider_read(f'issues/comments/{comment_id}', operation_budget=budget)
-        require(isinstance(comment, dict)
-                and type(comment.get('id')) is int and str(comment['id']) == comment_id
-                and isinstance(comment.get('user'), dict)
-                and type(comment['user'].get('id')) is int
-                and comment['user']['id'] == source['actor_id'] == expected['actor_id']
-                and comment.get('body') == source['raw_body']
-                and sha256(source['raw_body'].encode()) == expected['raw_body_sha256']
-                and comment.get('created_at') == source['created_at']
-                and comment.get('updated_at') == source['updated_at'] == source['created_at']
-                and isinstance(comment.get('html_url'), str)
-                and re.fullmatch(re.escape(f'https://github.com/{self.c["repository"]}/')
-                    + r'(?:issues|pull)/[1-9][0-9]*#issuecomment-' + comment_id,
-                    comment['html_url']),
-                'Baseline owner source is not independently authenticated')
-        require(accepted_context(self.root) == context,
-                'Baseline owner policy changed during authentication')
-        return {**expected, 'status': 'VERIFIED', 'source_id': comment_id,
-                'immutable': True, 'observed_at': now_text()}
+        from .github_baseline import verify_owner_source
+        return verify_owner_source(self.root, self.c, source, expected, self._provider_read)
 
     def _paged_provider_rows(self, suffix, *, maximum=1000,
                              operation_budget=None):

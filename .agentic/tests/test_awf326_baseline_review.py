@@ -145,6 +145,108 @@ class BaselineReviewTests(unittest.TestCase):
                                 finally:
                                     case.doCleanups()
 
+    def _assert_default_runner_baseline(self, kind, fault=None):
+        import inspect
+        import runpy
+        import subprocess
+        import test_reference_controller_adapter as fixtures
+        with tempfile.TemporaryDirectory(prefix='awf326-adapter-') as directory:
+            config = fixtures._base_config(Path(directory))
+            config['codex']['worktree_root'] = str(self.root)
+            config['github'].update(repository_id=326, expected_actor_id=9)
+            config['jira']['enabled'] = False
+            module = runpy.run_path(str(Path(__file__).resolve().parents[1]
+                                        / 'adapters/reference_controller_adapter.py'))
+            adapters = module['build_adapters'](config)
+            dispatch = adapters['dispatch_ticket']
+            runner = inspect.getclosurevars(dispatch).nonlocals['runner']
+            self.assertIs(type(runner), module['_SubprocessRunner'])
+            record = (self.review() if kind == 'baseline-review' else
+                baseline.make_record(self.root, COMMIT, kind=kind, now=NOW, reason='Owner waiver'))
+            value = self.authorize(record)
+            value['owner_source']['source_id'] = '17'
+            source = value['owner_source']
+            comment = {'id': 17, 'user': {'id': 7}, 'body': source['raw_body'],
+                'created_at': NOW, 'updated_at': NOW,
+                'html_url': 'https://github.com/example/project/pull/1#issuecomment-17'}
+            if fault == 'forged':
+                source['actor_id'] = 8
+            elif fault == 'unauthenticated':
+                comment['user']['id'] = 99
+            elif fault == 'boolean_actor':
+                comment['user']['id'] = True
+            elif fault == 'edited':
+                comment['updated_at'] = '2026-12-03T12:01:00Z'
+            elif fault == 'body':
+                comment['body'] += ' extra'
+            elif fault == 'comment_id':
+                comment['id'] = 18
+            elif fault == 'created_at':
+                comment['created_at'] = '2026-12-03T11:59:00Z'
+            elif fault == 'foreign_url':
+                comment['html_url'] = 'https://github.com/foreign/project/pull/1#issuecomment-17'
+            elif fault == 'source_id':
+                source['source_id'] = '../17'
+            calls = []
+            def transport(argv, **kwargs):
+                calls.append(list(argv))
+                self.assertEqual([config['github']['executable']['path'], 'api',
+                    '--hostname', 'github.com', '--method', 'GET'], list(argv[:-1]))
+                self.assertIn(argv[-1], ('repos/example/project', 'repos/example/project/issues/comments/17'))
+                self.assertFalse(kwargs['shell'])
+                self.assertEqual(20, kwargs['timeout'])
+                self.assertIs(kwargs['stdin'], subprocess.DEVNULL)
+                if fault == 'unavailable':
+                    raise OSError('Provider unavailable')
+                if fault == 'timeout':
+                    raise subprocess.TimeoutExpired(argv, kwargs['timeout'])
+                if argv[-1] == 'repos/example/project':
+                    data = {'id': 999 if fault == 'wrong_repository' else 326}
+                else:
+                    data = comment
+                raw = json.dumps(data).encode('utf-8')
+                if fault == 'oversize':
+                    raw = b'x' * (module['MAX_OUTPUT'] + 1)
+                elif fault == 'invalid_json':
+                    raw = b'{'
+                elif fault == 'invalid_utf8':
+                    raw = b'\xff'
+                return SimpleNamespace(returncode=1 if fault == 'nonzero' else 0,
+                                       stdout=raw, stderr=b'')
+            gate = self.gate(value, dispatch.verify_baseline_owner_source)
+            with patch.object(module['subprocess'], 'run', side_effect=transport), \
+                 patch('agentic.canonical.now_text', return_value=NOW):
+                if fault is None:
+                    expected = 'ACCEPTED' if kind == 'baseline-review' else 'WAIVED'
+                    self.assertEqual(expected, gate.require_worker(NOW)['status'])
+                    self.assertEqual(expected, baseline.require_development_dispatch(gate, self.root, NOW)['status'])
+                    self.assertEqual(['repos/example/project', 'repos/example/project/issues/comments/17'] * 2,
+                                     [argv[-1] for argv in calls])
+                else:
+                    self.assertEqual('BLOCKED', gate.status(NOW)['status'])
+                    with self.assertRaisesRegex(ValidationError, 'BASELINE_REVIEW_REQUIRED'):
+                        gate.require_worker(NOW)
+                    with self.assertRaisesRegex(ValidationError, 'BASELINE_REVIEW_REQUIRED'):
+                        baseline.require_development_dispatch(gate, self.root, NOW)
+            if fault in ('forged', 'source_id'):
+                self.assertEqual([], calls)
+            else:
+                self.assertTrue(calls)
+
+    def test_default_runner_accepts_review_and_waiver(self):
+        for kind in ('baseline-review', 'baseline-waiver'):
+            with self.subTest(kind=kind):
+                self._assert_default_runner_baseline(kind)
+
+    def test_default_runner_rejects_forged_or_unverifiable_acceptance(self):
+        for kind in ('baseline-review', 'baseline-waiver'):
+            for fault in ('forged', 'unauthenticated', 'boolean_actor', 'edited', 'body',
+                          'comment_id', 'created_at', 'foreign_url', 'source_id',
+                          'wrong_repository', 'unavailable', 'timeout', 'oversize',
+                          'invalid_json', 'invalid_utf8', 'nonzero'):
+                with self.subTest(kind=kind, fault=fault):
+                    self._assert_default_runner_baseline(kind, fault)
+
     def test_missing_host_verifier_is_a_coded_configuration_error(self):
         source = Path(__file__).resolve().parents[1] / 'scripts/review_loop.py'
         tree = ast.parse(source.read_text(encoding='utf-8'))

@@ -68,6 +68,17 @@ class _SubprocessRunner:
 		self._overlap_operations = {}
 		self._budget_record_dir = None if record_dir is None else Path(record_dir)
 
+	def bind_baseline_owner_source(self, root, github, provider_read):
+		_require(callable(provider_read), 'Baseline provider reader is unavailable')
+		self._baseline_owner_source = (Path(root), deepcopy(github), provider_read)
+
+	def verify_baseline_owner_source(self, source, expected):
+		from agentic.providers.github_baseline import verify_owner_source
+		binding = getattr(self, '_baseline_owner_source', None)
+		_require(binding is not None, 'Baseline owner-source binding is unavailable')
+		root, github, provider_read = binding
+		return verify_owner_source(root, github, source, expected, provider_read)
+
 	def _budget_record(self, binding):
 		from agentic.budget_enrollment import validate_binding
 		validate_binding(binding)
@@ -1149,6 +1160,20 @@ def _build(config):
 			args += ['--paginate', '--slurp']
 		output = command(gh_executable, [*args, path], timeout_override=MAX_SECONDS if paginate else None)
 		return _json_output(output)
+
+	if default_runner:
+		def baseline_provider_read(suffix, *, operation_budget):
+			from agentic.canonical import loads
+			operation_budget.start_operation()
+			path = 'repos/' + github['repository'] + ('/' + suffix if suffix else '')
+			output = command(gh_executable, ['api', '--hostname', 'github.com', '--method', 'GET', path],
+				timeout_override=min(timeout, MAX_SECONDS))
+			_require(isinstance(output, str), 'Baseline provider response is not JSON text')
+			operation_budget.consume(len(output.encode('utf-8')))
+			value = loads(output)
+			_require(isinstance(value, dict), 'Baseline provider response is not an object')
+			return value
+		runner.bind_baseline_owner_source(worktree_root, github, baseline_provider_read)
 
 	def gh_json_etag(path, *, compare=False):
 		_text(path, 'GitHub API path', maximum=2048)

@@ -10,7 +10,7 @@ The machine manifest excludes itself and this human-readable file to avoid recur
 | `.agentic/NOTICE` | `778aa28d13e57cd0626adeb12099588fe0cf5e3eaa40e059b2409e855931ac57` |
 | `.agentic/PROJECT_CONFIG.yaml` | `9a8204f7efaec35abe61a9c084711c262db4f23aa8b94ca58c4dec940174b13e` |
 | `.agentic/SPECIFICATION.md` | `8aa89f86cabd9c5a0e2deafe3ce6d9864122f8ad99fd3965ef8c413b52ada1eb` |
-| `.agentic/adapters/reference_controller_adapter.py` | `268ee8fc5ff83fbc0062706aad3bddb46309647c543be030fddd65299f027eaf` |
+| `.agentic/adapters/reference_controller_adapter.py` | `d1f92616f0654719771e726b6e67fc873613a3261ae4b03d122f124deb24cbf8` |
 | `.agentic/adapters/slack_reporting_adapter.py` | `9d23cc278f97892231a3488bf14b739e641f27be079d3925001f4ab3c750c0fd` |
 | `.agentic/adapters/teams_reporting_adapter.py` | `fed76c9ec296c5337d8c8005139d512a89d996e552e363d1aed27d8c91840eed` |
 | `.agentic/benchmarks/native/EVALUATION-v1.8.2.md` | `4de70e8687980cf62c2073afc1bd3013b5c55dfd0c5d10474a5ec61f20740cc2` |
@@ -178,7 +178,8 @@ The machine manifest excludes itself and this human-readable file to avoid recur
 | `.agentic/lib/agentic/providers/codex_subprocess_limiter.py` | `9a3266d4db725d94fcb43110743d91afa33adf165fc51343765eac2b12b219b6` |
 | `.agentic/lib/agentic/providers/codex_token_limiter.py` | `409c9ee726fb320da04e98415acd8c4709b32a637e8fd0b7f0ae16acbf9b526f` |
 | `.agentic/lib/agentic/providers/github.py` | `5a66937471197750734a366e4765e5e4359b575ffd861a28fbe2558b76b4afc6` |
-| `.agentic/lib/agentic/providers/github_review_host.py` | `0dc6fd651d31adb7cbfcc9695bae62313c87cfccd9db4bab29ba1e325b84ed99` |
+| `.agentic/lib/agentic/providers/github_baseline.py` | `f37404e42f30b4c824f21538fb61461db034308dff667fc6584e205f59f63b11` |
+| `.agentic/lib/agentic/providers/github_review_host.py` | `0cacd1c04a1c26f01c2f57ab301e79aeab87e191c51874d934d20909ee746c49` |
 | `.agentic/lib/agentic/providers/github_reviewer_removal.py` | `6bdbe9065e3ffe29561113e5c267b4cb033b9e01855b4597e09ec8056f3cbf8e` |
 | `.agentic/lib/agentic/providers/github_status.py` | `92787b02162d5debc88a1d35cb603177e54e85ba85d41d00bdc05e10b5749aa1` |
 | `.agentic/lib/agentic/publication.py` | `efee34da1076a136ebeea5a7baf2364dba533a3b727070c380689c2bfa65f9cb` |
@@ -584,7 +585,7 @@ The machine manifest excludes itself and this human-readable file to avoid recur
 | `.agentic/tests/test_awf316_usage_reports.py` | `d9e2620bbc23092472202146861b4a6d70498badb3b1c20415e65c7667e8715d` |
 | `.agentic/tests/test_awf316_w8.py` | `c8b84b8af73e2f71e7351da459cf1c913fd0873310d87742158d3dbb92eb08fb` |
 | `.agentic/tests/test_awf316_w9.py` | `f8e5544bd9d45abd7f770a99214b6fe36608740a10cf4d43ee9410cce218e26f` |
-| `.agentic/tests/test_awf326_baseline_review.py` | `11ab84126aba65fabd9a8a35811b4cac630a7d13f9bbfc4ea77946dbd6b9554f` |
+| `.agentic/tests/test_awf326_baseline_review.py` | `9dd29a1db64f6e3f6e38e3e7cc2754ae65a4a2ea5c0847d1559a7f8399ce1d7d` |
 | `.agentic/tests/test_awf34_configured_allowance_closure.py` | `0c7e09f71c688cc7cfb39fad09eeaa71e31254734fa358a7bee6348ab67174b5` |
 | `.agentic/tests/test_awf36_automation_fixtures.py` | `b458c1df63a738f95d9ef26d2de1d3f815894784ea795bc737bd3acf8c63d0aa` |
 | `.agentic/tests/test_awf36_controller_automation.py` | `5284c37e0a30eb346bf64b1ca1978a354aef4275267382be63667be9ee109d6d` |
