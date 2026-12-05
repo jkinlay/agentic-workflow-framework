@@ -394,12 +394,28 @@ class ProviderProvenanceTests(unittest.TestCase):
             driver = self.configured_command_driver(directory, 'codex')
             driver._qualification_probe = True
             result = Path(directory) / 'result.json'
+            completed = result.with_name('child-completed')
             program = ('from pathlib import Path; import sys,time; '
                        'Path(sys.argv[-1]).write_bytes(b"x" * (1024 * 1024 + 1)); '
-                       'time.sleep(3)')
-            started = time.monotonic()
+                       'time.sleep(3); '
+                       'Path(sys.argv[-1]).with_name("child-completed").write_text("done")')
+            children = []
+            popen = subprocess.Popen
 
-            with patch.object(github_review_host, 'enforce_pinned_awf_skill'), \
+            def launch(*args, **kwargs):
+                child = popen(*args, **kwargs)
+                children.append(child)
+
+                def reap_child():
+                    if child.poll() is None:
+                        child.kill()
+                    child.wait(timeout=10)
+
+                self.addCleanup(reap_child)
+                return child
+
+            with patch.object(subprocess, 'Popen', side_effect=launch), \
+                    patch.object(github_review_host, 'enforce_pinned_awf_skill'), \
                     patch.object(github_review_host, 'run_bounded',
                                  wraps=github_review_host.run_bounded) as runner, \
                     self.assertRaisesRegex(ValidationError,
@@ -407,7 +423,11 @@ class ProviderProvenanceTests(unittest.TestCase):
                 driver.run('codex', ['-c', program,
                                      '--output-last-message', str(result)])
 
-            self.assertLess(time.monotonic() - started, 2)
+            self.assertEqual(len(children), 1)
+            self.assertIsNotNone(children[0].poll(), 'driver left its child running')
+            self.assertNotEqual(children[0].returncode, 0,
+                                'child reached its own normal completion')
+            self.assertFalse(completed.exists(), 'child completed its sleep')
             # Result-file monitoring must retain the closed Codex channel,
             # aggregate-output and stdin policy, rather than ad-hoc caps.
             self.assertEqual(
