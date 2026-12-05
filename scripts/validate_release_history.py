@@ -122,6 +122,27 @@ def run_scan(root, *, red=False):
     return result, (base, head, commits)
 
 
+def blocking_identities(root, result):
+    """Derive full-line identities from the scan findings and their Git blobs."""
+    # Patch additions and current-file findings use the named commit's own line
+    # numbers. Unexpected sources/deletions fail, rather than guessing a parent.
+    observed = Counter()
+    blobs = {}
+    for item in result["findings"]:
+        if item["classification"] != "BLOCKING":
+            continue
+        if not (item["source"] == "current-file" and item["change"] is None
+                or item["source"] == "patch" and item["change"] == "added"):
+            raise AssertionError("Unexpected red finding source")
+        key = item["commit"], item["path"]
+        if key not in blobs:
+            blobs[key] = git_text(root, "show", item["commit"] + ":" + item["path"]).splitlines()
+        line = blobs[key][item["line"] - 1]
+        digest = hashlib.sha256(line.encode("utf-8", "surrogatepass")).hexdigest()
+        observed[item["path"], item["detector_id"], digest, item["source"]] += 1
+    return observed
+
+
 def validate_scan(root, result, expected_range, *, red=False):
     """Reject missing coverage, wrong counts and unexpected blocking identities."""
     base, head, commits = expected_range
@@ -141,20 +162,7 @@ def validate_scan(root, result, expected_range, *, red=False):
         if result["status"] != "PASS" or blocking:
             raise AssertionError("Registered release history must PASS with zero blocking findings")
         return
-    # Patch additions and current-file findings use the named commit's own line
-    # numbers. Unexpected sources/deletions fail, rather than guessing a parent.
-    observed = Counter()
-    blobs = {}
-    for item in blocking:
-        if not (item["source"] == "current-file" and item["change"] is None
-                or item["source"] == "patch" and item["change"] == "added"):
-            raise AssertionError("Unexpected red finding source")
-        key = item["commit"], item["path"]
-        if key not in blobs:
-            blobs[key] = git_text(root, "show", item["commit"] + ":" + item["path"]).splitlines()
-        line = blobs[key][item["line"] - 1]
-        digest = hashlib.sha256(line.encode("utf-8", "surrogatepass")).hexdigest()
-        observed[item["path"], item["detector_id"], digest, item["source"]] += 1
+    observed = blocking_identities(root, result)
     expected = Counter((path, detector, digest, source)
                        for path, detector, digest in AUDITED_IDENTITIES
                        for source in ("patch", "current-file"))
@@ -171,9 +179,15 @@ def main(argv=None):
     started = time.monotonic()
     try:
         result, expected_range = run_scan(ROOT, red=args.mode == "red")
-        # Preserve the existing publication-scan schema verbatim, even if the
-        # regression assertion fails. Shell redirection retains archive evidence.
-        print(json.dumps(result, sort_keys=True, indent=2))
+        # Keep the scanner report unchanged alongside full-line identity
+        # evidence, including when the regression assertion subsequently fails.
+        identities = blocking_identities(ROOT, result)
+        evidence = {
+            "blocking_findings": sum(identities.values()),
+            "findings": [dict(path=path, detector=detector, full_line_sha256=digest)
+                         for path, detector, digest, _source in identities.elements()],
+        }
+        print(json.dumps({"scan_report": result, "identity_evidence": evidence}, sort_keys=True, indent=2))
         validate_scan(ROOT, result, expected_range, red=args.mode == "red")
     except Exception as exc:
         print("Release history regression FAILED: " + type(exc).__name__ + ": " + str(exc), file=sys.stderr)

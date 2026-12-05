@@ -66,9 +66,67 @@ class FullRangeHistoryWiringTests(unittest.TestCase):
                 regression.publication, "scan_repository", return_value=self.report) as scan:
             code, output, error = self.invoke("green")
         self.assertEqual(0, code, error)
-        self.assertEqual(self.report, json.loads(output))
+        self.assertEqual(self.report, json.loads(output)["scan_report"])
         scan.assert_called_once_with(ROOT, self.range[0], self.range[1])
         self.assertIs(registry, regression.publication._HISTORICAL_SELF_REFERENCES)
+
+    def test_green_emits_zero_blocking_identity_evidence(self):
+        before = copy.deepcopy(self.report)
+        with patch.object(regression, "release_range", return_value=self.range), patch.object(
+                regression.publication, "scan_repository", return_value=self.report):
+            code, output, error = self.invoke("green")
+        self.assertEqual(0, code, error)
+        payload = json.loads(output)
+        self.assertEqual({"scan_report", "identity_evidence"}, set(payload))
+        self.assertEqual(before, payload["scan_report"])
+        self.assertEqual({"blocking_findings": 0, "findings": []}, payload["identity_evidence"])
+        self.assertEqual(before, self.report)
+
+    def test_red_emits_exact_identities_from_scanner_findings_even_when_unexpected(self):
+        lines = ["prefix matched-token suffix", "a second complete line"]
+        report = copy.deepcopy(self.report)
+        report.update(status="BLOCKED", blocking_findings=3)
+        report["findings"] = [
+            dict(commit=self.range[1], path="fixture.txt", detector_id=detector,
+                 line=number, classification="BLOCKING", source=source,
+                 change="added" if source == "patch" else None,
+                 redacted_excerpt="sha256:" + hashlib.sha256(b"matched-token").hexdigest())
+            for detector, number, source in (("probe.first", 1, "patch"),
+                                            ("probe.first", 1, "current-file"),
+                                            ("probe.second", 2, "current-file"))]
+        report["findings"].append(dict(classification="AUDITED_SELF_REFERENCE"))
+        before = copy.deepcopy(report)
+        with patch.object(regression, "release_range", return_value=self.range), patch.object(
+                regression.publication, "scan_repository", return_value=report) as scan, patch.object(
+                regression, "git_text", return_value="\n".join(lines)):
+            code, output, error = self.invoke("red")
+        self.assertEqual(1, code)
+        self.assertIn("Red blocking identities differ", error)
+        payload = json.loads(output)
+        self.assertEqual(before, payload["scan_report"])
+        expected = [dict(path="fixture.txt", detector=detector,
+                         full_line_sha256=hashlib.sha256(lines[number - 1].encode()).hexdigest())
+                    for detector, number in (("probe.first", 1), ("probe.first", 1), ("probe.second", 2))]
+        self.assertEqual({"blocking_findings": 3, "findings": expected}, payload["identity_evidence"])
+        self.assertEqual(before, report)
+        for line in lines:
+            self.assertNotIn(line, output)
+        scan.assert_called_once_with(ROOT, self.range[0], self.range[1])
+
+    def test_red_entry_point_records_every_audited_occurrence(self):
+        report, blobs = self.red_report()
+        with patch.object(regression, "release_range", return_value=self.range), patch.object(
+                regression.publication, "scan_repository", return_value=report), patch.object(
+                regression, "git_text", side_effect=lambda root, command, spec: blobs[spec.split(":", 1)[1]]):
+            code, output, error = self.invoke("red")
+        self.assertEqual(0, code, error)
+        payload = json.loads(output)
+        self.assertEqual(report, payload["scan_report"])
+        evidence = payload["identity_evidence"]
+        self.assertEqual(44, evidence["blocking_findings"])
+        self.assertEqual(Counter({identity: 2 for identity in regression.AUDITED_IDENTITIES}),
+                         Counter((item["path"], item["detector"], item["full_line_sha256"])
+                                 for item in evidence["findings"]))
 
     def red_report(self):
         report = copy.deepcopy(self.report)
