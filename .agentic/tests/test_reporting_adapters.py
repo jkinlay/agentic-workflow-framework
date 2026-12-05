@@ -32,12 +32,19 @@ class AdapterTests(unittest.TestCase):
     def test_secret_errors_are_fixed_and_provider_errors_redacted(self):
         from agentic.reporting.delivery import delivery_intent
         module = runpy.run_path(str(Path(__file__).resolve().parents[1] / 'adapters/slack_reporting_adapter.py'))
+        sent = []
+        provider_error = RuntimeError('fixture-secret')
         class Transport:
+            def verify_destination(self, approved, secret):
+                return True
             def send(self, *args):
-                raise RuntimeError('fixture-secret')
+                sent.append(args)
+                raise provider_error
         adapter = module['ReportingAdapter'](Transport(), binding(), mode='slack', resolve_secret=lambda ref: 'fixture-secret')
-        with self.assertRaisesRegex(ValidationError, '^REPORT_PROVIDER_UNAVAILABLE$'):
+        with self.assertRaisesRegex(ValidationError, '^REPORT_PROVIDER_UNAVAILABLE$') as raised:
             adapter.send(delivery_intent('report-1', binding(), 'payload'), 'attempt-1')
+        self.assertEqual(len(sent), 1)
+        self.assertIs(raised.exception.__context__, provider_error)
 
     def test_exception_traceback_does_not_expose_secret_store_error(self):
         import traceback
