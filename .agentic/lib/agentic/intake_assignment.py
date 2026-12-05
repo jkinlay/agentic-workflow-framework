@@ -54,13 +54,13 @@ def _matches(path, patterns):
 def _canonical_repo_path(value):
     """Return one portable repository-relative spelling or reject ambiguity."""
     if not isinstance(value, str) or not value or "\0" in value:
-        raise ValidationError("Ticket write_paths must contain non-empty repository paths")
+        raise ValidationError("TICKET_PATH_UNSAFE: ticket write path must be non-empty repository-relative text")
     path = value.replace("\\", "/")
     while path.startswith("./"):
         path = path[2:]
     if (not path or path.startswith("/") or re.match(r"^[A-Za-z]:", path)
             or any(part in {"", ".", ".."} for part in path.split("/"))):
-        raise ValidationError(f"Ticket write path is not canonical repository-relative text: {value!r}")
+        raise ValidationError("TICKET_PATH_UNSAFE: ticket write path is not repository-relative text")
     try:
         relative_parts(path)
     except ValidationError as exc:
@@ -200,6 +200,18 @@ def _seal(record):
     return sealed
 
 
+def _verify_assignment_paths(record):
+    # Older writers sealed paths without the portable filename policy.
+    # Revalidate before any persisted assignment can influence policy/rendering.
+    for field in ("write_paths", "protected_paths"):
+        paths = record.get(field, [])
+        if not isinstance(paths, list):
+            raise ValidationError("TICKET_PATH_UNSAFE: stored assignment paths must be a list")
+        for path in paths:
+            if _canonical_repo_path(path) != path:
+                raise ValidationError("TICKET_PATH_UNSAFE: stored assignment path is not canonical")
+
+
 def verify_assignment_record(record):
     """Reject a malformed or mutated assignment before policy consumes it."""
     if not isinstance(record, dict):
@@ -209,6 +221,7 @@ def verify_assignment_record(record):
         "intake_assignment_record", {key: value for key, value in record.items() if key != "assignment_sha256"})
     if not isinstance(digest, str) or digest != expected:
         raise ValidationError("Review assignment record digest is missing or stale")
+    _verify_assignment_paths(record)
     tier, cap = record.get("tier"), record.get("round_cap")
     if tier not in DEFAULT_CAPS or type(cap) is not int or cap < 1 or cap > DEFAULT_CAPS[tier]:
         raise ValidationError("Review assignment record has an invalid tier/cap")
@@ -375,6 +388,7 @@ def assign_intake(config, ticket, state, jira_client, *, now, controller_actor_i
 
 
 def render_pr_assignment(record):
+    _verify_assignment_paths(record)
     lines = [
         _PR_START,
         "## AWF review assignment",

@@ -1066,8 +1066,13 @@ def relative_parts(value):
     if PurePosixPath(value).is_absolute() or any(p in {"", ".", ".."} for p in parts):
         raise ValidationError("Unsafe relative path component")
     # Avoid Windows aliasing even when building a package on POSIX.
-    reserved = {"CON", "PRN", "AUX", "NUL"} | {f"{prefix}{n}" for prefix in ["COM", "LPT"] for n in range(1, 10)}
-    if any(p.endswith((".", " ")) or p.split(".")[0].upper() in reserved or any(c in '<>"|?*' or ord(c) < 32 for c in p) for p in parts):
+    # CPython ntpath.isreserved component rules, including console devices,
+    # superscript 1/2/3 and spaces before the first extension. Pure strings
+    # keep the same policy on POSIX and on Python 3.11-3.13.
+    reserved = {"CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"} | {
+        prefix + digit for prefix in ("COM", "LPT") for digit in "123456789\u00b9\u00b2\u00b3"}
+    if any(p.endswith((".", " ")) or p.partition(".")[0].rstrip(" ").upper() in reserved
+           or any(c in '<>"|?*' or ord(c) < 32 for c in p) for p in parts):
         raise ValidationError("Unsupported or ambiguous filename")
     return parts
 

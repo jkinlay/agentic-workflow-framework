@@ -1070,6 +1070,45 @@ def change_owner_override(config, state, *, mode, value, reason, now,
     return copy.deepcopy(record)
 
 
+def _verify_stored_plan_paths(inputs):
+    """Revalidate path carriers even in digest-valid legacy plan records."""
+    spellings = {}
+
+    def path(value):
+        if _path(value) != value:
+            raise ValidationError("TICKET_PATH_UNSAFE: stored planning path is not canonical")
+        prior = spellings.setdefault(_path_identity(value), value)
+        if prior != value:
+            raise ValidationError("TICKET_PATH_UNSAFE: stored planning paths contain case aliases")
+
+    def paths(values):
+        if not isinstance(values, list):
+            raise ValidationError("TICKET_PATH_UNSAFE: stored planning paths must be a list")
+        for value in values:
+            path(value)
+
+    try:
+        for node in inputs.get("tickets", {}).values():
+            for field in ("write_paths", "protected_paths", "generator_outputs"):
+                paths(node.get(field, []))
+            for value in node.get("path_sources", {}):
+                path(value)
+        for value in inputs.get("generator_owners", {}):
+            path(value)
+        for overlap in inputs.get("overlaps", []):
+            paths(overlap.get("paths", []))
+            for value in overlap.get("sources", {}):
+                path(value)
+        for allowance in inputs.get("overlap_allowances", []):
+            binding = allowance["binding"]
+            path(binding["path"])
+            for values in binding["changed_files"]:
+                paths(values)
+    except (ValidationError, AttributeError, KeyError, TypeError):
+        # No stored path or malformed carrier is copied into the refusal.
+        raise ValidationError("TICKET_PATH_UNSAFE: stored planning paths are unsafe or malformed") from None
+
+
 def verify_plan_record(record):
     if not isinstance(record, dict):
         raise ValidationError("Planning record must be an object")
@@ -1081,6 +1120,7 @@ def verify_plan_record(record):
     capacity = inputs.get("capacity") if isinstance(inputs, dict) else None
     if not isinstance(capacity, dict):
         raise ValidationError("Planning record lacks its sealed capacity binding")
+    _verify_stored_plan_paths(inputs)
     schema_version = record.get("schema_version")
     if schema_version == 1 and "capacity_binding_sha256" not in capacity:
         timestamp(record.get("created_at"))
