@@ -1,0 +1,57 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "source_id",
+    "actor_id",
+    "created_at",
+    "updated_at",
+    "raw_body",
+    "raw_body_sha256",
+    "status",
+    "configuration_sha256"
+  ],
+  "properties": {
+    "source_id": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"
+    },
+    "actor_id": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 9007199254740991
+    },
+    "created_at": {
+      "type": "string",
+      "minLength": 1,
+      "format": "date-time"
+    },
+    "updated_at": {
+      "type": "string",
+      "minLength": 1,
+      "format": "date-time"
+    },
+    "raw_body": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 4096
+    },
+    "raw_body_sha256": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "status": {
+      "const": "VERIFIED"
+    },
+    "configuration_sha256": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^[0-9a-f]{64}$"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:awf:1.2:document-signoff-observation",
+  "title": "Agentic Workflow 1.2 \u2014 document-signoff-observation"
+}

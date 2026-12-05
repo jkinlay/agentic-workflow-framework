@@ -1557,6 +1557,27 @@ def catalog(*, include_ticket_plan=True):
     for name in ("work-dispatch", "specialist-dispatch"):
         schemas[name]["properties"]["operating_hash"] = nullable(DIGEST)
     schemas.update(reference_schemas())
+    adapter_setting = obj({"enabled": {"type": "boolean", "default": False},
+                           "adapter_id": nullable(text(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"))})
+    port_settings = obj({"document": copy.deepcopy(adapter_setting),
+                         "evidence": copy.deepcopy(adapter_setting),
+                         "responsible_reviewer_ids": arr(integer(1), uniqueItems=True),
+                         "signoff_ttl_seconds": integer(1, maximum=900)})
+    # Entire optional section omitted by existing adopters: both ports stay OFF.
+    schemas["project-config"]["properties"]["document_evidence"] = copy.deepcopy(port_settings)
+    schemas["document-evidence-settings"] = port_settings
+    schemas["document-evidence-write"] = obj({"operation_id": DIGEST,
+        "reference": {"$ref": "urn:awf:1.2:reference-record"}})
+    schemas["document-signoff-request"] = obj({
+        "request_id": text(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"),
+        "reference": {"$ref": "urn:awf:1.2:reference-record"},
+        "issued_at": TIME, "expires_at": TIME, "configuration_sha256": DIGEST,
+        "execution_authority": FALSE})
+    schemas["document-signoff-observation"] = obj({
+        "source_id": text(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"),
+        "actor_id": integer(1), "created_at": TIME, "updated_at": TIME,
+        "raw_body": text(maxLength=4096), "raw_body_sha256": DIGEST,
+        "status": const("VERIFIED"), "configuration_sha256": DIGEST})
     schemas.update(status_report_schemas())
     schemas.update(usage_schemas())
     for name in ('estimate_ref', 'forecast_ref'):
