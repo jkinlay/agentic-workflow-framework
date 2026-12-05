@@ -10,7 +10,7 @@ The machine manifest excludes itself and this human-readable file to avoid recur
 | `.agentic/NOTICE` | `778aa28d13e57cd0626adeb12099588fe0cf5e3eaa40e059b2409e855931ac57` |
 | `.agentic/PROJECT_CONFIG.yaml` | `9388c6e028ef1726f83fce22860f9b9a11eb4a8464b4bd4dadabfa26ee4938e9` |
 | `.agentic/SPECIFICATION.md` | `8aa89f86cabd9c5a0e2deafe3ce6d9864122f8ad99fd3965ef8c413b52ada1eb` |
-| `.agentic/adapters/reference_controller_adapter.py` | `ce17dac7d7edd1421fcfbc76616e8441b62aa8cd54d5d647b55f93a51a550975` |
+| `.agentic/adapters/reference_controller_adapter.py` | `687d8a120eb9b6ed1e3c5bfc91b828c62939f5a314cd71da40c63ea8e3f7194f` |
 | `.agentic/adapters/slack_reporting_adapter.py` | `9d23cc278f97892231a3488bf14b739e641f27be079d3925001f4ab3c750c0fd` |
 | `.agentic/adapters/teams_reporting_adapter.py` | `fed76c9ec296c5337d8c8005139d512a89d996e552e363d1aed27d8c91840eed` |
 | `.agentic/benchmarks/native/EVALUATION-v1.8.2.md` | `4de70e8687980cf62c2073afc1bd3013b5c55dfd0c5d10474a5ec61f20740cc2` |
@@ -529,7 +529,7 @@ The machine manifest excludes itself and this human-readable file to avoid recur
 | `.agentic/tests/test_awf266_sites.py` | `5317d18d0c5a9827a34833e0bb33577f906c4c5a485b3c56a98f5b5d2322cba2` |
 | `.agentic/tests/test_awf266_xattr.py` | `7ed8d4a9466a82eeb87705bf2b4d6de46700320a9fc00e437ad1a4585fb6c479` |
 | `.agentic/tests/test_awf275_reftable_gate.py` | `967a0ca1317bdde3077acbb442e076e179130b7feac80a4e604f1bc1a40adb40` |
-| `.agentic/tests/test_awf304_adapter_paths.py` | `caeaa09329db124de6873ae171e9936b987877d1936d214b4d432657301862c8` |
+| `.agentic/tests/test_awf304_adapter_paths.py` | `3131279eb896e711b872136f5d2e00bc43f2936efa59348ba062ebe79af30b86` |
 | `.agentic/tests/test_awf307_authorization_owner_policy.py` | `caf440a5a1af7189b621b53b214b3d606d505afa610dd6a2527ee5cfc9bd7153` |
 | `.agentic/tests/test_awf307_combined_visibility.py` | `d572b7f387b427849aa4ead5a7a042d32065542d9e16b9e5b7659517186fba8b` |
 | `.agentic/tests/test_awf307_controller_owner_policy.py` | `0002ef60a8e3f72248af77fe861f0bd843d1b3fd89c025bb89bbb18403e613a1` |

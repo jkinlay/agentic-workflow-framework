@@ -562,16 +562,25 @@ def _write_record(path, value):
 		with Tree(path.parent, authenticate_root=False) as tree:
 			parent, handle, name = tree.parent(path.name)
 			def identity(leaf):
-				try:
-					info = (os.lstat(parent / leaf) if os.name == 'nt' else
-						os.stat(leaf, dir_fd=handle, follow_symlinks=False))
-				except FileNotFoundError:
-					return None
-				_require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1
-					and not getattr(info, 'st_file_attributes', 0) & 0x400,
-					'Detached run record is not a regular unlinked leaf')
-				# Rename can change ctime; object, size and mtime must survive.
-				return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns)
+				# A concurrent identical publication can expose transient leaf
+				# metadata. Re-read at most three times, without sleeping or
+				# accepting unsafe metadata; persistent unsafe leaves still refuse.
+				for attempt in range(3):
+					try:
+						info = (os.lstat(parent / leaf) if os.name == 'nt' else
+							os.stat(leaf, dir_fd=handle, follow_symlinks=False))
+					except FileNotFoundError:
+						return None
+					try:
+						_require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1
+							and not getattr(info, 'st_file_attributes', 0) & 0x400,
+							'Detached run record is not a regular unlinked leaf')
+					except ValidationError:
+						if attempt == 2:
+							raise
+						continue
+					# Rename can change ctime; object, size and mtime must survive.
+					return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns)
 			def read(leaf):
 				if os.name != 'nt':
 					return tree.read(leaf, maximum=MAX_OUTPUT)

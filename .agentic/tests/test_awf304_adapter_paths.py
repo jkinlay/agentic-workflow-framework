@@ -4,6 +4,8 @@ import json
 import os
 from pathlib import Path
 import runpy
+import stat
+from types import SimpleNamespace
 import sys
 import tempfile
 import unittest
@@ -15,6 +17,7 @@ from agentic import ValidationError
 from agentic.canonical import canonical, sha256
 from agentic.safeio import Tree
 from test_reference_controller_adapter import _base_config, FakeClock, FakeRunner
+from source_only import skip_unless_source_repo
 
 
 class AdapterPathTests(unittest.TestCase):
@@ -119,6 +122,137 @@ class AdapterPathTests(unittest.TestCase):
         self.assertEqual([True], watcher_writes)
         for name in ('run.handoff.json', 'run.startup.json', 'run.terminal.json'):
             self.assertEqual(raw, (self.root / name).read_bytes())
+
+    def test_transient_unsafe_metadata_rechecks_and_accepts_identical_arrival(self):
+        value = dict(pid=123, launch_nonce='fixture', status='LAUNCHED')
+        raw = canonical(value) + b'\n'
+        for phase in ('before', 'after'):
+            for field, transient in (('st_nlink', 0), ('st_nlink', 2),
+                                     ('st_mode', stat.S_IFDIR), ('st_mode', stat.S_IFLNK),
+                                     ('st_file_attributes', 0x400)):
+                with self.subTest(phase=phase, field=field, transient=transient):
+                    path = self.root / ('handoff-' + phase + field + str(transient))
+                    namespace = self.adapter['_write_record'].__globals__
+                    rename, exclusive = namespace['_rename_record_noreplace'], Tree.write_exclusive
+                    operation = 'lstat' if os.name == 'nt' else 'stat'
+                    original = getattr(os, operation)
+                    armed, observations, arrivals = [], [], []
+
+                    def create(tree, *args, **kwargs):
+                        result = exclusive(tree, *args, **kwargs)
+                        if phase == 'before':
+                            armed.append(True)
+                        return result
+
+                    def publish(tree, source, destination):
+                        result = rename(tree, source, destination)
+                        if phase == 'after' and destination == path.name:
+                            armed.append(True)
+                        return result
+
+                    def metadata(leaf, *args, **kwargs):
+                        if armed and Path(leaf).name == path.name:
+                            if not arrivals:
+                                replacement = self.root / 'watcher-arrival'
+                                replacement.write_bytes(raw)
+                                os.replace(replacement, path)
+                                arrivals.append(original(path).st_ino)
+                            info = original(leaf, *args, **kwargs)
+                            observations.append(True)
+                            if len(observations) <= 2:
+                                fields = {name: getattr(info, name) for name in
+                                          ('st_dev', 'st_ino', 'st_size', 'st_mtime_ns', 'st_mode', 'st_nlink')}
+                                fields[field] = transient
+                                return SimpleNamespace(**fields)
+                            return info
+                        return original(leaf, *args, **kwargs)
+
+                    with patch.object(Tree, 'write_exclusive', create), \
+                            patch.dict(namespace, {'_rename_record_noreplace': publish}), \
+                            patch.object(os, operation, metadata):
+                        self.adapter['_write_record'](path, value)
+                    self.assertEqual(3, len(observations))
+                    self.assertEqual([path.stat().st_ino], arrivals)
+                    self.assertEqual(raw, path.read_bytes())
+
+    def test_transient_metadata_does_not_accept_different_arrival(self):
+        for phase in ('before', 'after'):
+            with self.subTest(phase=phase):
+                path = self.root / ('different-' + phase)
+                raw = canonical(dict(status='OTHER')) + b'\n'
+                namespace = self.adapter['_write_record'].__globals__
+                rename, exclusive = namespace['_rename_record_noreplace'], Tree.write_exclusive
+                operation = 'lstat' if os.name == 'nt' else 'stat'
+                original = getattr(os, operation)
+                armed, observations = [], []
+
+                def create(tree, *args, **kwargs):
+                    result = exclusive(tree, *args, **kwargs)
+                    if phase == 'before':
+                        armed.append(True)
+                    return result
+
+                def publish(tree, source, destination):
+                    result = rename(tree, source, destination)
+                    if phase == 'after' and destination == path.name:
+                        armed.append(True)
+                    return result
+
+                def metadata(leaf, *args, **kwargs):
+                    if armed and Path(leaf).name == path.name:
+                        if not observations:
+                            replacement = self.root / 'different-arrival'
+                            replacement.write_bytes(raw)
+                            os.replace(replacement, path)
+                        info = original(leaf, *args, **kwargs)
+                        observations.append(True)
+                        if len(observations) <= 2:
+                            fields = {name: getattr(info, name) for name in
+                                      ('st_dev', 'st_ino', 'st_size', 'st_mtime_ns', 'st_mode', 'st_nlink')}
+                            fields['st_nlink'] = 0
+                            return SimpleNamespace(**fields)
+                        return info
+                    return original(leaf, *args, **kwargs)
+
+                message = ('changed before publication' if phase == 'before' else
+                           'changed at or after publication')
+                with patch.object(Tree, 'write_exclusive', create), \
+                        patch.dict(namespace, {'_rename_record_noreplace': publish}), \
+                        patch.object(os, operation, metadata), \
+                        self.assertRaisesRegex(ValidationError, message):
+                    self.adapter['_write_record'](path, dict(status='LAUNCHED'))
+                self.assertEqual(3, len(observations))
+                self.assertEqual(raw, path.read_bytes())
+
+    def test_persistently_unsafe_arrival_is_refused_without_overwriting_it(self):
+        for kind in ('hardlink', 'directory'):
+            with self.subTest(kind=kind):
+                path = self.root / ('unsafe-' + kind)
+                owner = self.root / ('owner-' + kind)
+                owner.write_bytes(b'owner')
+                exclusive = Tree.write_exclusive
+                arrivals = []
+
+                def create(tree, *args, **kwargs):
+                    result = exclusive(tree, *args, **kwargs)
+                    if not arrivals:
+                        if kind == 'hardlink':
+                            os.link(owner, path)
+                        else:
+                            path.mkdir()
+                        arrivals.append(True)
+                    return result
+
+                with patch.object(Tree, 'write_exclusive', create), self.assertRaises(ValidationError):
+                    self.adapter['_write_record'](path, dict(status='LAUNCHED'))
+                self.assertEqual([True], arrivals)
+                self.assertEqual(b'owner', owner.read_bytes())
+                if kind == 'hardlink':
+                    self.assertEqual(2, path.stat().st_nlink)
+                    self.assertEqual(b'owner', path.read_bytes())
+                else:
+                    self.assertTrue(path.is_dir())
+                    self.assertEqual([], list(path.iterdir()))
 
     def test_overlapping_record_writers_own_distinct_temporaries(self):
         path = self.root / 'run.handoff.json'
@@ -299,6 +433,7 @@ class AdapterPathTests(unittest.TestCase):
         self.adapter['_write_record'](path, dict(status='NEXT'))
         self.assertEqual(canonical(dict(status='NEXT')) + b'\n', path.read_bytes())
 
+    @skip_unless_source_repo()
     def test_virtual_removal_of_native_noreplace_flag_fails_mutation_guard(self):
         guard = runpy.run_path(str(ROOT / 'scripts/tests/test_path_mutation_guard.py'))
         source = ROOT / '.agentic/adapters/reference_controller_adapter.py'
