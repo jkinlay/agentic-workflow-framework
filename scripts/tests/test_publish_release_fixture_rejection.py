@@ -1,7 +1,7 @@
 """AWF-298: installed-fixture failures retain the publisher rejection contract."""
 from __future__ import annotations
 
-from contextlib import ExitStack, nullcontext, redirect_stderr, redirect_stdout
+from contextlib import ExitStack, contextmanager, nullcontext, redirect_stderr, redirect_stdout
 import importlib.util
 import io
 import json
@@ -118,6 +118,37 @@ class InstalledFixtureRejectionTests(unittest.TestCase):
                 patch.object(fixture, 'prepare_project') as prepare:
             self.reject('temporary directory')
         prepare.assert_not_called()
+
+    @contextmanager
+    def failing_cleanup(self):
+        try:
+            yield str(self.root / 'installed-fixture')
+        finally:
+            raise PermissionError(13, PRIVATE, str(self.root / 'private-cleanup'))
+
+    def temporary_with_failing_cleanup(self, *args, **kwargs):
+        if kwargs.get('prefix') == 'awf-release-installed-':
+            return self.failing_cleanup()
+        return self.original_temporary(*args, **kwargs)
+
+    def test_preparation_rejection_survives_cleanup_failure_without_paths(self):
+        self.original_temporary = tempfile.TemporaryDirectory
+        with patch.object(publisher.tempfile, 'TemporaryDirectory',
+                          side_effect=self.temporary_with_failing_cleanup):
+            self.reject_both_steps(lambda: subprocess.CalledProcessError(
+                1, [PRIVATE], output=PRIVATE.encode(), stderr=PRIVATE.encode()))
+
+    def test_cleanup_failure_after_successful_preparation_is_unchanged(self):
+        self.original_temporary = tempfile.TemporaryDirectory
+        with patch.object(publisher.tempfile, 'TemporaryDirectory',
+                          side_effect=self.temporary_with_failing_cleanup), \
+                patch.object(fixture, 'prepare_project', return_value=Path('fixture-python')), \
+                patch.object(fixture, 'assert_unborn_head'), \
+                self.assertRaises(PermissionError) as raised:
+            publisher.default_validations(ROOT, self.root, {})
+        self.assertEqual(str(self.root / 'private-cleanup'), raised.exception.filename)
+        self.assertEqual(2, self.self_test.call_count)
+        self.reconcile.assert_not_called()
 
     def test_real_fixture_pip_failure_is_rejected_before_git_initialization(self):
         original = fixture.prepare_project
