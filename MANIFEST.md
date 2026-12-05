@@ -572,7 +572,7 @@ The machine manifest excludes itself and this human-readable file to avoid recur
 | `.agentic/tests/test_awf316_usage_reports.py` | `d9e2620bbc23092472202146861b4a6d70498badb3b1c20415e65c7667e8715d` |
 | `.agentic/tests/test_awf316_w8.py` | `c8b84b8af73e2f71e7351da459cf1c913fd0873310d87742158d3dbb92eb08fb` |
 | `.agentic/tests/test_awf316_w9.py` | `f8e5544bd9d45abd7f770a99214b6fe36608740a10cf4d43ee9410cce218e26f` |
-| `.agentic/tests/test_awf321_loader_diagnostics.py` | `cb4d48131559fc4a6a08e5ee228af7269b21640ac5d39ea92a18b0b966393899` |
+| `.agentic/tests/test_awf321_loader_diagnostics.py` | `aa9f7c5669ab5b5f0e9aae244aab160fb8bc214a6c98028581154007b8784501` |
 | `.agentic/tests/test_awf34_configured_allowance_closure.py` | `0c7e09f71c688cc7cfb39fad09eeaa71e31254734fa358a7bee6348ab67174b5` |
 | `.agentic/tests/test_awf36_automation_fixtures.py` | `b458c1df63a738f95d9ef26d2de1d3f815894784ea795bc737bd3acf8c63d0aa` |
 | `.agentic/tests/test_awf36_controller_automation.py` | `5284c37e0a30eb346bf64b1ca1978a354aef4275267382be63667be9ee109d6d` |

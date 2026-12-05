@@ -414,8 +414,15 @@ class MachineLogCredentialRegressions(unittest.TestCase):
         from agentic.child_process import contains_machine_log_credentials
         for token in self.tokens():
             with self.subTest(format=token[:4]):
-                self.assertFalse(contains_machine_log_credentials(token[:-1]))
-                self.retain(token[:-1])
+                self.assertFalse(contains_machine_log_credentials("a" + token[:-1]))
+                self.retain("a" + token[:-1])
+                if token.startswith("s" + "k-"):
+                    self.assertFalse(contains_machine_log_credentials(token[:-1]))
+                    self.retain(token[:-1])
+                else:
+                    self.assertTrue(contains_machine_log_credentials(token[:-1]))
+                    with self.assertRaisesRegex(ValidationError, "^CODEX_LOG_CREDENTIAL$"):
+                        self.retain(token[:-1])
         for prefix in ("a", "Z", "0", "7"):
             value = prefix + "s" + "k-" + "x" * 36
             self.assertFalse(contains_machine_log_credentials(value))
