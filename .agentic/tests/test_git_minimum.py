@@ -2,6 +2,7 @@
 import os
 from pathlib import Path
 import subprocess
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -150,6 +151,150 @@ class GitMinimumTests(unittest.TestCase):
                 self.assertEqual(provenance._GIT_OUTPUT_LIMIT, call.kwargs["stdout_limit"])
                 self.assertEqual(provenance._GIT_OUTPUT_LIMIT, call.kwargs["stderr_limit"])
                 self.assertEqual("1", call.kwargs["env"]["GIT_NO_REPLACE_OBJECTS"])
+
+
+
+class GitMinimumSliceTwoTests(unittest.TestCase):
+    def test_prerelease_markers_with_separators_case_and_vendor_tails_refuse(self):
+        from agentic.git_runtime import parse_git_version, require_git_version
+        examples = ["-rc1+local", "-rc1~test", "-beta1"]
+        for marker in ("rc", "beta", "alpha", "pre", "dev"):
+            for spelling in (marker, marker.upper(), marker.title()):
+                for separator in ("", ".", "-", "+", "~", "_", "/", " "):
+                    for tail in ("", "+local", "~test"):
+                        examples.append(separator + spelling + "1" + tail)
+            examples.extend(("-" + marker, "." + marker + ".1", "-distro+" + marker + "1"))
+        for suffix in examples:
+            raw = ("git version 2.40.0" + suffix).encode("ascii")
+            with self.subTest(suffix=suffix):
+                self.assertIsNone(parse_git_version(raw))
+                with self.assertRaisesRegex(ValidationError, "GIT_RUNTIME: detected unknown"):
+                    require_git_version(lambda: subprocess.CompletedProcess([], 0, raw, b""))
+
+    def test_full_releases_keep_vendor_and_packaging_suffixes(self):
+        from agentic.git_runtime import parse_git_version
+        for suffix in ("", ".windows.1", " (Apple Git-150.0.1)", "+distro", "-1ubuntu1",
+                       "-1ubuntu1+local", "+distro~build1"):
+            with self.subTest(suffix=suffix):
+                self.assertEqual((2, 40, 0), parse_git_version("git version 2.40.0" + suffix))
+
+    def _merge(self, kind):
+        if kind == "closeout":
+            return closeout.run_git(Path.cwd(), "merge-tree", "--write-tree", "base", "head")
+        from agentic import provenance
+        git = object.__new__(provenance._Git)
+        git.root = Path.cwd()
+        git._identity_ready = False
+        return git.run("merge-tree", "--write-tree", "base", "head", binary=True)
+
+    def test_repeated_operations_qualify_each_trusted_binary_once(self):
+        for kind, runner in (("closeout", "agentic.closeout.subprocess.run"),
+                             ("provenance", "agentic.provenance.run_bounded")):
+            with self.subTest(kind=kind), tempfile.TemporaryDirectory(prefix="git-qualification-") as scratch:
+                executable = Path(scratch) / "git.exe"
+                executable.write_bytes(b"trusted executable identity")
+                def result(command, **kwargs):
+                    raw = b"git version 2.40.0" if command[-1] == "--version" else b"a" * 40 + b"\n"
+                    return subprocess.CompletedProcess(command, 0, raw, b"")
+                with patch("agentic.providers.github_status.host_executable", return_value=str(executable)), patch(
+                        runner, side_effect=result) as run:
+                    for _ in range(7):
+                        self.assertEqual(0, self._merge(kind).returncode)
+                    self.assertEqual(1, sum(call.args[0][-1] == "--version" for call in run.call_args_list))
+                    self.assertEqual(8, run.call_count)
+
+    def test_qualification_is_shared_across_merge_runners(self):
+        with tempfile.TemporaryDirectory(prefix="git-qualification-") as scratch:
+            executable = Path(scratch) / "git.exe"
+            executable.write_bytes(b"trusted executable identity")
+            versions = []
+            def result(command, **kwargs):
+                if command[-1] == "--version":
+                    versions.append(command[0])
+                    return subprocess.CompletedProcess(command, 0, b"git version 2.40.0", b"")
+                return subprocess.CompletedProcess(command, 0, b"a" * 40 + b"\n", b"")
+            with patch("agentic.providers.github_status.host_executable", return_value=str(executable)), patch(
+                    "agentic.closeout.subprocess.run", side_effect=result), patch(
+                    "agentic.provenance.run_bounded", side_effect=result):
+                for kind in ("closeout", "provenance", "closeout", "provenance"):
+                    self.assertEqual(0, self._merge(kind).returncode)
+            self.assertEqual([str(executable)], versions)
+
+    def test_replacement_at_same_path_is_qualified_again(self):
+        for kind, runner in (("closeout", "agentic.closeout.subprocess.run"),
+                             ("provenance", "agentic.provenance.run_bounded")):
+            with self.subTest(kind=kind), tempfile.TemporaryDirectory(prefix="git-qualification-") as scratch:
+                executable = Path(scratch) / "git.exe"
+                executable.write_bytes(b"original trusted binary")
+                versions = iter((b"git version 2.40.0", b"git version 2.39.5"))
+                def result(command, **kwargs):
+                    raw = next(versions) if command[-1] == "--version" else b"a" * 40 + b"\n"
+                    return subprocess.CompletedProcess(command, 0, raw, b"")
+                with patch("agentic.providers.github_status.host_executable", return_value=str(executable)), patch(
+                        runner, side_effect=result) as run:
+                    self.assertEqual(0, self._merge(kind).returncode)
+                    executable.write_bytes(b"replacement trusted binary")
+                    with self.assertRaisesRegex(ValidationError, "detected 2.39.5"):
+                        self._merge(kind)
+                    self.assertEqual(2, sum(call.args[0][-1] == "--version" for call in run.call_args_list))
+                    self.assertEqual(3, run.call_count)
+
+    def test_failures_are_not_cached(self):
+        for kind, runner in (("closeout", "agentic.closeout.subprocess.run"),
+                             ("provenance", "agentic.provenance.run_bounded")):
+            for failed in (subprocess.CompletedProcess([], 0, b"git version 2.39.5", b""),
+                           subprocess.CompletedProcess([], 0, b"garbled", b""),
+                           subprocess.CompletedProcess([], 129, b"git version 2.40.0", b""),
+                           PermissionError(), subprocess.TimeoutExpired("git", 60)):
+                with self.subTest(kind=kind, failure=repr(failed)), tempfile.TemporaryDirectory(
+                        prefix="git-qualification-") as scratch:
+                    executable = Path(scratch) / "git.exe"
+                    executable.write_bytes(b"trusted executable identity")
+                    with patch("agentic.providers.github_status.host_executable", return_value=str(executable)), patch(
+                            runner, side_effect=[failed, subprocess.CompletedProcess(
+                                [], 0, b"git version 2.40.0", b""), subprocess.CompletedProcess(
+                                    [], 0, b"a" * 40 + b"\n", b"")]) as run:
+                        with self.assertRaisesRegex(ValidationError, "GIT_RUNTIME"):
+                            self._merge(kind)
+                        self.assertEqual(0, self._merge(kind).returncode)
+                        self.assertEqual(3, run.call_count)
+
+
+    def test_different_executable_paths_do_not_share_qualification(self):
+        from agentic.git_runtime import require_git_version
+        from unittest.mock import Mock
+        with tempfile.TemporaryDirectory(prefix="git-qualification-") as scratch:
+            binaries = [Path(scratch) / name for name in ("git-one.exe", "git-two.exe")]
+            for executable in binaries:
+                executable.write_bytes(b"identical bytes")
+            run = Mock(return_value=subprocess.CompletedProcess([], 0, b"git version 2.40.0", b""))
+            for executable in binaries + binaries:
+                self.assertEqual((2, 40, 0), require_git_version(run, executable=str(executable)))
+            self.assertEqual(2, run.call_count)
+
+    def test_identity_unavailable_does_not_cache_success(self):
+        from agentic.git_runtime import require_git_version
+        from unittest.mock import Mock
+        with tempfile.TemporaryDirectory(prefix="git-qualification-") as scratch:
+            executable = Path(scratch) / "absent-git.exe"
+            run = Mock(return_value=subprocess.CompletedProcess([], 0, b"git version 2.40.0", b""))
+            for _ in range(3):
+                self.assertEqual((2, 40, 0), require_git_version(run, executable=str(executable)))
+            self.assertEqual(3, run.call_count)
+
+    def test_binary_changed_during_probe_cannot_be_qualified(self):
+        from agentic.git_runtime import require_git_version
+        with tempfile.TemporaryDirectory(prefix="git-qualification-") as scratch:
+            executable = Path(scratch) / "git.exe"
+            executable.write_bytes(b"original trusted binary")
+            def changed():
+                executable.write_bytes(b"replacement executable")
+                return subprocess.CompletedProcess([], 0, b"git version 2.40.0", b"")
+            with self.assertRaisesRegex(ValidationError, "GIT_RUNTIME.*identity changed"):
+                require_git_version(changed, executable=str(executable))
+            with self.assertRaisesRegex(ValidationError, "detected 2.39.5"):
+                require_git_version(lambda: subprocess.CompletedProcess(
+                    [], 0, b"git version 2.39.5", b""), executable=str(executable))
 
 
 if __name__ == "__main__":

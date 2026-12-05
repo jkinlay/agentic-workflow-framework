@@ -44,7 +44,7 @@ def run_git(repository, *args):
         if args[0] == "merge-tree":
             require_git_version(lambda: subprocess.run(
                 command[:-len(args)] + ["--version"], capture_output=True, timeout=120,
-                env=child_env(environment), stdin=subprocess.DEVNULL))
+                env=child_env(environment), stdin=subprocess.DEVNULL), executable=command[0])
         return subprocess.run(command, capture_output=True, timeout=120,
                               env=child_env(environment), stdin=subprocess.DEVNULL)
     except (OSError, subprocess.SubprocessError) as exc:

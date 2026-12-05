@@ -1228,7 +1228,7 @@ class _Git:
             require_git_version(lambda: run_bounded(
                 [executable, "--version"], timeout=60,
                 stdout_limit=_GIT_OUTPUT_LIMIT, stderr_limit=_GIT_OUTPUT_LIMIT,
-                env=child_env(isolated_git_env(extra=environment))))
+                env=child_env(isolated_git_env(extra=environment))), executable=executable)
         try:
             completed = run_bounded(
                 [executable, "--no-replace-objects", "--literal-pathspecs",
