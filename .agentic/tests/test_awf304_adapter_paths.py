@@ -56,11 +56,11 @@ class AdapterPathTests(unittest.TestCase):
         path.write_bytes(b'old')
         replacement = self.root / 'replacement'
         replacement.write_bytes(b'owner')
-        original = Tree.write
-        def swapped(tree, relative, raw, **kwargs):
+        original = os.fsync
+        def swapped(fd):
             os.replace(replacement, path)
-            return original(tree, relative, raw, **kwargs)
-        with patch.object(Tree, 'write', swapped), self.assertRaises(ValidationError):
+            return original(fd)
+        with patch.object(os, 'fsync', swapped), self.assertRaises(ValidationError):
             self.adapter['_write_record'](path, {'status': 'OBSERVED'})
         self.assertEqual(b'owner', path.read_bytes())
 
@@ -71,6 +71,60 @@ class AdapterPathTests(unittest.TestCase):
             self.assertEqual(canonical(value) + b'\n', path.read_bytes())
         self.adapter['_write_private'](self.root / 'config.toml', b'private\n')
         self.assertEqual(b'private\n', (self.root / 'config.toml').read_bytes())
+
+    def test_watcher_can_replace_handoff_during_parent_publication(self):
+        path = self.root / 'run.handoff.json'
+        value = dict(pid=123, launch_nonce='fixture', status='LAUNCHED')
+        raw = canonical(value) + b'\n'
+        replace = os.replace
+        watcher_writes = []
+
+        def publish_then_watcher(source, destination, **kwargs):
+            replace(source, destination, **kwargs)
+            if Path(destination).name == path.name and not watcher_writes:
+                watcher_writes.append(True)
+                # The detached watcher publishes this identical handoff on entry,
+                # then startup/terminal proofs alongside the parent's record.
+                for target in (path, self.root / 'run.startup.json',
+                               self.root / 'run.terminal.json'):
+                    fd, temporary = tempfile.mkstemp(prefix='.awf-durable-', dir=self.root)
+                    with os.fdopen(fd, 'wb') as stream:
+                        stream.write(raw)
+                        stream.flush()
+                        os.fsync(stream.fileno())
+                    replace(temporary, target)
+
+        with patch.object(os, 'replace', publish_then_watcher):
+            self.adapter['_write_record'](path, value)
+        self.assertEqual([True], watcher_writes)
+        for name in ('run.handoff.json', 'run.startup.json', 'run.terminal.json'):
+            self.assertEqual(raw, (self.root / name).read_bytes())
+
+    def test_overlapping_record_writers_own_distinct_temporaries(self):
+        path = self.root / 'run.handoff.json'
+        value = dict(pid=123, launch_nonce='fixture', status='LAUNCHED')
+        fsync, mkstemp = os.fsync, tempfile.mkstemp
+        watcher_writes, temporaries = [], []
+
+        def created(*args, **kwargs):
+            fd, temporary = mkstemp(*args, **kwargs)
+            temporaries.append(temporary)
+            return fd, temporary
+
+        def flushed(fd):
+            fsync(fd)
+            if not watcher_writes:
+                watcher_writes.append(True)
+                self.adapter['_write_record'](path, value)
+                self.adapter['_write_record'](self.root / 'run.startup.json', value)
+
+        with patch.object(os, 'fsync', flushed), patch.object(tempfile, 'mkstemp', created):
+            self.adapter['_write_record'](path, value)
+        self.assertEqual([True], watcher_writes)
+        self.assertEqual(3, len(temporaries))
+        self.assertEqual(3, len(set(temporaries)))
+        for name in ('run.handoff.json', 'run.startup.json'):
+            self.assertEqual(canonical(value) + b'\n', (self.root / name).read_bytes())
 
     def ports(self):
         return self.adapter['build_adapters']({**_base_config(self.root),
@@ -118,6 +172,68 @@ class AdapterPathTests(unittest.TestCase):
                 self.assertRaisesRegex(ValidationError, 'lost parent custody'):
             ports['create_ticket'](request)
         self.assertEqual([], list(Path(config['codex']['run_record_directory']).glob('ticket-create-*.json')))
+
+    def test_ticket_intent_tolerates_watchers_vanishing_sibling_temporary(self):
+        from test_awf316_w8 import creation_host
+        config = _base_config(self.root)
+        config.update(usage={}, test_reporting_on=False)
+        accepted_path = Path(config['observations']['accepted_project_config']['path'])
+        accepted = json.loads(accepted_path.read_text(encoding='utf-8'))
+        accepted['jira']['scope'].update(allow_entire_project=True, included_epics=[],
+            labels_any=[], components_any=[], additional_jql='')
+        accepted_path.write_text(json.dumps(accepted), encoding='utf-8')
+        config['observations']['accepted_project_config']['sha256'] = sha256(accepted_path.read_bytes())
+        ports = creation_host(config)
+        records = Path(config['codex']['run_record_directory'])
+        fd, temporary_name = tempfile.mkstemp(prefix='.awf-durable-', dir=records)
+        temporary = Path(temporary_name)
+        raw = canonical(dict(status='RUNNING')) + b'\n'
+        with os.fdopen(fd, 'wb') as stream:
+            stream.write(raw)
+            stream.flush()
+            os.fsync(stream.fileno())
+        published = records / 'run.startup.json'
+        watcher_writes = []
+        scandir, exclusive = os.scandir, Tree.write_exclusive
+
+        def publish():
+            if not watcher_writes:
+                os.replace(temporary, published)
+                watcher_writes.append(True)
+
+        class VanishingEntry:
+            def __enter__(self):
+                self.entries = scandir(records)
+                return self
+
+            def __iter__(self):
+                for entry in self.entries:
+                    if entry.name == temporary.name:
+                        publish()
+                    yield entry
+
+            def __exit__(self, *args):
+                self.entries.close()
+
+        def concurrent_scan(directory):
+            matches = (os.fstat(directory).st_ino == records.stat().st_ino
+                       if isinstance(directory, int) else Path(directory) == records)
+            return VanishingEntry() if matches else scandir(directory)
+
+        def create(tree, *args, **kwargs):
+            if tree.root == records:
+                publish()
+            return exclusive(tree, *args, **kwargs)
+
+        request = dict(operation_id='concurrent-intent', preparation=None, fields=dict(
+            project=dict(id='project-1'), issuetype=dict(name='Task'),
+            summary='Synthetic ticket', labels=['awf-created']))
+        with patch.dict(os.environ, {'AWF_JIRA_TOKEN': 'fixture-token'}), \
+                patch.object(os, 'scandir', concurrent_scan), \
+                patch.object(Tree, 'write_exclusive', create):
+            self.assertEqual(dict(id='100', key='EX-42'), ports['create_ticket'](request))
+        self.assertEqual([True], watcher_writes)
+        self.assertEqual(raw, published.read_bytes())
 
     def test_outbox_parent_refusal_precedes_any_directory_creation(self):
         ports = self.ports()

@@ -4497,5 +4497,16 @@
     "created_by_us": false,
     "disposition": "NON-MUTATING",
     "justification": "flags contains only O_RDONLY plus O_BINARY/O_NOFOLLOW; read_file compares inspected/opened/readback identities and only reads bounded bytes; conservative unresolved getattr flags cause this false positive."
+  },
+  {
+    "path": ".agentic/adapters/reference_controller_adapter.py",
+    "context": "_write_record",
+    "line": 558,
+    "call": "os.replace(temporary, path)",
+    "fingerprint": "65de350c7de46d65809c6f14786c3445cc389256663b07e724c76e81e8fcaec2",
+    "object": "host-owned detached-run record",
+    "created_by_us": true,
+    "disposition": "SAFE-UNDER-BOUNDARY",
+    "justification": "The concurrent detached watcher replaces the identical handoff and publishes sibling startup/terminal proofs; exclusive unique temporaries are flushed and fsynced, pinned parents and safe destination identities are checked before atomic leaf replacement, identical concurrent handoffs are accepted, and no post-publication identity or directory-snapshot claim is made. Failed temporaries are retained."
   }
 ]

@@ -11,6 +11,7 @@ import json
 import os
 from pathlib import Path
 import re
+import stat
 import subprocess
 import sys
 import tempfile
@@ -526,10 +527,37 @@ def _read_record(path):
 def _write_record(path, value):
 	data = require_record_bytes(canonical(value) + b'\n')
 	try:
-		with Tree(path.parent, mutation_authority='managed') as tree:
-			if tree.inspect(path.name) is not None:
-				tree.read(path.name, maximum=MAX_OUTPUT)
-			tree.write(path.name, data)
+		# The detached watcher concurrently replaces the identical handoff and
+		# publishes sibling proofs. Pin parents without scanning transient leaves;
+		# each writer owns a private temporary, not an exclusive directory snapshot.
+		with Tree(path.parent, authenticate_root=False) as tree:
+			parent, handle, name = tree.parent(path.name)
+			def identity():
+				try:
+					info = (os.lstat(parent / name) if os.name == 'nt' else
+						os.stat(name, dir_fd=handle, follow_symlinks=False))
+				except FileNotFoundError:
+					return None
+				_require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1
+					and not getattr(info, 'st_file_attributes', 0) & 0x400,
+					'Detached run record is not a regular unlinked leaf')
+				return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+			# Metadata observations must not deny the watcher's delete sharing.
+			expected = identity()
+			fd, temporary = tempfile.mkstemp(prefix='.awf-record-', dir=path.parent)
+			with os.fdopen(fd, 'wb') as stream:
+				stream.write(data)
+				stream.flush()
+				os.fsync(stream.fileno())
+			tree.check_parents()
+			if identity() != expected:
+				_require(tree.read(path.name, maximum=MAX_OUTPUT) == data,
+					'Detached run record changed before publication; replacement retained')
+			# No post-publication identity assertion: the watcher may already have
+			# published its identical handoff. Failed writes retain their temporary.
+			os.replace(temporary, path)
+			if os.name != 'nt':
+				os.fsync(handle)
 	except OSError as exc:
 		raise ValidationError('Detached run record could not be made durable') from exc
 
@@ -833,7 +861,9 @@ def _build(config):
 			arguments['samples'] = usage_services.measured_samples()
 			prepared = usage_services.creation.prepare(**arguments)
 		try:
-			with Tree(record_dir) as tree:
+			# Detached watchers also publish here; exclusive intent creation needs
+			# pinned parents, not a snapshot of their transient sibling files.
+			with Tree(record_dir, authenticate_root=False) as tree:
 				tree.write_exclusive(path.name, canonical(dict(status='INTENT', request_digest=digest)) + b'\n', mode=0o600)
 		except FileExistsError:
 			raise ValidationError('Ticket creation intent already exists; reconcile without another POST') from None
