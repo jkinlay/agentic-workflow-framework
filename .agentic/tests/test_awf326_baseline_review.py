@@ -214,7 +214,7 @@ class BaselineReviewTests(unittest.TestCase):
                 return SimpleNamespace(returncode=1 if fault == 'nonzero' else 0,
                                        stdout=raw, stderr=b'')
             gate = self.gate(value, dispatch.verify_baseline_owner_source)
-            with patch.object(module['subprocess'], 'run', side_effect=transport), \
+            with patch.dict(runner.run_baseline.__globals__, _capture_baseline=transport), \
                  patch('agentic.canonical.now_text', return_value=NOW):
                 if fault is None:
                     expected = 'ACCEPTED' if kind == 'baseline-review' else 'WAIVED'
@@ -246,6 +246,120 @@ class BaselineReviewTests(unittest.TestCase):
                           'invalid_json', 'invalid_utf8', 'nonzero'):
                 with self.subTest(kind=kind, fault=fault):
                     self._assert_default_runner_baseline(kind, fault)
+
+    def test_default_runner_bounds_capture_with_real_child(self):
+        import inspect
+        import runpy
+        import subprocess
+        import test_reference_controller_adapter as fixtures
+        adapter_root = self.path.parent / 'adapter'
+        adapter_root.mkdir()
+        config = fixtures._base_config(adapter_root)
+        config['codex']['worktree_root'] = str(self.root)
+        config['github'].update(repository_id=326, expected_actor_id=9)
+        config['jira']['enabled'] = False
+        module = runpy.run_path(str(Path(__file__).resolve().parents[1]
+                                    / 'adapters/reference_controller_adapter.py'))
+        dispatch = module['build_adapters'](config)['dispatch_ticket']
+        runner = inspect.getclosurevars(dispatch).nonlocals['runner']
+        self.assertIs(type(runner), module['_SubprocessRunner'])
+        value = self.authorize(self.review())
+        value['owner_source']['source_id'] = '17'
+        gate = self.gate(value, dispatch.verify_baseline_owner_source)
+        processes, reads, retained = [], [], []
+        original = subprocess.Popen
+        class ObservedPipe:
+            def __init__(self, stream):
+                self.stream = stream
+            def read(self, size=-1):
+                chunk = self.stream.read(size)
+                reads.append((size, len(chunk)))
+                return chunk
+            def readinto1(self, view):
+                frame = inspect.currentframe().f_back
+                retained.append((len(frame.f_locals['captured']), len(view.obj)))
+                del frame
+                amount = self.stream.readinto1(view)
+                reads.append((len(view), amount))
+                return amount
+            def __getattr__(self, name):
+                return getattr(self.stream, name)
+        def launch(argv, **kwargs):
+            self.assertEqual([config['github']['executable']['path'], 'api',
+                '--hostname', 'github.com', '--method', 'GET', 'repos/example/project'], list(argv))
+            self.assertFalse(kwargs['shell'])
+            self.assertIs(kwargs['stdin'], subprocess.DEVNULL)
+            child = original([sys.executable, '-B', '-c',
+                'import os,time; os.write(1, b"x" * 2097152); time.sleep(30)'], **kwargs)
+            child.stdout = ObservedPipe(child.stdout)
+            child.stderr = ObservedPipe(child.stderr)
+            processes.append(child)
+            return child
+        try:
+            with patch.object(subprocess, 'Popen', side_effect=launch):
+                result = gate.status(NOW)
+            self.assertEqual('BLOCKED', result['status'])
+            self.assertEqual(1, len(processes))
+            self.assertTrue(reads)
+            self.assertLessEqual(sum(length for _, length in reads), module['MAX_OUTPUT'] + 65536)
+            self.assertTrue(all(0 < size <= 65536 for size, _ in reads))
+            self.assertTrue(retained)
+            self.assertTrue(all(size == module['MAX_OUTPUT'] and scratch == 65536
+                                for size, scratch in retained))
+            self.assertTrue(all(child.poll() is not None for child in processes))
+            self.assertTrue(all(child.returncode != 0 for child in processes))
+        finally:
+            for child in processes:
+                if child.poll() is None:
+                    child.kill()
+                child.wait()
+
+    def test_baseline_capture_errors_are_coded_and_redacted(self):
+        import os
+        import runpy
+        import traceback
+        module = runpy.run_path(str(Path(__file__).resolve().parents[1]
+                                    / 'adapters/reference_controller_adapter.py'))
+        runner = module['_SubprocessRunner']()
+        marker = 'private-fixture-marker'
+        env = dict(os.environ, AWF_BASELINE_FIXTURE=marker)
+        def run(code, timeout=20):
+            return runner.run_baseline([sys.executable, '-B', '-c', code],
+                cwd=self.root, env=env, timeout=timeout, max_bytes=module['MAX_OUTPUT'])
+        self.assertEqual('accepted', run('print("accepted", end="")'))
+        self.assertEqual('accepted', run('import os; '
+            'os.write(2, os.environ["AWF_BASELINE_FIXTURE"].encode()); '
+            'os.write(1, b"accepted")'))
+        cases = (
+            ('import os; os.write(2, os.environ["AWF_BASELINE_FIXTURE"].encode() * 100000)',
+             20, 'BASELINE_PROVIDER_OUTPUT_LIMIT'),
+            ('import os; os.write(1, os.environ["AWF_BASELINE_FIXTURE"].encode() * 100000)',
+             20, 'BASELINE_PROVIDER_OUTPUT_LIMIT'),
+            ('import os,sys; print(os.environ["AWF_BASELINE_FIXTURE"]); sys.exit(1)',
+             20, 'BASELINE_PROVIDER_COMMAND'),
+            ('import os; os.write(1, bytes([255]) + os.environ["AWF_BASELINE_FIXTURE"].encode())',
+             20, 'BASELINE_PROVIDER_ENCODING'),
+            ('import time; time.sleep(30)', 0.2, 'BASELINE_PROVIDER_TIMEOUT'),
+        )
+        for code, timeout, expected in cases:
+            with self.subTest(expected=expected):
+                try:
+                    run(code, timeout)
+                except ValidationError as error:
+                    self.assertTrue(str(error).startswith(expected + ':'))
+                    self.assertNotIn(marker, ''.join(traceback.format_exception(error)))
+                    self.assertLess(len(str(error)), 128)
+                else:
+                    self.fail('Verification transport accepted invalid output')
+        with patch.dict(runner.run_baseline.__globals__,
+                        _capture_baseline=lambda *a, **kw: (_ for _ in ()).throw(OSError(marker))):
+            try:
+                run('pass')
+            except ValidationError as error:
+                self.assertTrue(str(error).startswith('BASELINE_PROVIDER_COMMAND:'))
+                self.assertNotIn(marker, ''.join(traceback.format_exception(error)))
+            else:
+                self.fail('Verification transport accepted a failed launch')
 
     def test_missing_host_verifier_is_a_coded_configuration_error(self):
         source = Path(__file__).resolve().parents[1] / 'scripts/review_loop.py'
@@ -942,7 +1056,7 @@ REVIEWED_LAUNCH_SITES = {
 REVIEWED_DECISIONS = {
     '.agentic/adapters/reference_controller_adapter.py:_SubprocessRunner._budget_record': 'c996838e3c49b872d625239bfe2cdb69938df9ea63578e9868a10b38916e78a6',
     '.agentic/adapters/reference_controller_adapter.py:_SubprocessRunner.sync_writer': '0cece8b1e716f4676cae9287ecd78df1f037b43e973a1536e9bc51c9148245d3',
-    '.agentic/adapters/reference_controller_adapter.py:_build': 'c259ecd09b26be21bdbdd466956e037f7a9c4b06af07d08e25d7d0ad4050988f',
+    '.agentic/adapters/reference_controller_adapter.py:_build': '08905b752df84af67fe90e58674bec9ef6883355af6258ee18581ac081d860c7',
     '.agentic/adapters/reference_controller_adapter.py:_build.admit_run': 'dded71187c8914e7ab9dec0d8455db9ba4912e95632bb128cf65b6cb27bfdb13',
     '.agentic/adapters/reference_controller_adapter.py:_build.sync_writer': '4c22dd2822779ec439966dea9fa0523302cbd84f98cb7c88a5bd4c6e73ca43e8',
     '.agentic/lib/agentic/budget_enrollment.py:OperationalRegistry._completion': '741d1b6ea67645adfad2ffb30dc6e648bd6154aefa259d92407ebcfdff9073b6',

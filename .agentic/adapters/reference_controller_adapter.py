@@ -60,6 +60,85 @@ class _TerminalRunFailure(ValidationError):
 		super().__init__(message)
 		self.observation = deepcopy(observation)
 
+def _capture_baseline(argv, *, cwd, env, timeout, max_bytes, stdin, shell):
+	"""Bound both channels with one response buffer and a 64 KiB read buffer."""
+	import threading
+	from agentic.child_process import child_env
+	from agentic.safeio import _WindowsJob, _terminate_owned_tree
+	_require(type(max_bytes) is int and 0 < max_bytes <= MAX_OUTPUT,
+		'BASELINE_PROVIDER_LIMIT: invalid response bound')
+	_require(stdin == subprocess.DEVNULL and shell is False,
+		'BASELINE_PROVIDER_COMMAND: invalid verification transport')
+	captured = bytearray(max_bytes)
+	read_buffer = bytearray(65536)
+	size = total = 0
+	refusals = []
+	stop = threading.Event()
+	lock = threading.Lock()
+	process = job = None
+	readers = []
+	try:
+		job = _WindowsJob() if os.name == 'nt' else None
+		options = {'creationflags': job.creationflags} if job else {'start_new_session': True}
+		process = subprocess.Popen(argv, cwd=cwd, env=child_env(env), shell=False,
+			stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+			close_fds=True, **options)
+		if job:
+			job.attach_and_resume(process)
+		def drain(stream, view, retain):
+			nonlocal size, total
+			try:
+				while not stop.is_set():
+					amount = stream.readinto1(view)
+					if not amount:
+						return
+					with lock:
+						if amount > max_bytes - total:
+							refusals.append('BASELINE_PROVIDER_OUTPUT_LIMIT')
+							stop.set()
+							return
+						if retain:
+							memoryview(captured)[size:size + amount] = view[:amount]
+							size += amount
+						total += amount
+			except Exception:
+				with lock:
+					refusals.append('BASELINE_PROVIDER_CAPTURE')
+					stop.set()
+		for stream, offset, retain in ((process.stdout, 0, True), (process.stderr, 32768, False)):
+			reader = threading.Thread(target=drain,
+				args=(stream, memoryview(read_buffer)[offset:offset + 32768], retain))
+			readers.append(reader)
+			reader.start()
+		deadline = time.monotonic() + timeout
+		while process.poll() is None:
+			if stop.wait(0.01):
+				break
+			if time.monotonic() >= deadline:
+				with lock:
+					refusals.append('BASELINE_PROVIDER_TIMEOUT')
+				break
+	finally:
+		try:
+			if process is not None:
+				_terminate_owned_tree(process, job)
+				process.wait()
+			for reader in readers:
+				if reader.ident is not None:
+					reader.join()
+		finally:
+			if process is not None:
+				for stream in (process.stdout, process.stderr):
+					if stream is not None:
+						stream.close()
+			if job is not None:
+				job.close()
+	if refusals:
+		raise ValidationError(refusals[0] + ': verification response refused')
+	del captured[size:]
+	return subprocess.CompletedProcess(argv, process.returncode, captured, b'')
+
+
 class _SubprocessRunner:
 
 	def __init__(self, credential_envs=(), *, record_dir=None):
@@ -210,6 +289,25 @@ class _SubprocessRunner:
 			return result.stdout.decode('utf-8', 'strict')
 		except UnicodeDecodeError as exc:
 			raise ValidationError('External command output was not UTF-8') from exc
+
+	def run_baseline(self, argv, *, cwd, env, timeout, max_bytes):
+		try:
+			result = _capture_baseline(argv, cwd=str(cwd), env=env, timeout=timeout,
+				max_bytes=max_bytes, stdin=subprocess.DEVNULL, shell=False)
+		except Exception as exc:
+			code = str(exc).split(':', 1)[0]
+			if code not in {'BASELINE_PROVIDER_OUTPUT_LIMIT', 'BASELINE_PROVIDER_TIMEOUT',
+						'BASELINE_PROVIDER_CAPTURE'}:
+				code = 'BASELINE_PROVIDER_COMMAND'
+			raise ValidationError(code + ': verification response refused') from None
+		_require(result.returncode == 0,
+			'BASELINE_PROVIDER_COMMAND: verification command failed')
+		_require(len(result.stdout) <= max_bytes,
+			'BASELINE_PROVIDER_OUTPUT_LIMIT: verification response refused')
+		try:
+			return result.stdout.decode('utf-8', 'strict')
+		except UnicodeError:
+			raise ValidationError('BASELINE_PROVIDER_ENCODING: verification response refused') from None
 
 	def merge_file(self, current, base, other, *, union=False):
 		"""Run Git's bounded three-way file merge without touching a repository."""
@@ -1137,7 +1235,7 @@ def _build(config):
 		_require(timestamp(observed_at) >= timestamp(read_back['observed_at']), 'Jira reconciliation observation predates its protected readback')
 		return {'observed_at': observed_at, 'result': value}
 
-	def command(executable, args, *, cwd=None, stdin=None, timeout_override=None):
+	def command(executable, args, *, cwd=None, stdin=None, timeout_override=None, baseline_verification=False):
 		_verify_executable(executable)
 		argv = [str(executable['path']), *[str(item) for item in args]]
 		_require(all((isinstance(item, str) and item for item in argv)), 'External argv is invalid')
@@ -1147,7 +1245,7 @@ def _build(config):
 			_require(isinstance(stdin, str) and len(stdin.encode('utf-8')) <= 2 * MAX_OUTPUT, 'External command stdin exceeded its byte bound')
 			env['AWF_ADAPTER_STDIN_SHA256'] = hashlib.sha256(stdin.encode('utf-8')).hexdigest()
 			kwargs['stdin'] = stdin
-		result = _invoke(runner, 'run', argv, cwd=cwd or worktree_root, env=env, timeout=timeout if timeout_override is None else timeout_override, max_bytes=MAX_OUTPUT, **kwargs)
+		result = _invoke(runner, 'run_baseline' if baseline_verification else 'run', argv, cwd=cwd or worktree_root, env=env, timeout=timeout if timeout_override is None else timeout_override, max_bytes=MAX_OUTPUT, **kwargs)
 		if isinstance(result, (dict, list)):
 			return result
 		return _normalize_command_result(result)
@@ -1167,7 +1265,7 @@ def _build(config):
 			operation_budget.start_operation()
 			path = 'repos/' + github['repository'] + ('/' + suffix if suffix else '')
 			output = command(gh_executable, ['api', '--hostname', 'github.com', '--method', 'GET', path],
-				timeout_override=min(timeout, MAX_SECONDS))
+				timeout_override=min(timeout, MAX_SECONDS), baseline_verification=True)
 			_require(isinstance(output, str), 'Baseline provider response is not JSON text')
 			operation_budget.consume(len(output.encode('utf-8')))
 			value = loads(output)
