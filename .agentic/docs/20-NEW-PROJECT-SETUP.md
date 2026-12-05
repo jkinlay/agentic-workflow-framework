@@ -1,6 +1,6 @@
 # Adoption guide
 
-Version 1.9.6. Read [specification](../SPECIFICATION.md) and project-owned instructions.
+Version 1.9.6. Follow [specification](../SPECIFICATION.md), project-owned instructions; Git 2.40.0+ required.
 
 | Stage | Preconditions and outcome |
 | --- | --- |

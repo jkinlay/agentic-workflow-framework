@@ -61,7 +61,7 @@ Only the controller writes. `WORKER_STARTED` → `in_progress`; `PR_READY` → `
 
 ## Closeout and history
 
-`validate-closeout` resolves recorded Git objects and digests; absent objects fail and the worktree is unread. `JIRA_RECONCILED` needs `closeout_valid`; `verifies_history` needs `fetch-depth: 0` and the long-path step.
+`validate-closeout` resolves recorded objects/digests; absence fails; worktree unread. Git 2.40.0+ required; failed probes refuse equality. `JIRA_RECONCILED` needs `closeout_valid`; `verifies_history` needs `fetch-depth: 0` and the long-path step.
 
 ## Digests, skips, parity, resources, preflight
 

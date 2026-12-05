@@ -43,7 +43,7 @@ OFF needs no ledger/telemetry/reservations. Preserve upgrade choices/history; ne
 `show` reports commit and FETCH_HEAD time as the fetch attempt of any
 ref, never evidence of policy refresh. Merges remain invisible until fetched.
 The controller's own checkout requires repository-local remote.origin.url;
-relative/inside-checkout paths refuse. Use Git 2.29+ ([notes](https://git-scm.com/docs/RelNotes/2.29.0)); older-binary execution remains unproven. Lock before 30-second discovery/fetch,
+relative/inside-checkout paths refuse. AWF requires Git 2.40.0+; upgrade older trusted executables. Lock before 30-second discovery/fetch,
 advertised-commit checking and publication. Mismatches retry next cycle.
 UTF-8 names use check-ref-format. Preserve unverified tracking HEAD when identity
 is absent; delete conflicts, update target, then origin/HEAD. Hierarchical renames recover.

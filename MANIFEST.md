@@ -35,14 +35,14 @@ The machine manifest excludes itself and this human-readable file to avoid recur
 | `.agentic/defaults/PROJECT_CONFIG.yaml` | `9388c6e028ef1726f83fce22860f9b9a11eb4a8464b4bd4dadabfa26ee4938e9` |
 | `.agentic/defaults/routing.yaml` | `df98a354f1617c94f4c2d211b84f1b8c432e6058f2cdc9010d9a942dcb0f08f4` |
 | `.agentic/defaults/specification-review-policy.json` | `a497418449f37f0e16fbfdcf2e9683fa6e0b6651c8d8c4005137ef9c9d44923b` |
-| `.agentic/docs/20-NEW-PROJECT-SETUP.md` | `de2c608fecc36320e31f8210a73f301619b1bbc7a6b35f2d0879d1da49d59869` |
+| `.agentic/docs/20-NEW-PROJECT-SETUP.md` | `4351e87c095ce165a057271967b4aad388c89f667cb4d00cd3f7f48b8e3b4426` |
 | `.agentic/docs/22-AUTOMATED-REVIEW-LOOP.md` | `6a73c87729ff8489c8f9fe6c125e5ba31fcc31566ef78c205d3566c726c61d76` |
 | `.agentic/docs/23-TICKET-LIFECYCLE.md` | `4b55b7a6da6164e2480bcd81f7f03639caac2bcaefc3477ba89888020701b3ef` |
 | `.agentic/docs/24-STREAM-STARTUP.md` | `2b6555b25742a0036502f5c6812197153e08d19e7dfef46a31746983b3b1db43` |
 | `.agentic/docs/27-MODEL-ROUTING.md` | `3f74c8123df6c12a0f593980d640bc5f7d7457f295e1c8cb4a7e29ac8db05d13` |
 | `.agentic/docs/28-EXTERNAL-REVIEW.md` | `94e37e502c86df9140612e4b46575fc69d4584fbe380a52d89492c0ace3caba8` |
 | `.agentic/docs/29-OPERATING-CONFIGURATION.md` | `dd1b1063e592827db4601a86e90db30ad676f9e947fa64c77b5e41c1495e161b` |
-| `.agentic/docs/30-REVIEW-TIERS-AND-CLOSEOUT.md` | `e24d6da7d3657d0320c6ab3fab1803c4fbb427bd7e6f600cb699f21ef8e39c60` |
+| `.agentic/docs/30-REVIEW-TIERS-AND-CLOSEOUT.md` | `c73d9079c624ea1ecba78eb20daeb18d6bc59f599252efcf5cb3ddf28584a976` |
 | `.agentic/docs/31-PUBLICATION-SAFETY.md` | `501389c7d706862d0501f8b00b465d153190f2a68e19508a23c425e90e94ca0d` |
 | `.agentic/docs/32-ACTIVATION-STATUS.md` | `53131b81043f21668ede6edcb8567e0289d63b6b55e5860c5f6a656f498d6a36` |
 | `.agentic/docs/32-RELEASE-PUBLISHING.md` | `5e2fd0e670a3a2ea99ab31598cc46ad1d8b53a340b881c5951d34ae12740c0ec` |
@@ -58,7 +58,7 @@ The machine manifest excludes itself and this human-readable file to avoid recur
 | `.agentic/docs/38-RELEASE-196-QUALIFICATION.md` | `421a32f014fd8cc0671ccdc3bec32e3d77984719f10905b8ae0cbcdde32d76bc` |
 | `.agentic/docs/38-RELEASE-197-QUALIFICATION.md` | `70f0f516b1557d7bb7db2a4d25e4dda2ffaa67d81690d511e94217648c532625` |
 | `.agentic/docs/39-AWF-32-WINDOWS-SMOKE.md` | `ff6df195e544f8fdaaeb867186d03bedd8b77df404a24d16030a9f5ea32822d2` |
-| `.agentic/docs/39-BUDGETING.md` | `ba7155a9fdf413d13feaaa63d6f9b5ed1d37ff6a162512ff6ac35c051e6d447b` |
+| `.agentic/docs/39-BUDGETING.md` | `0d5d44ba9ed07fc927166733f3313d0815573e6127956964588d66dc8fa8b72f` |
 | `.agentic/docs/40-EXTERNAL-RESOURCES.md` | `7b648bc302fa826832162af193a14a6dfd793f8624b5c7cb1990581cb40f866e` |
 | `.agentic/docs/41-WRITER-CRITIC-PROVENANCE.md` | `72d100f6307f672d6fff60758d24775cbd17bbf2f1a9cf4b4f5113db544aebc9` |
 | `.agentic/docs/42-PR-INTEGRATION-QUEUE.md` | `6645b3bc1b5568bcd2539562292f86ef40975e635fae6eb1971c0fded53933e7` |
@@ -123,7 +123,7 @@ The machine manifest excludes itself and this human-readable file to avoid recur
 | `.agentic/lib/agentic/canonical.py` | `7904e88f0b78cbb0aca973c85e73e36a5d33d6eb8ae311799cd0b61ca1bff567` |
 | `.agentic/lib/agentic/child_process.py` | `85ffd76c4c103c98c3a75f407a8a88b85df4997b94ade132839d8aaee6fd7b93` |
 | `.agentic/lib/agentic/cli.py` | `d05ce869d80ee13ed0466c0a164f0a50471917c3c3e550554c3383c18df907c7` |
-| `.agentic/lib/agentic/closeout.py` | `58066e61e976b77fed76988286f5ce5c56a7ba3596b3f2c52c175bbf03451484` |
+| `.agentic/lib/agentic/closeout.py` | `fc31c924ffd842bb3826c7f103e5cb7f9bc12c7fcdbcd37a89e6cfbf81e0f007` |
 | `.agentic/lib/agentic/codex_skill.py` | `e48178498d561215482d0c11b5da26d1b7d39912dd40eae96478d4e34a6d3ec9` |
 | `.agentic/lib/agentic/configuration.py` | `d7fcad045d74dd50deb62495c7c4dd7a0ceedbf6779982ee241140b06aa3472f` |
 | `.agentic/lib/agentic/continuation.py` | `4a723d42d4a83d9d9c2784b6196dad0c79c68ddf638893daed6da543d0c8e3db` |
@@ -135,6 +135,7 @@ The machine manifest excludes itself and this human-readable file to avoid recur
 | `.agentic/lib/agentic/five_slot_acceleration.py` | `7fed880d1828ece267592e357313cc08fbb15279310479da8e60c5139acebbee` |
 | `.agentic/lib/agentic/gates.py` | `76d309e937b030a1702599cdadd758e9ad8ad46f1544d5f1ff4632062e81d1a6` |
 | `.agentic/lib/agentic/git_isolation.py` | `695c016567097c628052b0266e2cd9fa0dd874724cf3db29d46845e5a54c1d49` |
+| `.agentic/lib/agentic/git_runtime.py` | `35b48f95e40cf04277f4c9c7407dfb25cf7540890df387f22eacc962e75cbcfc` |
 | `.agentic/lib/agentic/gittree.py` | `f1df153bf9f3e87cd95552aaf102fd0c6b0cd6f3a49bf51b6ef29c923340ff67` |
 | `.agentic/lib/agentic/handoff.py` | `20625dafc30fc9cbbc17d9c15cf9c1b84eceb14a2778a624c3d23f1d61da2f1c` |
 | `.agentic/lib/agentic/heavy_validation.py` | `2218cbce295c73a7682d8a0760067ffcaff48712a1f06fce273d655ca07f7efe` |
@@ -168,7 +169,7 @@ The machine manifest excludes itself and this human-readable file to avoid recur
 | `.agentic/lib/agentic/preservation_metadata.py` | `2c444dbe1dba34f8813822c3f7ad75a7bb6d8ce0ecfdae3a0ac41849b0946cbc` |
 | `.agentic/lib/agentic/private_deny_receipt.py` | `ee8d5bb4d904430d4dba3bd27aeca7967fbc68f7796f9827a923dd8e6911a4c3` |
 | `.agentic/lib/agentic/protected_settings.py` | `c5c0987bfe7940f999e7e2f13cef5488ca1efe2320a0c2eed895c6808b776dcb` |
-| `.agentic/lib/agentic/provenance.py` | `ea1102f2f1952286417c9a9137ef1880a96888cd045ae33184baa0e3149c2c68` |
+| `.agentic/lib/agentic/provenance.py` | `dd9a10f07e53fb0ac5f8262a865fc7061c0b018050f1fd7c182aa09a75720879` |
 | `.agentic/lib/agentic/provider_identity.py` | `a55d90de249de96bba39bc9c3e08239d024bbf368ab99fc8d83671318fa66141` |
 | `.agentic/lib/agentic/providers/__init__.py` | `5734fc333fbc07016e01b8f7c1ecc8e1159f27a9a69f8736e4b9479506c58012` |
 | `.agentic/lib/agentic/providers/codex_subprocess_limiter.py` | `9a3266d4db725d94fcb43110743d91afa33adf165fc51343765eac2b12b219b6` |
@@ -599,6 +600,7 @@ The machine manifest excludes itself and this human-readable file to avoid recur
 | `.agentic/tests/test_gates_owner_review.py` | `b9d1e54e25e7281ba7c2e745b1b594d5a9593e12a02247b83307ce3cd3a11096` |
 | `.agentic/tests/test_gates_workflow_sha.py` | `48e5ba6930aa414f04fe2f7d18f65b5150fa13e9462593f88960a6bdc965b2b3` |
 | `.agentic/tests/test_git_isolation_safe_directory.py` | `0efa4e12dbc83d81c38fa6be075b28a2f75d4b39fd93d34ef875e3a0c1a16b58` |
+| `.agentic/tests/test_git_minimum.py` | `3fc9bd4f23ff4f167279977c414fbf02d5fa895b2cadec7efed497e4653ef30c` |
 | `.agentic/tests/test_github_review_host_observed_inputs.py` | `80cee0bee25c50d6a11ba5c81ab62e62a9b16f8e32b5a6c7d2c8aa4d5ec6d4cb` |
 | `.agentic/tests/test_github_review_host_provenance.py` | `93547b8b24762384e39f53f984bca4befcac77bdbfc86ebd05d5fbb351a98d98` |
 | `.agentic/tests/test_github_status_command_limits.py` | `9937579fb7c0b94ddcc510c885c7bb5f29c7ebe298b46d0ae5d2c22f9e23a789` |
@@ -800,7 +802,7 @@ The machine manifest excludes itself and this human-readable file to avoid recur
 | `NOTICE` | `778aa28d13e57cd0626adeb12099588fe0cf5e3eaa40e059b2409e855931ac57` |
 | `OPERATING_CONFIG.yaml` | `bf0bec942d708a7ce3cdbdacd5328d7f0afee8b5a519a15c277e499ee2fc5893` |
 | `PUBLISHER.json` | `721657a4273781e068d71a7365644a09ba152a00bd0b97ab1789843c3086f481` |
-| `README.md` | `6265d2fb5f396cec740d6d6585e614a6bba104c03613dbbc7b64ca8fe8adc046` |
+| `README.md` | `3b08739f31fbd6bdb9ec119840b18993a0042a5a9b376253cac4f8b8e14d696e` |
 | `RED-TEAM-DISPOSITION-v1.8.1.md` | `6d48090d6c3372a1eb8017573ab41c1afd5f11e4230ad309087844e4bde5f084` |
 | `RED-TEAM-DISPOSITION-v1.8.2.md` | `50b16e15fa959cc4391157b6642aa49cb831b4b85f76bbbc70809154a4110a39` |
 | `RED-TEAM-DISPOSITION-v1.8.3.md` | `6722c30e02300a4db6a5bb32012a419aba543822541d7c865e669a515dc3343c` |
@@ -820,8 +822,8 @@ The machine manifest excludes itself and this human-readable file to avoid recur
 | `docs/AWF-1.9.6-Showcase-Presentation.html` | `77242c97e296e3921effb98ec5639e1cdc46f0ea46f102edf5e25aa2dc50db70` |
 | `docs/release-consumer-bytes.md` | `f0c8e38967966cc32e9d2bacc2ab9951624d0faf32367fcb1a47750f131cb8b5` |
 | `docs/runbook/00-runbook-introduction.md` | `75a442d54b01878d933d3e71eaa8556fb94b407b5a30666c6b84fc28d8325589` |
-| `docs/runbook/01-runbook-prerequisites.md` | `a4620b3898181d9e7aa1cf6dc1ebb6f2a7a6c2cbfd9e30fc385da34fb5e587c2` |
-| `docs/runbook/02-runbook-required-inputs.md` | `06558040d03486d24a49177a90696254796b29a1a562be5281eb22adb735e65e` |
+| `docs/runbook/01-runbook-prerequisites.md` | `c970852506e409ebd0cc977401270cb810ea85d4c4e62ca5ac97b6e73c843ab7` |
+| `docs/runbook/02-runbook-required-inputs.md` | `68b3ec9758bc4bba06d0cd88fd7035029368a3767d7a51a0994f4b6a7642b35d` |
 | `docs/runbook/03-runbook-placeholder-convention.md` | `598c4dbbac58c0389400996df504dddb030567aaf35fd58ebfad033794951f56` |
 | `docs/runbook/04-runbook-authority-and-quiescence.md` | `c6b0351821f1787f12402861d40baadbb449b987e1289a42715dc25a4975d6ab` |
 | `docs/runbook/05-runbook-getting-v195.md` | `bb82a1219a0247bebee303bd69e7d126eaa30fae71cd1086c45f1d7b3184bc0e` |
