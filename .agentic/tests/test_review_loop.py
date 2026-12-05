@@ -17,6 +17,7 @@ from jsonschema import Draft202012Validator
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from source_only import write_awf_source_fixture  # noqa: E402
+from ci_review_fixture import observed_ci_context
 
 from agentic import ValidationError
 from agentic.canonical import now_text, sha256
@@ -147,6 +148,10 @@ class FakeDriver:
         self.calls.append(('worker',run_id,candidate['head']))
         self.current = {**candidate,'head':('c' if candidate['head'][0] != 'c' else 'd')*40}
         return deepcopy(self.current)
+
+    def observe_review_ci(self, candidate):
+        conclusion = {"PASS": "success", "FAIL": "failure", "WAIT": "pending"}[self.ci(candidate)]
+        return observed_ci_context(candidate, conclusion=conclusion)
 
     def ci(self, candidate):
         return self.check

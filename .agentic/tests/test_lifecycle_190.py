@@ -26,6 +26,7 @@ from agentic.lifecycle import JIRA_WRITES, definition, transition
 from agentic.review_loop import LoopStore, enroll, resume, tick, validate_review
 from agentic.store import Store
 from review_admission_fixture import bind_review_admission
+from ci_review_fixture import observed_ci_context
 
 NOW = "2026-09-09T12:00:00Z"
 EVIDENCE = ["urn:awf:fixture:example-evidence"]
@@ -604,6 +605,9 @@ class HostLoopCapTests(unittest.TestCase):
         def amend(self, candidate, findings, run_id):
             self.current = {**candidate, 'head': hashlib.sha1(candidate['head'].encode()).hexdigest()}
             return copy.deepcopy(self.current)
+
+        def observe_review_ci(self, candidate):
+            return observed_ci_context(candidate)
 
         def ci(self, candidate):
             return 'PASS'

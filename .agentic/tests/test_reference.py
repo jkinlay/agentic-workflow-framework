@@ -21,6 +21,7 @@ import sys
 sys.path.insert(0, str(ROOT / ".agentic/lib"))
 
 from routing_fixtures import fixture_policy
+from ci_review_fixture import ci_facts
 from agentic import CapabilityUnavailable, ValidationError
 from agentic.authorization import make_request, parse_text, render_request, verify_record, verify_webhook
 from agentic.canonical import canonical, fingerprint, load, loads, sha256, timestamp
@@ -424,6 +425,8 @@ class LifecycleTests(unittest.TestCase):
                     authorization = ready_fixture.authorization()
                     record = ready_fixture.transition_record(authorization)
                     facts.update(ready_fixture.ready_facts(record))
+                if event == "AMENDMENT_COMPLETED":
+                    facts.update(ci_facts())
                 if event == "CAP_EXTEND_ONE_CYCLE":
                     facts["risk_tier"] = 2
                 if event == "FINAL_GATE_PASSED":
@@ -455,6 +458,7 @@ class LifecycleTests(unittest.TestCase):
     def test_failed_can_block_and_resume(self):
         self.assertEqual(transition("FAILED", "RECOVERABLE_FAILURE", {"failure_recoverable": True, "blocker_recorded": True}), "BLOCKED")
         facts = {key: True for key in ["blocker_resolved", "external_state_current", "resume_guards_verified", "old_permit_revoked"]}
+        facts.update(ci_facts())
         self.assertEqual(transition("BLOCKED", "RECOVER", facts, "FINAL_REVIEW"), "FINAL_REVIEW")
         with self.assertRaises(ValidationError):
             transition("BLOCKED", "RECOVER", facts, "OWNER_AUTHORIZED")
@@ -466,7 +470,13 @@ class LifecycleTests(unittest.TestCase):
     def test_early_head_change_does_not_skip_implementation(self):
         facts = {"external_event_recorded": True, "prior_evidence_invalidated": True}
         self.assertEqual(transition("IN_PROGRESS", "HEAD_CHANGED", facts), "IN_PROGRESS")
-        self.assertEqual(transition("OWNER_AUTHORIZED", "HEAD_CHANGED", facts), "READY_FOR_CRITIC")
+        self.assertEqual(transition("OWNER_AUTHORIZED", "HEAD_CHANGED", facts), "PR_DRAFT")
+        # The new head is eligible only after its own green CI and ready authorization.
+        ready_fixture = ready_fixtures.ReadyAuthorizationTests()
+        ready_fixture.setUp()
+        authorization = ready_fixture.authorization()
+        record = ready_fixture.transition_record(authorization)
+        self.assertEqual(transition("PR_DRAFT", "PR_READY", ready_fixture.ready_facts(record)), "READY_FOR_CRITIC")
 
 
 class StoreTests(unittest.TestCase):

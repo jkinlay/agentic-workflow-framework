@@ -15,6 +15,7 @@ from agentic.authorization import (
     ready_authorization_config_sha256,
     render_ready_authorization,
 )
+from ci_review_fixture import observed_ci_context
 from agentic.canonical import sha256
 from agentic.lifecycle import ready_transition_record, transition
 
@@ -133,6 +134,8 @@ class ReadyAuthorizationTests(unittest.TestCase):
             "requirements_current": True,
             "draft_cleared": True,
             "ci_green": True,
+            "ci_context": observed_ci_context(head_sha=HEAD,
+                                              repository_id=REPOSITORY_ID, pr_number=67),
             "pr": 67,
             "head_sha": HEAD,
             "ready_transition_record": record,

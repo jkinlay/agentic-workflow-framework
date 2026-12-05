@@ -7,7 +7,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
 
 from agentic import ValidationError
-from agentic.lifecycle import review_round_transition
+from ci_review_fixture import review_round_with_ci as review_round_transition
 from agentic.review_tiers import (classify, diff_effect, review_decision,
                                    round_cap, specialists, verdict_record)
 
@@ -64,7 +64,7 @@ class ReviewTiers194Tests(unittest.TestCase):
 
     def test_awf16_r1_006_lifecycle_refuses_unverified_or_unbounded_cap_rounds(self):
         """AWF16-R1-006: an extension cannot authorize rounds 5, 6, or 100."""
-        from agentic.lifecycle import review_round_transition
+        from ci_review_fixture import review_round_with_ci as review_round_transition
         disposition = {"decision": "EXTEND_ONE_CYCLE", "record_id": "owner-record",
                         "created_at": "2026-09-09T12:00:00Z", "producer_id": "verifier",
                         "run_id": "run", "binding": {}, "open_finding_ids": [],
