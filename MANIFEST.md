@@ -111,7 +111,7 @@ The machine manifest excludes itself and this human-readable file to avoid recur
 | `.agentic/examples/status-report.json` | `f29307d27985e040a9d4dc017cba0789a35199d4dfcf424844c9e78c83149b8c` |
 | `.agentic/examples/stream-input.json` | `37097f3c73d5de9941dbd049fa29c7e9f659b7fb02b882b2978916f7d3c9cc33` |
 | `.agentic/examples/unconfigured-project.yaml` | `69b50df647d980e4de85ef87cd2517ed220c81d557e1508415576cd3238b6b23` |
-| `.agentic/examples/workflow-content-binding-project.yaml` | `662388199d939a10acd06138a4cbe8bf71dbdd80caf978c8fa8e46ae9357c2dd` |
+| `.agentic/examples/workflow-content-binding-project.yaml` | `6604cc2b7ed20fcd6d96bb9dd2d811a116a69ecf7e9876e50ffae44926fc9426` |
 | `.agentic/launch-surfaces.json` | `10a85af93c9b5e224b30e37232cc6e30e265e10e54dd46f74db739293ce86e8b` |
 | `.agentic/lib/agentic/__init__.py` | `88b32f93f1bb5d80292b4996f85a8bd2c4b6f56defc8673bef0306876395034e` |
 | `.agentic/lib/agentic/activation.py` | `ebb73dee3a03be049b46cb11787c77ace16965e938bb2fc371e07851ad00deb7` |
@@ -759,7 +759,7 @@ The machine manifest excludes itself and this human-readable file to avoid recur
 | `.gitattributes` | `12b23d685554569302fe6352e4d00f07fe7105a8bad5c8ab32d9687e2fcd6355` |
 | `.github/CODEOWNERS` | `84e1f8ae33c4914a7171818c8e4c76aa8fb89a669bb36c1c2c8449f24d05610a` |
 | `.github/PULL_REQUEST_TEMPLATE.md` | `412d8a2f6759770df76f215782d9fae9be06805ae046041f8447e0f32fc06d72` |
-| `.github/workflows/ci.yml` | `2bb1d6795fb80001b2aefca985f418a87b70d89f4bfac7e43dae8eac3d1b4280` |
+| `.github/workflows/ci.yml` | `017cfcf1a45ed3c254a63002a89ace7333b95a31c828c0883cf6ac3ef345d124` |
 | `.github/workflows/manifest-check.yml` | `e44b7f6af7d6164fd1075dceb5734bcf7cf5ec92885de88f1f3c9c05de27ebf5` |
 | `ADR-DESIGN-FIRST-TRIAL.md` | `6702007630ee25d4e8cc64b9913ee0b86e7eaf03ecf8dba0632e124bbe179e16` |
 | `ADR-LANE-MODEL-ROUTING.md` | `c713ee7cb72d5d504674bdd5cfaf7437a9cbb122f738ab49dbac3e70f79bff52` |
@@ -926,7 +926,7 @@ The machine manifest excludes itself and this human-readable file to avoid recur
 | `scripts/release_self_test.py` | `818561228860328189506a488f0af1bb9ccf524a6ba95c16ba4aeccdf4c85c38` |
 | `scripts/run_installed_self_test_shard.py` | `afee6d98210a2858e6af8527c605489d0dafc1b3b8c81075ffa210246781467d` |
 | `scripts/run_publication_pre_controller.py` | `592af31aa46c110c24c5439e3e9d702756bad15544ff650aeb37a415801d9d81` |
-| `scripts/run_windows_unittests.py` | `d507dc0d2aa779715d5843b4d636d7496ffbfb9f71d095628332662f4de043da` |
+| `scripts/run_windows_unittests.py` | `790cfede2bd1d69481e2d9621edda5736a45cac63d34c63e4af721f46b9c3a6f` |
 | `scripts/safe_materialize.py` | `a84f61708ae40b03d917320582e2e34c4b54f8b94e783504f0cf11850eddba4a` |
 | `scripts/self_test.py` | `b7f1385556fc00cc4ee2d0e78053825a94dd2cb0e193a42a62e5a06df5879496` |
 | `scripts/tests/path_mutation_allowlist.json` | `382b9e33c108cc45fd043e214efbdbd88905e5e8a570391be7788dfb4eac88c4` |
@@ -988,7 +988,7 @@ The machine manifest excludes itself and this human-readable file to avoid recur
 | `scripts/tests/test_validate_archive_defaults.py` | `c9424940cb2c7f052f9a7744bc146bdea2e9cf345cdb88729d2c17dab01685fa` |
 | `scripts/tests/test_validate_archive_report.py` | `5f80854db7f9fac07b2822ab1ba20cb0bdbf9feb78bec296de92d87ee2337caf` |
 | `scripts/tests/test_validate_git_checkout.py` | `8bbee15f75e133da5703667679db073614a060eab2dd50fe4b43485d42e2d900` |
-| `scripts/tests/test_windows_unittest_shards.py` | `33035a47794ff73b296ec5c4466131b2396429e83a6c008f4f98362b322adaf3` |
+| `scripts/tests/test_windows_unittest_shards.py` | `3a55c94b8dc5ee475823ae43f4c290294a3ec80d5bf1055623185e531491c89c` |
 | `scripts/upgrade_release.py` | `97cb3cc237328faa2b1c39fda7e82f7036d58f125fb516dfcc9c30ffb3af1cc8` |
 | `scripts/validate_archive.py` | `595e82a69ba16b3b9a60649f7b4ee7a6d467f119cec177925ba3e410c6281ed2` |
 | `scripts/validate_git_checkout.py` | `d8d9a2e85a611d16bfea7e5f67bc9666885a2b5c112aa6ea3ddad189b38c29bf` |
