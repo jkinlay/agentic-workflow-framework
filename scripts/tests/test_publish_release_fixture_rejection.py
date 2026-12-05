@@ -138,6 +138,45 @@ class InstalledFixtureRejectionTests(unittest.TestCase):
             self.reject_both_steps(lambda: subprocess.CalledProcessError(
                 1, [PRIVATE], output=PRIVATE.encode(), stderr=PRIVATE.encode()))
 
+    def test_non_oserror_cleanup_after_failed_preparation_propagates(self):
+        original = tempfile.TemporaryDirectory
+        for step in ('prepare_project', 'assert_unborn_head'):
+            failure = RuntimeError(PRIVATE)
+
+            @contextmanager
+            def failing_cleanup():
+                try:
+                    yield str(self.root / 'installed-fixture')
+                finally:
+                    raise failure
+
+            def temporary(*args, **kwargs):
+                if kwargs.get('prefix') == 'awf-release-installed-':
+                    return failing_cleanup()
+                return original(*args, **kwargs)
+
+            with self.subTest(step=step), \
+                    patch.object(publisher.tempfile, 'TemporaryDirectory', side_effect=temporary), \
+                    patch.object(fixture, 'prepare_project', return_value=Path('fixture-python')) as prepare, \
+                    patch.object(fixture, 'assert_unborn_head') as unborn, \
+                    redirect_stdout(io.StringIO()) as stdout, redirect_stderr(io.StringIO()) as stderr:
+                (prepare if step == 'prepare_project' else unborn).side_effect = ValueError(PRIVATE)
+                with self.assertRaises(RuntimeError) as raised:
+                    publisher.main([
+                        '--repository', str(ROOT), '--commit', 'a' * 40,
+                        '--output-dir', str(self.root / 'output'),
+                        '--clean-windows-check', str(self.root / 'windows.json'),
+                        '--expected-clean-windows-check-sha256', 'b' * 64])
+                self.assertIs(failure, raised.exception)
+                self.assertEqual('', stdout.getvalue())
+                self.assertEqual('', stderr.getvalue())
+                self.assertEqual(1, self.self_test.call_count)
+                self.reconcile.assert_not_called()
+                for mutation in self.mutations:
+                    mutation.assert_not_called()
+            self.self_test.reset_mock()
+            self.git.reset_mock()
+
     def test_cleanup_failure_after_successful_preparation_is_unchanged(self):
         self.original_temporary = tempfile.TemporaryDirectory
         with patch.object(publisher.tempfile, 'TemporaryDirectory',

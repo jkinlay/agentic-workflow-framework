@@ -622,7 +622,7 @@ def default_validations(source, output, env):
                 raise preparation_failure from None
             installed = run_self_test(source, installed_report, timeout=3600, env=env,
                                       installed_root=project, interpreter=interpreter)
-    except Exception:
+    except OSError:
         if preparation_failure is None:
             raise
         # ExitStack cleanup must not replace the bounded preparation rejection.
