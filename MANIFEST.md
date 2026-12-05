@@ -920,7 +920,7 @@ The machine manifest excludes itself and this human-readable file to avoid recur
 | `scripts/publish_catalog.py` | `08ac16f70f87960dc3a90f7532788d40eef28becb9283687c7591c8d50908dd9` |
 | `scripts/publish_release.py` | `1536f82082e2d6c218b8cd7070a29e867b8eddf70f68f86c9c1feda89bc59765` |
 | `scripts/qualify_upgrade.py` | `3bc8dfd1f1e582f3cc09338097360438c1dc64a64abe6335a7c4c9209761ce83` |
-| `scripts/release_hygiene.py` | `7ec0b1985008de272d82a3ee4da089a158d825679c659187887617c628d18877` |
+| `scripts/release_hygiene.py` | `2d21268f3a68250baf4db0ea91627b4af08219b39d2a60f4a3f2e1725ca53a9f` |
 | `scripts/release_modes.py` | `826010f26b85c40e4e63668b872263e829daf63357ac6a2538ad2628b2921c50` |
 | `scripts/release_review.py` | `e2b452f19c52a4f61671bd6b47342d3385f98e109e5663a1d4162f577d95e089` |
 | `scripts/release_self_test.py` | `818561228860328189506a488f0af1bb9ccf524a6ba95c16ba4aeccdf4c85c38` |
@@ -934,6 +934,7 @@ The machine manifest excludes itself and this human-readable file to avoid recur
 | `scripts/tests/test_adoptable_source.py` | `3dbf4c3bab4a051d1c9bf3eed64f260d3fbd4918913504cbf42575bb60834178` |
 | `scripts/tests/test_autocrlf_scope.py` | `d2f82a1fc0e913bc36f7074fda2d43517e6eb81a37cf1cf53b2b471c767bfee3` |
 | `scripts/tests/test_awf195_publication_docs.py` | `2205023708e11a452fbd3e96be03c4f0fdcd95aadc6d9351498694f723f915b6` |
+| `scripts/tests/test_awf228_glued_prose.py` | `ce965cfd2bb1a00639ae03667dcb231972d7ed84f8be5dc31c5f958cdbc4b64e` |
 | `scripts/tests/test_awf238_installed_document_links.py` | `dac530537fb54810dc34005390445cd75aad526d3b2dfe180529ca8e468c8330` |
 | `scripts/tests/test_awf238_source_identity.py` | `24c24c5f3f2fa738f65760b7e436b32bc8dd30d1a0549402f2cc2aa44694dd8b` |
 | `scripts/tests/test_awf266_auxiliary.py` | `572a92fd402cf4be4bb8f0a379ef0f06dd30380c2524bb4d5ecabcceeafbf205` |

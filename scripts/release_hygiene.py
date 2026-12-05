@@ -15,9 +15,73 @@ from generate_prompts import render_prompts
 PORTABLE_SKILL_WORD_LIMIT = 600
 
 
+# A second view for release claims only; never use it for word accounting.
+# Preserve technical atoms while exposing comma/hyphen-separated release prose.
+PROSE_BOUNDARIES = re.compile(
+    r"(?P<ticks>`+)(?:(?!(?P=ticks)).)*?(?P=ticks)"
+    r"|https?://[^\s`<>]+"
+    r"|\b(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+\.(?:md|py|json|ya?ml|txt|lock|ps1|zip|html)\b"
+    r"|(?P<version>\bv?\d+(?:\.\d+)+(?:-[A-Za-z0-9]+(?:\.[A-Za-z0-9]+)*)?\b)"
+    r"|\b[A-Za-z][A-Za-z0-9]*(?:_[A-Za-z0-9]+)+\b"
+    r"|(?<!\w)--[A-Za-z][A-Za-z0-9]*(?:-[A-Za-z0-9]+)+\b"
+    r"|(?P<join>(?<=[^\W_])[-,](?=[^\W_]))",
+    re.S,
+)
+
+
+def split_glued_prose(body, *, split_version_suffix=False):
+    """Expose prose separators without discarding code or technical tokens."""
+    def boundary(match):
+        if match.group('join'):
+            return ' '
+        if split_version_suffix and match.group('version'):
+            return re.sub('-', ' ', match.group())
+        return match.group()
+
+    return PROSE_BOUNDARIES.sub(boundary, body)
+
+
 def count_words(body):
     """Distribution and hygiene count all whitespace-delimited Markdown tokens."""
     return len(body.split())
+
+
+# Prose checks apply to Markdown/text, independently of word budgets and
+# historical-version exemptions. Mask explicit technical syntax, retaining
+# offsets/newlines so every finding identifies the original file and line.
+PROSE_TECHNICAL = re.compile(
+    r"^[ \t]{0,3}(?P<backticks>`{3,})[^\n]*\n.*?(?:^[ \t]{0,3}(?P=backticks)`*[ \t]*(?:\n|$)|\Z)"
+    r"|^[ \t]{0,3}(?P<tildes>~{3,})[^\n]*\n.*?(?:^[ \t]{0,3}(?P=tildes)~*[ \t]*(?:\n|$)|\Z)"
+    r"|(?P<ticks>`+)(?:(?!(?P=ticks)).)*?(?P=ticks)"
+    r"|(?<=\]\()[^\s)]+"
+    r"|\b[a-zA-Z][a-zA-Z0-9+.-]*://[^\s`<>]+"
+    r"|(?<!\w)--[A-Za-z][A-Za-z0-9_-]*(?:=[^\s`<>]+)?"
+    r"|(?<![\w/])(?:[A-Za-z0-9_@,.-]+/)*[A-Za-z0-9_@,-]+\.[A-Za-z][A-Za-z0-9.]*\b"
+    r"|\b[A-Za-z][A-Za-z0-9]*(?:_[A-Za-z0-9]+)+\b"
+    r"|\b[a-z]+(?:[A-Z][a-z0-9]*)+\b"
+    r"|\bv?\d+(?:[.,]\d+)*(?:-[A-Za-z0-9]+(?:\.[A-Za-z0-9]+)*)?\b",
+    re.S | re.M,
+)
+GLUED_COMMA = re.compile(r"(?<=[^\W\d_]),(?=[^\W\d_])")
+# Deliberately conservative, syntactic 'dictionary-style' rule: an entire
+# chain of >=5 ASCII lowercase words, EACH >=3 letters. No dictionary lookup
+# or compound allowlist. Shipped four-word compounds (base-plus-declared-changes,
+# three-hundred-thousand-token) justify five as the conservative boundary.
+# Shorter compounds and linking words like 'in',
+# 'of', 'to' remain accepted (well-known, read-only, human-in-the-loop).
+# Longer qualifying compounds must use spaces or explicit technical markup.
+GLUED_HYPHEN = re.compile(r"(?<![\w./-])[a-z]{3,}(?:-[a-z]{3,}){4,}(?![\w./-])")
+
+
+def glued_prose(body):
+    """Return (original line, code) for comma glue and long plain-word chains."""
+    prose = PROSE_TECHNICAL.sub(lambda m: re.sub(r'[^\n]', ' ', m.group()), body)
+    findings = set()
+    for pattern, code in ((GLUED_COMMA, 'GLUED_COMMA_PROSE'),
+                          (GLUED_HYPHEN, 'GLUED_HYPHEN_PROSE')):
+        for match in pattern.finditer(prose):
+            findings.add((prose.count('\n', 0, match.start()) + 1, code))
+    return sorted(findings)
 
 HISTORY = {'CHANGELOG.md', 'MANIFEST.md', 'MANIFEST.json',
            '17-RED-TEAM-DISPOSITION.md', '19-RELEASE-VALIDATION.md'}
@@ -126,8 +190,11 @@ def stale_versions(body, current):
         body = body.replace('Agentic Workflow 1.2 —', 'Authorization protocol —')
         body = body.replace(r'Agentic Workflow 1.2 \u2014', 'Authorization protocol')
     found = set()
+    # Keep every original scan (including commands and code), then check prose
+    # boundaries too. Historical path removal above applies to both views.
+    scan_body = body + '\n' + split_glued_prose(body, split_version_suffix=True)
     for pattern in RELEASE_PATTERNS:
-        for match in pattern.finditer(body):
+        for match in pattern.finditer(scan_body):
             value = match.group('version')
             parts = tuple(map(int, value.split('.')))
             comparison = current_tuple[:len(parts)]
@@ -178,6 +245,9 @@ def check_release(root=ROOT, version=None):
         if path.suffix.lower() not in SCAN_SUFFIXES:
             continue
         body = path.read_text(encoding='utf-8')
+        if path.suffix.lower() in {'.md', '.txt'} and 'tests' not in rel.parts:
+            for line, code in glued_prose(body):
+                problems.append(f'{rel.as_posix()}:{line}: {code}: insert spaces between prose words')
         # History/tests are exempt from operational-version checks, not from
         # accidental text corruption; deliberate fixtures use Unicode escapes.
         if any(marker in body for marker in MOJIBAKE_SIGNATURES):
