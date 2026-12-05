@@ -496,9 +496,9 @@ The machine manifest excludes itself and this human-readable file to avoid recur
 | `.agentic/tests/test_awf242_pre_a11.py` | `2591ccf2d40bf681f75d81a0eca74e25db69f5239a45e156a29a8c27c48bda43` |
 | `.agentic/tests/test_awf242_pre_a2.py` | `196a946fb159174c70a5ae2dd96c9eacd0b81e29c8dd4036842ab700bd229afb` |
 | `.agentic/tests/test_awf242_pre_a3.py` | `83df591f9737c9a26cdd48565495c421d7ed3b42b6ccd05b7c24d23292bc1ef1` |
-| `.agentic/tests/test_awf242_pre_a4.py` | `5e37c9a851f582bc64cfad4e1e10c02222528abea63990cf1e545ae6bc0083e0` |
-| `.agentic/tests/test_awf242_pre_a5.py` | `42708a4d11065e4fb6d3872bb00fa4d4d8d2b6b27416359d15b1150562bc2b7a` |
-| `.agentic/tests/test_awf242_pre_a6.py` | `f1281c5819b9651d9ec1b1d4ff7396d48944357d109b19cdcfb077674adacce4` |
+| `.agentic/tests/test_awf242_pre_a4.py` | `2b12a7cc480cdc6ec8737bc0ace56b28701cd7c0db9cebf12f13580ec63ce4e0` |
+| `.agentic/tests/test_awf242_pre_a5.py` | `b7a913f635017602aa0c71abbe318a9ccc7abb5c03906a889651c71326cd71cd` |
+| `.agentic/tests/test_awf242_pre_a6.py` | `c669303f3d4248029ec133c7fbce70eb775bceb94e83a889332b8d2d38060d0e` |
 | `.agentic/tests/test_awf242_pre_a7.py` | `2d23eb031bd982d2e29b0b5624362db502398f143ece097574a35314d7f0f351` |
 | `.agentic/tests/test_awf242_pre_a8.py` | `8df9328c5c9f521a67bcea6ce84b764f719df7c9789a46b7c53cd619f1225bef` |
 | `.agentic/tests/test_awf242_pre_a9.py` | `f00f144637bd3e531b63ec6ad1891cc900233d2c19f1626b46e658975aaa566a` |
@@ -930,7 +930,7 @@ The machine manifest excludes itself and this human-readable file to avoid recur
 | `scripts/safe_materialize.py` | `a84f61708ae40b03d917320582e2e34c4b54f8b94e783504f0cf11850eddba4a` |
 | `scripts/self_test.py` | `b7f1385556fc00cc4ee2d0e78053825a94dd2cb0e193a42a62e5a06df5879496` |
 | `scripts/tests/path_mutation_allowlist.json` | `382b9e33c108cc45fd043e214efbdbd88905e5e8a570391be7788dfb4eac88c4` |
-| `scripts/tests/real_wait_allowlist.json` | `60d083470dec45cadb30001e0447c55ae00c5e1f8489eed58ab63c2b19e3289c` |
+| `scripts/tests/real_wait_allowlist.json` | `f0a10934822e0eddf41410c33d66baf9da1e5e16365087efdd6eadd2c4c35dc8` |
 | `scripts/tests/test_ac42_e2e.py` | `040f5937b831ed1a297443fba40e2b6d7a1dce16a1cc9204a9d1ff09b9548d84` |
 | `scripts/tests/test_adoptable_source.py` | `3dbf4c3bab4a051d1c9bf3eed64f260d3fbd4918913504cbf42575bb60834178` |
 | `scripts/tests/test_autocrlf_scope.py` | `d2f82a1fc0e913bc36f7074fda2d43517e6eb81a37cf1cf53b2b471c767bfee3` |
@@ -977,7 +977,7 @@ The machine manifest excludes itself and this human-readable file to avoid recur
 | `scripts/tests/test_qualify_upgrade.py` | `8c2c284a84ad7029a99f35fa2540267fe209eaed89dcbca2217cf8f3a53d6384` |
 | `scripts/tests/test_qualify_upgrade_r1.py` | `bae57f2874ef72d39848505eaf5d3e4268ac3ad5de61f85787976c090710e014` |
 | `scripts/tests/test_qualify_upgrade_r2.py` | `f1b154531349b270b89669a9af301b4985acdcbfe4f2e8730038b550867b0972` |
-| `scripts/tests/test_real_wait_guard.py` | `ef5ae3cc6fbe4a897bb23d2178cd4ccfa3687db6389edf61f0e469dde72329e7` |
+| `scripts/tests/test_real_wait_guard.py` | `dd27c79e333c8ad93bbcfc385d99f803a40bbd40b6f4b3881678d4059984bd05` |
 | `scripts/tests/test_real_wait_guard_slice2.py` | `aa21955be9cdbcff367756cfa8fa3113e811f28c539cbbaabcb9ba0c66edf8e9` |
 | `scripts/tests/test_real_wait_guard_slice3.py` | `4278bdf9f601e015adaea101ac4b4fe77b6ee0428b258a64bcd3845bb176eca6` |
 | `scripts/tests/test_real_wait_guard_slice4.py` | `0ab4f2b30df86721f1d857d59bf3940a251d68ef76f2ac8b7c07a771835b44b4` |

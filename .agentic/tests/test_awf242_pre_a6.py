@@ -1,5 +1,6 @@
 """Pre-A6 regressions through production hosts and operational resume."""
 from copy import deepcopy
+import inspect
 import json
 from pathlib import Path
 import sys
@@ -55,10 +56,17 @@ class ProductionPreA6Tests(unittest.TestCase):
 
     def dispatch(self, adapters, payload):
         receipt = adapters['dispatch_ticket'](payload)
-        deadline = time.monotonic() + 10
-        while not receipt['terminal'] and time.monotonic() < deadline:
+        if not receipt['terminal']:
+            # Reuse this adapter's runner, including custom local CLI fixtures.
+            runner = inspect.getclosurevars(adapters['observe_dispatch_quiescence']).nonlocals['runner']
+            record = json.loads((runner._budget_record_dir / (payload['dispatch_id'] + '.json')).read_text())
+            # The observer adds two seconds of grace; retain the ten-second bound.
+            try:
+                runner.observe(record, timeout=8)
+            except fixtures.ADAPTER['_TerminalRunFailure']:
+                # Let the adapter retain its durable failure record.
+                pass
             receipt = adapters['observe_dispatch'](payload)
-            time.sleep(0.02)
         self.assertEqual(receipt['dispatch_state'], 'TERMINAL')
         self.assertTrue(receipt['terminal'])
         return receipt['session_id']
