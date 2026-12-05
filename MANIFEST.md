@@ -111,7 +111,7 @@ The machine manifest excludes itself and this human-readable file to avoid recur
 | `.agentic/examples/status-report.json` | `f29307d27985e040a9d4dc017cba0789a35199d4dfcf424844c9e78c83149b8c` |
 | `.agentic/examples/stream-input.json` | `37097f3c73d5de9941dbd049fa29c7e9f659b7fb02b882b2978916f7d3c9cc33` |
 | `.agentic/examples/unconfigured-project.yaml` | `69b50df647d980e4de85ef87cd2517ed220c81d557e1508415576cd3238b6b23` |
-| `.agentic/examples/workflow-content-binding-project.yaml` | `662388199d939a10acd06138a4cbe8bf71dbdd80caf978c8fa8e46ae9357c2dd` |
+| `.agentic/examples/workflow-content-binding-project.yaml` | `2628537a6f0f9818a7974a0359c8c9ee4caa94e01de1b47eb21753201ea53f5d` |
 | `.agentic/launch-surfaces.json` | `10a85af93c9b5e224b30e37232cc6e30e265e10e54dd46f74db739293ce86e8b` |
 | `.agentic/lib/agentic/__init__.py` | `88b32f93f1bb5d80292b4996f85a8bd2c4b6f56defc8673bef0306876395034e` |
 | `.agentic/lib/agentic/activation.py` | `ebb73dee3a03be049b46cb11787c77ace16965e938bb2fc371e07851ad00deb7` |
@@ -759,7 +759,7 @@ The machine manifest excludes itself and this human-readable file to avoid recur
 | `.gitattributes` | `12b23d685554569302fe6352e4d00f07fe7105a8bad5c8ab32d9687e2fcd6355` |
 | `.github/CODEOWNERS` | `84e1f8ae33c4914a7171818c8e4c76aa8fb89a669bb36c1c2c8449f24d05610a` |
 | `.github/PULL_REQUEST_TEMPLATE.md` | `412d8a2f6759770df76f215782d9fae9be06805ae046041f8447e0f32fc06d72` |
-| `.github/workflows/ci.yml` | `2bb1d6795fb80001b2aefca985f418a87b70d89f4bfac7e43dae8eac3d1b4280` |
+| `.github/workflows/ci.yml` | `bc9d1210c078ea87db599fd76415daaf1f1f5dcd74d82ba2b6b7f42187f76a95` |
 | `.github/workflows/manifest-check.yml` | `e44b7f6af7d6164fd1075dceb5734bcf7cf5ec92885de88f1f3c9c05de27ebf5` |
 | `ADR-DESIGN-FIRST-TRIAL.md` | `6702007630ee25d4e8cc64b9913ee0b86e7eaf03ecf8dba0632e124bbe179e16` |
 | `ADR-LANE-MODEL-ROUTING.md` | `c713ee7cb72d5d504674bdd5cfaf7437a9cbb122f738ab49dbac3e70f79bff52` |
@@ -945,6 +945,7 @@ The machine manifest excludes itself and this human-readable file to avoid recur
 | `scripts/tests/test_awf36_controller_config_generation.py` | `88eb3278e8ea5fad54ef58dadf6fc4821c0f2efb78e64d772bb8fda8bf6f345f` |
 | `scripts/tests/test_awf88_resource_ceilings.py` | `593dbb5275cc7f5291836fce74b43a53dd7d0048d5e1e5de616128c28a9616e7` |
 | `scripts/tests/test_build_release_adoptable_source.py` | `c86bd0de0e061de0fe8e9801e4dd5bf1ab1cd6a01c73e78a577ce6dc0ca602ae` |
+| `scripts/tests/test_ci_pip_cache.py` | `368151c9be6b92a4f3200d11f7d38e9d05ad3adfb3f8b68c26ae6dfd6f79268f` |
 | `scripts/tests/test_ci_suite_coverage.py` | `23d90897946a0bb4a64ab351eeffda4fbc82ef8ece43fe59e2e105a6d77b76f6` |
 | `scripts/tests/test_ci_windows_final_candidate.py` | `bd0f50e1ca432f8ba910db61c680d4b7259dd17dddb1e151379b836fea47203f` |
 | `scripts/tests/test_cli_failure_paths.py` | `60fa00c32750cc958885bbfc26f4b53b3e18bda8fa61752b5498a4ee8c1d1da8` |
