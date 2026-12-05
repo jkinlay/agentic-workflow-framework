@@ -23,9 +23,11 @@ import base64
 from collections import Counter
 import copy
 import difflib
+from datetime import datetime
 import hashlib
 import inspect
 import json
+import math
 import os
 from pathlib import Path
 import platform
@@ -139,7 +141,12 @@ def strict_json(raw):
         raw = raw.decode("utf-8", "strict")
     if not isinstance(raw, str) or not raw.strip() or "\ufffd" in raw:
         raise ValueError("missing or lossy JSON evidence")
-    return json.loads(raw, object_pairs_hook=pairs, parse_constant=constant)
+    def finite_float(value):
+        parsed = float(value)
+        if not math.isfinite(parsed):
+            constant(value)
+        return parsed
+    return json.loads(raw, object_pairs_hook=pairs, parse_constant=constant, parse_float=finite_float)
 
 
 def step_object(step):
@@ -223,18 +230,59 @@ def configuration_ok(step, project):
             and value.get("policy_sha256") == value.get("policy_hash") == policy_hash(config[3], workflow[3]))
 
 
-def self_test_ok(value, pin):
+def self_test_identity_ok(value, binding, started, finished):
+    """Authenticate report fields against this invocation, not copied capture metadata."""
+    fields = {"run_id": "run_id", "project_id": "project_id", "project_sha256": "project_sha256",
+              "candidate_head": "candidate", "candidate_tree": "candidate_tree"}
+    if (not isinstance(value, dict) or not isinstance(binding, dict)
+            or any(not isinstance(binding.get(expected), str) or not binding[expected]
+                   or value.get(field) != binding[expected] for field, expected in fields.items())
+            or not isinstance(value.get("created_at"), str)):
+        return False
+    try:
+        created = datetime.fromisoformat(value["created_at"])
+        return (created.utcoffset() is not None and math.isfinite(started) and math.isfinite(finished)
+                and started <= created.timestamp() <= finished)
+    except (TypeError, ValueError, OverflowError, OSError):
+        return False
+
+
+def self_test_ok(value, pin, *, binding=None, started=None, finished=None):
+    if not self_test_identity_ok(value, binding, started, finished):
+        return False
     tests = value.get("tests")
     log = value.get("test_log")
-    return (value.get("status") == "PASS" and value.get("template_version") == VERSION
-            and value.get("source_manifest_sha256") == pin and not value.get("error")
-            and isinstance(tests, dict) and type(tests.get("run")) is int and tests["run"] > 0
-            and type(tests.get("failures")) is int and tests["failures"] == 0
-            and type(tests.get("errors")) is int and tests["errors"] == 0
-            and isinstance(log, str) and bool(log.strip())
-            and re.search(r"(?m)^Ran " + str(tests["run"]) + r" tests?\b", log) is not None
-            and re.search(r"(?m)^(FAIL:|ERROR:|FAILED\b)", log) is None
-            and re.search(r"(?m)^OK(?:\s|$)", log) is not None)
+    if (value.get("status") != "PASS" or value.get("template_version") != VERSION
+            or value.get("source_manifest_sha256") != pin or value.get("error")
+            or not isinstance(tests, dict) or type(tests.get("run")) is not int or tests["run"] <= 0
+            or type(tests.get("failures")) is not int or tests["failures"] != 0
+            or type(tests.get("errors")) is not int or tests["errors"] != 0
+            or tests.get("successful") is not True
+            or not isinstance(tests.get("skipped"), list) or not isinstance(tests.get("executed"), list)
+            or not isinstance(log, str) or not log.strip()):
+        return False
+    skipped, executed = tests["skipped"], tests["executed"]
+    if (any(not isinstance(row, dict) or set(row) != {"test", "reason"}
+            or any(not isinstance(row[key], str) or not row[key].strip() for key in ("test", "reason"))
+            for row in skipped)
+            or not executed or any(not isinstance(test, str) or not test.strip() for test in executed)):
+        return False
+    skipped_ids = [row["test"] for row in skipped]
+    if (len(set(skipped_ids)) != len(skipped_ids) or len(set(executed)) != len(executed)
+            or set(skipped_ids) & set(executed) or tests["run"] - len(skipped) != len(executed)):
+        return False
+    ran = re.findall(r"(?m)^Ran ([0-9]+) tests?(?: in [0-9.]+s)?[ \t]*$", log)
+    summaries = re.findall(r"(?m)^OK(?: \(([^()\r\n]+)\))?[ \t]*$", log)
+    if (ran != [str(tests["run"])] or len(summaries) != 1
+            or re.search(r"(?m)^(FAIL:|ERROR:|FAILED\b)", log) is not None):
+        return False
+    counts = {}
+    for item in summaries[0].split(", ") if summaries[0] else []:
+        match = re.fullmatch(r"(skipped|expected failures)=([0-9]+)", item)
+        if match is None or match[1] in counts:
+            return False
+        counts[match[1]] = int(match[2])
+    return counts.get("skipped", 0) == len(skipped)
 
 
 def capabilities_ok(matrix):
@@ -938,9 +986,14 @@ def main(argv=None):
             if sidecar.exists():
                 raise RuntimeError("self-test report already exists")
             self_binding = copy.deepcopy(gate.binding)
+            self_binding["project_sha256"] = digest((project / CONFIG).read_bytes())
+            self_binding["candidate_tree"] = git(project, "rev-parse", "HEAD^{tree}")
+            capture_started = time.time()
             step = run([python, *runtime_flags, project / ".agentic/scripts/self_test.py", "--checks-only",
-                        "--report", sidecar], project, timeout=5400,
+                        "--report", sidecar, "--ac42-run-id", report["run_id"]], project, timeout=5400,
                        extra={"AWF_AC42_RUN_BINDING": json.dumps(self_binding)})
+            capture_finished = time.time()
+            step["capture_window"] = {"started": capture_started, "finished": capture_finished}
             self_ok = False
             try:
                 raw = sidecar.read_bytes()
@@ -954,9 +1007,12 @@ def main(argv=None):
                                    "errors": tests.get("errors"),
                                    "failed_tests": [line for line in str(st_report.get("test_log", "")).splitlines()
                                                     if line.startswith(("FAIL:", "ERROR:"))][:60]}
-                self_ok = (successful_step(step) and self_test_ok(st_report, pin)
+                self_ok = (successful_step(step) and self_test_ok(st_report, pin, binding=self_binding,
+                                                               started=capture_started, finished=capture_finished)
                            and step.get("capture_binding") == self_binding
-                           and git(project, "rev-parse", "HEAD") == self_binding["candidate"])
+                           and git(project, "rev-parse", "HEAD") == self_binding["candidate"]
+                           and git(project, "rev-parse", "HEAD^{tree}") == self_binding["candidate_tree"]
+                           and digest((project / CONFIG).read_bytes()) == self_binding["project_sha256"])
             except (OSError, ValueError) as exc:
                 step["summary"] = {"status": "UNREADABLE", "error": type(exc).__name__}
         gate.evaluate("self_test", self_ok, step, covered=not args.skip_self_test)

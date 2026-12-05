@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from contextlib import ExitStack, redirect_stderr, redirect_stdout
 import copy
+from datetime import datetime, timezone
 from functools import lru_cache
 import importlib.util
 import io
@@ -205,7 +206,8 @@ class RowRefusalTests(unittest.TestCase):
                     observed=None, requests=None, install_result=None, clone_code=0,
                     timeout=False, external_missing=False, owner_rewrite=False,
                     bootstrap=False, clone_timeout=False, git_failure=None, snapshot=None,
-                    self_binding_fault=None, status_binding_fault=None, untracked_owner=False):
+                    self_binding_fault=None, status_binding_fault=None, untracked_owner=False,
+                    self_report_fault=None):
         # Retain scratch under the caller's system TEMP; inherit permissions.
         scratch = Path(tempfile.gettempdir()) / ("ac42-inventory-" + uuid.uuid4().hex)
         scratch.mkdir()
@@ -262,7 +264,16 @@ class RowRefusalTests(unittest.TestCase):
                 if self_report != "missing":
                     raw = {"status": "PASS", "template_version": self.h.VERSION,
                            "source_manifest_sha256": self.h.digest((ROOT / "MANIFEST.json").read_bytes()),
-                           "tests": {"run": 1, "failures": 0, "errors": 0}, "test_log": "Ran 1 test\nOK"}
+                           "tests": {"run": 1, "failures": 0, "errors": 0, "skipped": [],
+                                     "executed": ["fixture.executed"], "successful": True},
+                           "test_log": "Ran 1 test\nOK"}
+                    binding = json.loads(kwargs["extra"]["AWF_AC42_RUN_BINDING"])
+                    raw.update(run_id=binding["run_id"], project_id=binding["project_id"],
+                               project_sha256=self.h.digest((Path(cwd) / CONFIG).read_bytes()),
+                               candidate_head=binding["candidate"], candidate_tree=binding.get("candidate_tree", "a" * 40),
+                               created_at=datetime.now(timezone.utc).isoformat())
+                    if self_report_fault is not None:
+                        self_report_fault(raw)
                     raw = raw if self_report == "valid" else self_report
                     sidecar.write_bytes(raw if isinstance(raw, bytes) else json.dumps(raw).encode())
             selected = name == step_name
@@ -497,6 +508,80 @@ class RowRefusalTests(unittest.TestCase):
         # A2-G12: no result bytes are required when the exit is zero.
         report, _ = self.main_report(step_name="validate-config", output="")
         self.refused(report, "validate_config")
+
+    def test_slice3_report_identity_mismatch_refused(self):
+        for key in ("run_id", "project_id", "project_sha256", "candidate_head", "candidate_tree"):
+            with self.subTest(key=key):
+                report, _ = self.main_report(self_report_fault=lambda raw: raw.update({key: "foreign"}))
+                self.assertNotIn("error", report)
+                self.refused(report, "self_test")
+
+    def test_slice3_missing_report_identity_refused(self):
+        for key in ("run_id", "project_id", "project_sha256", "candidate_head", "candidate_tree", "created_at"):
+            with self.subTest(key=key):
+                report, _ = self.main_report(self_report_fault=lambda raw: raw.pop(key))
+                self.assertNotIn("error", report)
+                self.refused(report, "self_test")
+
+    def test_slice3_report_time_window_refused(self):
+        for value in ("1999-01-01T00:00:00+00:00", "2999-01-01T00:00:00+00:00",
+                      "not-a-date", "2026-12-05T00:00:00", None, 0):
+            with self.subTest(created_at=value):
+                report, _ = self.main_report(self_report_fault=lambda raw: raw.update(created_at=value))
+                self.assertNotIn("error", report)
+                self.refused(report, "self_test")
+
+    def test_slice3_skipped_only_report_refused(self):
+        def mutate(raw):
+            raw["tests"].update(executed=[], skipped=[{"test": "fixture.skipped", "reason": "unavailable"}])
+            raw["test_log"] = "Ran 1 test\nOK (skipped=1)"
+        report, _ = self.main_report(self_report_fault=mutate)
+        self.assertNotIn("error", report)
+        self.refused(report, "self_test")
+
+    def test_valid_execution_with_documented_skip_passes(self):
+        def mutate(raw):
+            raw["tests"].update(run=2, skipped=[{"test": "fixture.skipped", "reason": "unavailable"}])
+            raw["test_log"] = "Ran 2 tests\nOK (skipped=1)"
+        report, _ = self.main_report(self_report_fault=mutate)
+        self.assertNotIn("error", report)
+        self.assertEqual("PASS", report["rows"]["self_test"]["result"])
+
+    def test_slice3_skip_inventory_refused(self):
+        for skipped in (None, 1, {}, [None], [{}], [{"test": "", "reason": "why"}],
+                        [{"test": "fixture.skipped", "reason": ""}],
+                        [{"test": "fixture.skipped", "reason": "why"}] * 2):
+            with self.subTest(skipped=skipped):
+                report, _ = self.main_report(self_report_fault=lambda raw: raw["tests"].update(skipped=skipped))
+                self.assertNotIn("error", report)
+                self.refused(report, "self_test")
+        report, _ = self.main_report(self_report_fault=lambda raw: raw["tests"].pop("skipped"))
+        self.assertNotIn("error", report)
+        self.refused(report, "self_test")
+
+    def test_slice3_execution_inventory_refused(self):
+        for executed in (None, 1, {}, [], [None], [""], ["fixture.executed"] * 2):
+            with self.subTest(executed=executed):
+                report, _ = self.main_report(self_report_fault=lambda raw: raw["tests"].update(executed=executed))
+                self.assertNotIn("error", report)
+                self.refused(report, "self_test")
+        report, _ = self.main_report(self_report_fault=lambda raw: raw["tests"].pop("executed"))
+        self.assertNotIn("error", report)
+        self.refused(report, "self_test")
+
+    def test_slice3_skip_log_and_execution_overlap_refused(self):
+        def mutate(raw, overlap=False):
+            raw["tests"].update(run=2, skipped=[{"test": "fixture.executed" if overlap else "fixture.skipped",
+                                               "reason": "unavailable"}])
+            raw["test_log"] = "Ran 2 tests\nOK (skipped=1)" if overlap else "Ran 2 tests\nOK"
+        for overlap in (False, True):
+            with self.subTest(overlap=overlap):
+                report, _ = self.main_report(self_report_fault=lambda raw: mutate(raw, overlap))
+                self.assertNotIn("error", report)
+                self.refused(report, "self_test")
+        report, _ = self.main_report(self_report_fault=lambda raw: raw.update(test_log="Ran 1 test\nOK (skipped=1)"))
+        self.assertNotIn("error", report)
+        self.refused(report, "self_test")
 
     def test_g13_missing_self_test_report_must_be_refused(self):
         # A2-G13: the UNREADABLE summary does not affect row success.
@@ -749,6 +834,12 @@ class StrictEvidenceTests(unittest.TestCase):
         inventory = h.owner_inventory(root)
         self.assertEqual(b"KEEP", inventory[".agentic/owner.txt"])
         self.assertNotIn(".agentic/managed.py", inventory)
+    def test_slice3_json_numeric_overflow_refused(self):
+        h = harness()
+        for number in ("1e999", "-1e999", "1.0e+9999", "-9.99E9999", "NaN", "Infinity", "-Infinity"):
+            with self.subTest(number=number), self.assertRaises(ValueError):
+                h.strict_json('{"nested":[' + number + ']}')
+
     def test_json_rejects_empty_truncated_non_utf8_duplicate_nonfinite_and_wrong_type(self):
         h = harness()
         for raw in (None, "", "{", b"\xff", '{"nested":{"key":1,"key":2}}', '{"key":NaN}', "{partial\ufffd"):
@@ -770,6 +861,49 @@ class StrictEvidenceTests(unittest.TestCase):
                 if before != h.expected_gitignore(before):
                     report["added_lines"] = []
                     self.assertFalse(h.gitignore_evidence({"gitignore": report}, before))
+
+
+class SelfTestProducerTests(unittest.TestCase):
+    def entry(self):
+        spec = importlib.util.spec_from_file_location("ac42_self_test_producer", ROOT / ".agentic/scripts/self_test.py")
+        entry = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(entry)
+        return entry
+
+    def test_report_identity_observes_project_head_and_tree_instead_of_environment_claims(self):
+        entry = self.entry()
+        project = Path(tempfile.gettempdir()) / ("ac42-identity-" + uuid.uuid4().hex)
+        (project / ".agentic").mkdir(parents=True)
+        config = b'project: {id: observed-project}\n'
+        (project / CONFIG).write_bytes(config)
+        replies = [subprocess.CompletedProcess([], 0, stdout=value, stderr="") for value in ("a" * 40, "b" * 40)]
+        with mock.patch.object(entry.subprocess, "run", side_effect=replies) as run:
+            identity = entry.ac42_report_identity(project, "this-run")
+        self.assertEqual({"run_id": "this-run", "project_id": "observed-project",
+                          "project_sha256": harness().digest(config), "candidate_head": "a" * 40,
+                          "candidate_tree": "b" * 40}, identity)
+        self.assertEqual(["HEAD", "HEAD^{tree}"], [call.args[0][-1] for call in run.call_args_list])
+        for reply in (subprocess.CompletedProcess([], 0, stdout="foreign", stderr=""),):
+            with mock.patch.object(entry.subprocess, "run", return_value=reply), self.assertRaises(ValueError):
+                entry.ac42_report_identity(project, "this-run")
+
+    def test_producer_execution_inventory_distinguishes_executed_and_skipped_tests(self):
+        entry = self.entry()
+        class Cases(unittest.TestCase):
+            def test_executed(self):
+                self.assertTrue(True)
+            @unittest.skip("declared restriction")
+            def test_skipped(self):
+                self.fail("must remain skipped")
+        suite = unittest.defaultTestLoader.loadTestsFromTestCase(Cases)
+        result, log = entry.execute_test_suite(suite, entry.SelfTestProgress(stream=io.StringIO()))
+        skipped = {str(test) for test, _reason in result.skipped}
+        executed = [test for test in result.started_tests if test not in skipped]
+        self.assertEqual(2, result.testsRun)
+        self.assertEqual(1, len(executed))
+        self.assertEqual(1, len(skipped))
+        self.assertTrue(set(executed).isdisjoint(skipped))
+        self.assertIn("OK (skipped=1)", log)
 
 
 class InstalledStatusRefusalTests(unittest.TestCase):

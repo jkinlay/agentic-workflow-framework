@@ -2,6 +2,7 @@
 """Run complete source or installed-package validation without live effects."""
 from __future__ import annotations
 import argparse
+import hashlib
 from datetime import datetime, timezone
 import importlib.metadata
 import io
@@ -11,6 +12,7 @@ from pathlib import Path
 import platform
 import re
 import stat
+import subprocess
 import sys
 import threading
 import time
@@ -118,8 +120,10 @@ class ProgressTestResult(unittest.TextTestResult):
     def __init__(self, stream, descriptions, verbosity, progress):
         super().__init__(stream, descriptions, verbosity)
         self.progress = progress
+        self.started_tests = []
 
     def startTest(self, test):
+        self.started_tests.append(str(test))
         self.progress.test_started(test)
         super().startTest(test)
 
@@ -149,6 +153,30 @@ def execute_test_suite(suite, progress):
     result = ProgressTestRunner(stream=output, verbosity=2, progress=progress).run(suite)
     deterministic_log = re.sub(r'Ran (\d+) tests? in [0-9.]+s', r'Ran \1 tests', output.getvalue())
     return result, deterministic_log
+
+
+def ac42_report_identity(root, run_id):
+    """Observe the installed project and committed candidate for an AC42 invocation."""
+    from agentic.canonical import load_yaml
+    from agentic.child_process import child_env, isolated_git_env
+    config = (root / '.agentic/PROJECT_CONFIG.yaml').read_bytes()
+    project_id = load_yaml(config)['project']['id']
+    if not isinstance(run_id, str) or not run_id or not isinstance(project_id, str) or not project_id:
+        raise ValueError('Missing AC42 run or project identity')
+
+    def resolve(ref):
+        done = subprocess.run(['git', '--no-replace-objects', '-C', str(root), 'rev-parse', '--verify', ref],
+                              capture_output=True, text=True, encoding='utf-8', errors='strict',
+                              timeout=60, check=True, stdin=subprocess.DEVNULL,
+                              env=child_env(isolated_git_env(dict(os.environ))))
+        value = done.stdout.strip()
+        if re.fullmatch('[0-9a-f]{40}', value) is None:
+            raise ValueError('Invalid AC42 candidate identity')
+        return value
+
+    return {'run_id': run_id, 'project_id': project_id,
+            'project_sha256': hashlib.sha256(config).hexdigest(),
+            'candidate_head': resolve('HEAD'), 'candidate_tree': resolve('HEAD^{tree}')}
 
 
 def render_final_report(report, *, include_details=False):
@@ -251,6 +279,7 @@ def main(argv=None):
     parser.add_argument('--expected-reviews-sha256')
     parser.add_argument('--review-required-paths', type=Path)
     parser.add_argument('--expected-review-required-paths-sha256')
+    parser.add_argument('--ac42-run-id', help='Bind an AC42 report to this run and independently observed project/candidate')
     parser.add_argument('--shard', type=int)
     parser.add_argument('--selection-file', type=Path)
     parser.add_argument('--expected-selection-sha256')
@@ -325,6 +354,8 @@ def main(argv=None):
             report['dependencies'][package] = importlib.metadata.version(package)
         report['source_manifest_sha256'] = verify_installed(ROOT)
         report['checks']['integrity'] = 'PASS'
+        if args.ac42_run_id is not None:
+            report.update(ac42_report_identity(ROOT, args.ac42_run_id))
         if report_in_temp:
             args.report.parent.mkdir(parents=True, exist_ok=True)
         review_values = (args.expected_manifest_sha256, args.reviews, args.expected_reviews_sha256,
@@ -481,6 +512,12 @@ def main(argv=None):
         report['tests'] = {'run': result.testsRun, 'failures': len(result.failures), 'errors': len(result.errors),
             'skipped': [{'test': str(test), 'reason': reason} for test, reason in result.skipped],
             'successful': result.wasSuccessful()}
+        if args.ac42_run_id is not None:
+            skipped_ids = {str(test) for test, _reason in result.skipped}
+            report['tests']['executed'] = [test for test in result.started_tests if test not in skipped_ids]
+            identity = ac42_report_identity(ROOT, args.ac42_run_id)
+            if any(report[key] != value for key, value in identity.items()):
+                raise ValueError('AC42 project or candidate changed during self-test')
         report['test_log'] = test_log
         report['status'] = 'PASS' if result.wasSuccessful() else 'FAILED'
         progress.complete_phase('test_suite')

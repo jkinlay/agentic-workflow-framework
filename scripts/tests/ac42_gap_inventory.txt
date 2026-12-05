@@ -190,3 +190,18 @@ entries and stale/foreign identities have refusal controls. The first faithful
 baseline replay ran 58 original tests: 20 passed and 38 failed at refusal
 assertions, with no setup errors or skips. Final validation is reported by the
 writer; these unit fixtures do not claim release or installed-runtime qualification.
+Slice 3: risk tier 3, closure FULL for the three second-look findings.
+Self-test acceptance now compares the report's own run/project/configuration,
+candidate head and tree with this invocation. The producer observes project and
+Git identity itself, checks it again after execution, and records creation time;
+the harness accepts that time only inside the actual subprocess capture window.
+Copied capture metadata remains supplementary and cannot authenticate a report.
+The pre-upgrade owner digest is retained separately from the current configuration.
+
+Executed test IDs and structured skips must be unique and disjoint. Their counts
+must sum to tests.run, at least one test must execute, and the log's run and skip
+summary must agree. Missing or malformed execution/skip inventory refuses.
+Strict JSON float parsing rejects overflow as well as named nonfinite constants.
+The new inventory regressions are RED against slice-2 production code before fixes;
+existing assertions and designed additive/ignore/smoke/AWF-233 behavior are retained.
+These remain unit orchestration controls, not independent runtime qualification.
