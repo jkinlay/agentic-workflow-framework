@@ -586,7 +586,7 @@
     ".agentic/tests/test_awf319_join.py": "a1eafe10a0f71e4eb4b0f5972a7bb4ef8e5f3a2b46d0d42dcac5928b70312702",
     ".agentic/tests/test_awf319_person_identifiers.py": "ec4a6a01500147b268fa5a637739881744603a7a0fff15f1c875145c75820e88",
     ".agentic/tests/test_awf319_plan_apply.py": "bdba194aae2017f4d8416cdbf80724b6710b8ffce29ccbc9b6ddc50555efef99",
-    ".agentic/tests/test_awf319_plan_write_second_look.py": "40f5603ba04e12ff434584af2f9bb0ea44936a44f1c8a94b4566ed135b862b87",
+    ".agentic/tests/test_awf319_plan_write_second_look.py": "e19664a143727ec62e5ddbff2474d3c5655d7148c8e37a73fcb2ee9b29e442d1",
     ".agentic/tests/test_awf319_readback_hygiene.py": "64f4bba1f8376e724130c7884e8b5b8bc3eec4482045828c366b2f5e04f439dd",
     ".agentic/tests/test_awf319_retention_second_look.py": "d63af07f920a5e3e71e4400061fb105a5f07202a60e10bdbc14c649fcc632064",
     ".agentic/tests/test_awf34_configured_allowance_closure.py": "0c7e09f71c688cc7cfb39fad09eeaa71e31254734fa358a7bee6348ab67174b5",

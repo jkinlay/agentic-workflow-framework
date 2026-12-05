@@ -151,7 +151,7 @@ class SecondLookTests(unittest.TestCase):
             self.assertEqual('STOPPED', record['status'])
             self.assertEqual(base.FakeClock().now(), record['observed_at'])
             self.assertIsNone(record['jira_updated_at'])
-            self.assertIsNone(record['actor'])
+            self.assertEqual('unknown', record['actor'])
             self.assertEqual(request['plan_item_id'], record['plan_item_id'])
         with self.assertRaisesRegex(ValidationError, 'stopped'):
             adapters['create_epic'](dict(request, operation_id='retry-new-operation'))
