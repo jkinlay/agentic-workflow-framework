@@ -314,7 +314,7 @@ def build_backlog_graph(tickets, config):
             prior = path_spellings.setdefault(identity, path)
             if prior != path:
                 raise ValidationError(
-                    f"Planning file scopes contain case-aliased paths: {prior}, {path}")
+                    "PLANNING_PATH_CASE_ALIAS: planning file scopes contain case-aliased paths")
         classification_ticket = copy.deepcopy(ticket)
         classification_ticket["write_paths"] = sorted(paths)
         if not classification_ticket["write_paths"]:

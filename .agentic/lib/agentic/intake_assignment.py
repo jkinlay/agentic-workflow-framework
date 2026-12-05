@@ -14,6 +14,7 @@ import uuid
 from . import ValidationError
 from .canonical import fingerprint, sha256, timestamp
 from .jira_lifecycle import TierAssignmentOutcomeError, write_tier_assignment
+from .safeio import relative_parts
 
 DEFAULT_CAPS = {1: 1, 2: 2, 3: 3}
 _TIER3_FLAGS = {
@@ -60,6 +61,11 @@ def _canonical_repo_path(value):
     if (not path or path.startswith("/") or re.match(r"^[A-Za-z]:", path)
             or any(part in {"", ".", ".."} for part in path.split("/"))):
         raise ValidationError(f"Ticket write path is not canonical repository-relative text: {value!r}")
+    try:
+        relative_parts(path)
+    except ValidationError as exc:
+        raise ValidationError(
+            "TICKET_PATH_UNSAFE: ticket write path has an unsupported or ambiguous filename") from exc
     return path
 
 
