@@ -1,0 +1,15 @@
+{
+  "template_for": "jira-plan-stop-evidence",
+  "status": "UNFILLED",
+  "instructions": "Replace all draft values, extract record, then validate shape AND semantics. This wrapper cannot satisfy a runtime record schema.",
+  "record": {
+    "status": "STOPPED",
+    "stop_kind": "VALIDATION_REFUSED",
+    "actor": "unknown",
+    "observed_at": "1970-01-01T00:00:00Z",
+    "jira_updated_at": null,
+    "read_back": null,
+    "reason": "validation refused before POST; reconcile without another POST",
+    "reason_sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+  }
+}

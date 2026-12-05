@@ -202,7 +202,8 @@ def check_release(root=ROOT, version=None):
         prompts = {p.stem + '.md': p.read_text(encoding='utf-8').replace('{{VERSION}}', current)
                    for p in sorted((root / 'scripts/prompt_templates').glob('*.md'))}
     if set(prompts) != {'controller.md', 'worker.md', 'critic.md', 'amendment.md', 'specialist-reviewer.md',
-                        'specification-create.md', 'specification-critic.md'}:
+                        'specification-create.md', 'specification-critic.md',
+                        'jira-plan-create.md', 'jira-plan-critic.md'}:
         problems.append('role prompt template catalog incomplete')
     for name, expected in prompts.items():
         actual = root / '.agentic/prompts' / name
