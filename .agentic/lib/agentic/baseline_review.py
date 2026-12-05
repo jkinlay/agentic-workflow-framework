@@ -103,8 +103,51 @@ def identity(config):
             'default_branch': github['base_branch']}
 
 
-def managed(path):
-    return path.startswith('.agentic/') or path in ('MANIFEST.json', 'MANIFEST.md')
+def _manifest_members(raw):
+    receipt = loads(raw.decode('utf-8'))
+    members = receipt['immutable_files']
+    _require(isinstance(members, dict), 'Baseline installed manifest membership is malformed')
+    for path, digest in members.items():
+        _path(path)
+        _require(isinstance(digest, str) and re.fullmatch('[0-9a-f]{64}', digest),
+                 'Baseline installed manifest digest is malformed')
+    mutable = receipt.get('mutable_paths', [])
+    _require(isinstance(mutable, list), 'Baseline installed mutable membership is malformed')
+    for path in mutable:
+        _path(path)
+    provenance = set()
+    if 'source_manifest_json' in receipt:
+        from .installer import PROVENANCE, OPERATOR_CONFIG_PATHS
+        source_raw = receipt['source_manifest_json'].encode('utf-8')
+        _require(sha256(source_raw) == receipt['source_manifest_sha256'],
+                 'Baseline installed source manifest digest differs')
+        source = loads(source_raw.decode('utf-8'))
+        # Installer-owned metadata/operator files are intentionally absent from
+        # immutable_files. Their exact membership still comes from the receipt.
+        provenance = set(source['files']) & {PROVENANCE, *OPERATOR_CONFIG_PATHS}
+    return frozenset(members) | set(mutable) | provenance | {'.agentic/installed-manifest.json'}
+
+
+def _runtime_members():
+    # Compatibility for standalone reconciliation. Admission always supplies
+    # membership read from the pinned Git objects instead of the working tree.
+    from .safeio import Tree
+    with Tree(Path(__file__).resolve().parents[3]) as tree:
+        path = '.agentic/installed-manifest.json'
+        return _manifest_members(tree.read(path, maximum=MAX_BYTES)) if tree.inspect(path) is not None else frozenset()
+
+
+def installed_members(root, commit, files):
+    path = '.agentic/installed-manifest.json'
+    entry = next((f for f in files if f['path'] == path), None)
+    if entry is None:
+        return frozenset()
+    _require(entry['mode'] in ('100644', '100755'), 'Baseline installed manifest must be a regular blob')
+    return _manifest_members(_git(root, 'cat-file', 'blob', entry['object_sha']))
+
+
+def managed(path, members=None):
+    return path in (_runtime_members() if members is None else members) or path in ('MANIFEST.json', 'MANIFEST.md')
 
 
 def inventory(root, commit):
@@ -128,7 +171,7 @@ def inventory(root, commit):
     return sorted(entries, key=lambda e: e['path'])
 
 
-def reconcile(files, coverage, config):
+def reconcile(files, coverage, config, *, managed_paths=None):
     owners = validate_exclusions(config)
     paths = [item['path'] for item in files]
     covered = [item['path'] for item in coverage]
@@ -138,7 +181,7 @@ def reconcile(files, coverage, config):
     for item in coverage:
         path = _path(item['path'])
         category, reason = item['category'], item['reason']
-        if managed(path):
+        if managed(path, managed_paths):
             _require(item['status'] == 'excluded' and category == 'generated' and reason == MANAGED_REASON,
                      'AWF installed files need an explicit managed exclusion reason')
         elif item['status'] == 'reviewed':
@@ -151,6 +194,9 @@ def reconcile(files, coverage, config):
             if category == 'generated':
                 _require(any(fnmatchcase(path, p) for p in config['scope'].get('generated_paths', [])),
                          'Generated exclusion is absent from reviewed configuration')
+            if category == 'vendored':
+                _require(any(fnmatchcase(path, p) for p in config['scope'].get('vendored_paths', [])),
+                         'Vendored exclusion is absent from reviewed configuration')
     return {'inventory_count': len(paths), 'reviewed_count': sum(i['status'] == 'reviewed' for i in coverage),
             'excluded_count': sum(i['status'] == 'excluded' for i in coverage)}
 
@@ -161,7 +207,7 @@ def seal(record):
     return result
 
 
-def validate_record(record, config):
+def validate_record(record, config, *, managed_paths=None):
     _require(isinstance(record, dict) and record.get('kind') in KINDS, 'Unknown baseline record kind')
     try:
         _contracts().validate(record['kind'], record)
@@ -175,7 +221,7 @@ def validate_record(record, config):
         _path(item['path'])
         _oid(item['object_sha'])
     if record['kind'] == 'baseline-review':
-        _require(record['reconciliation'] == reconcile(record['inventory'], record['coverage'], config),
+        _require(record['reconciliation'] == reconcile(record['inventory'], record['coverage'], config, managed_paths=managed_paths),
                  'Baseline reconciliation counts differ')
         findings = {f['id']: f for f in record['findings']}
         _require(len(findings) == len(record['findings']), 'Duplicate baseline finding IDs')
@@ -190,9 +236,9 @@ def validate_record(record, config):
         _require(all(d['notes'].strip() and render_diagnostic(d['notes']) == d['notes'] for d in decisions.values()),
                  'Baseline dispositions need sanitized owner notes')
     elif record['kind'] == 'no-baseline-required':
-        _require(all(managed(f['path']) for f in record['inventory']),
+        _require(all(managed(f['path'], managed_paths) for f in record['inventory']),
                  'Existing project files require a baseline or an owner waiver')
-        _require(record['reconciliation'] == reconcile(record['inventory'], record['coverage'], config),
+        _require(record['reconciliation'] == reconcile(record['inventory'], record['coverage'], config, managed_paths=managed_paths),
                  'Empty-project coverage differs')
     else:
         _require(record['reason'].strip() and record['reason'] == render_diagnostic(record['reason']),
@@ -207,6 +253,7 @@ def make_record(root, commit, *, kind, now, coverage=None, findings=None, dispos
     _oid(commit)
     timestamp(now)
     files = inventory(root, commit)
+    members = installed_members(root, commit, files)
     record = {'format': 'awf-baseline-1', 'kind': kind, 'repository': identity(config),
               'commit': commit, 'tree': _git(root, 'rev-parse', '--verify', commit + '^{tree}').decode('ascii').strip(),
               'created_at': now, 'inventory': files, 'execution_authority': False}
@@ -215,7 +262,7 @@ def make_record(root, commit, *, kind, now, coverage=None, findings=None, dispos
             coverage = [{'path': f['path'], 'status': 'excluded', 'category': 'generated',
                          'reason': MANAGED_REASON} for f in files]
         record.update(coverage=deepcopy(coverage or []))
-        record['reconciliation'] = reconcile(files, record['coverage'], config)
+        record['reconciliation'] = reconcile(files, record['coverage'], config, managed_paths=members)
     if kind == 'baseline-review':
         safe_findings = deepcopy(findings or [])
         by_path = {f['path']: f for f in files}
@@ -230,7 +277,7 @@ def make_record(root, commit, *, kind, now, coverage=None, findings=None, dispos
         record.update(findings=safe_findings, dispositions=deepcopy(dispositions or []))
     elif kind == 'baseline-waiver':
         record['reason'] = render_diagnostic(reason or '')
-    return validate_record(seal(record), config)
+    return validate_record(seal(record), config, managed_paths=members)
 
 
 def owner_text(record):
@@ -260,17 +307,21 @@ class BaselineGate:
         value = loads(raw.decode('utf-8'))
         _require(isinstance(value, dict) and set(value) == {'record', 'owner_source'},
                  'Baseline evidence envelope has unsupported fields')
-        record = validate_record(value['record'], config)
+        pinned_files = inventory(self.root, value['record']['commit'])
+        members = installed_members(self.root, value['record']['commit'], pinned_files)
+        record = validate_record(value['record'], config, managed_paths=members)
         _require(timestamp(record['created_at']) <= timestamp(now), 'Baseline record is future-dated')
         _require(_git(self.root, 'merge-base', '--is-ancestor', record['commit'], context['default_commit']) is not None,
                  'Baseline commit is outside current default-branch ancestry')
         _require(_git(self.root, 'rev-parse', '--verify', record['commit'] + '^{tree}').decode('ascii').strip() == record['tree'],
                  'Baseline pinned tree differs')
-        _require(inventory(self.root, record['commit']) == record['inventory'], 'Baseline pinned inventory differs')
+        _require(pinned_files == record['inventory'], 'Baseline pinned inventory differs')
         owner = None
         if record['kind'] == 'no-baseline-required':
             _require(value['owner_source'] is None, 'Empty baseline cannot carry fabricated owner authority')
-            _require(all(managed(f['path']) for f in inventory(self.root, context['default_commit'])),
+            current_files = inventory(self.root, context['default_commit'])
+            current_members = installed_members(self.root, context['default_commit'], current_files)
+            _require(all(managed(f['path'], current_members) for f in current_files),
                      'Current project contains existing files; an old empty commit is not an empty-project exemption')
         else:
             source = value['owner_source']

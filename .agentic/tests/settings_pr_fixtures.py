@@ -168,6 +168,8 @@ def real_runtime_baseline(runtime, evidence_path, config):
     import subprocess
     from agentic.child_process import isolated_git_env
     from agentic.canonical import now_text, sha256
+    from agentic import VERSION
+    from agentic.installer import managed, CONFIG, PROVENANCE, CODEOWNERS, ROUTING
     runtime, evidence_path = Path(runtime), Path(evidence_path)
     source = Path(__file__).resolve().parents[2]
     (runtime / '.agentic/PROJECT_CONFIG.yaml').write_bytes(canonical(config))
@@ -177,6 +179,12 @@ def real_runtime_baseline(runtime, evidence_path, config):
         manifest['files'][relative] = sha256((runtime / relative).read_bytes())
     raw = json.dumps(manifest).encode('utf-8')
     (runtime / 'MANIFEST.json').write_bytes(raw)
+    install_id = '00000000-0000-0000-0000-000000000326'
+    receipt = {'template_version': VERSION, 'source_manifest_sha256': sha256(raw),
+        'source_manifest_json': raw.decode('utf-8'), 'install_id': install_id,
+        'immutable_files': {path: digest for path, digest in manifest['files'].items()
+            if managed(path) and path not in {CONFIG, PROVENANCE, CODEOWNERS}},
+        'mutable_paths': [CONFIG, ROUTING], 'initial_config_sha256': sha256(canonical(config))}
     def git(*args):
         return subprocess.run([shutil.which('git'), '-C', str(runtime), *args],
             check=True, capture_output=True, env=isolated_git_env()).stdout.strip().decode('ascii')
@@ -184,6 +192,12 @@ def real_runtime_baseline(runtime, evidence_path, config):
     git('init', '-q', '-b', github['base_branch'])
     git('remote', 'add', 'origin', github['host'] + '/' + github['repository'] + '.git')
     git('-c', 'core.autocrlf=false', 'add', '.agentic', 'MANIFEST.json')
+    # Retain exact AWF membership as a pinned fixture receipt only. The working
+    # runtime must keep exercising source-release integrity, not installed-mode
+    # integrity; no working installed receipt or source file is substituted.
+    blob = subprocess.run([shutil.which('git'), '-C', str(runtime), 'hash-object', '-w', '--stdin'],
+        input=canonical(receipt), check=True, capture_output=True, env=isolated_git_env()).stdout.strip().decode('ascii')
+    git('update-index', '--add', '--cacheinfo', '100644,' + blob + ',.agentic/installed-manifest.json')
     git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
         '-c', 'commit.gpgsign=false', 'commit', '-qm', 'Fixture governance runtime')
     ref = 'refs/remotes/origin/' + github['base_branch']

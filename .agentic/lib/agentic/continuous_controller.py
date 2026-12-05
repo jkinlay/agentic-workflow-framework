@@ -4008,6 +4008,11 @@ def production_controller_cycle(store, *, controller_config, now, host_capacity=
 			errors.append({'operation': 'overlap_allowance', 'state': 'BLOCKED', 'reason': reason})
 	for gate in store.expire_due_overlap_allowances(now):
 		allowance_audit.append({'allowance_id': gate['allowance_id'], 'phase': 'SWEEP_EXPIRED', 'status': gate['status'], 'gate_id': gate['gate_id']})
+	from .baseline_review import BaselineGate, worker_status, require_development_dispatch
+	if baseline_gate is None:
+		baseline_gate = BaselineGate(policy_root, store.path.with_suffix('.baseline.json'),
+			verify_owner_source=getattr(dispatch_ticket, 'verify_baseline_owner_source', None))
+	store.baseline_gate = baseline_gate
 	unresolved = store.unresolved_overlap_sync_gates()
 	already_synced = [gate for gate in unresolved if gate['status'] == 'SYNCED']
 	newly_synced = []
@@ -4052,6 +4057,8 @@ def production_controller_cycle(store, *, controller_config, now, host_capacity=
 			_require(callable(observe_overlap_conflict), 'Expired overlap allowance needs a conflict observer')
 			decision = observe_overlap_conflict(deepcopy(gate))
 			decision_now = post_provider_time()
+			if decision.get('status') == 'CONFIRMED_CONFLICT':
+				require_development_dispatch(baseline_gate, policy_root, decision_now)
 			decided = store.execute_overlap_sync_gate(gate['gate_id'], decision, sync_writer, decision_now, owner_config=publication_config, accepted_policy_root=policy_root)
 			allowance_audit.append({'allowance_id': gate['allowance_id'], 'phase': 'SYNC_DECISION', 'status': decided['status'], 'gate_id': gate['gate_id']})
 			if decided['status'] == 'SYNCED':
@@ -4106,12 +4113,6 @@ def production_controller_cycle(store, *, controller_config, now, host_capacity=
 				allowance_blocked_tickets.update(planned['binding']['tickets'])
 			reason = str(exc) if isinstance(exc, ValidationError) else type(exc).__name__
 			errors.append({'operation': 'overlap_allowance_inventory', 'state': 'BLOCKED', 'reason': reason})
-	from .baseline_review import BaselineGate
-	if baseline_gate is None:
-		baseline_gate = BaselineGate(policy_root, store.path.with_suffix('.baseline.json'),
-			verify_owner_source=getattr(dispatch_ticket, 'verify_baseline_owner_source', None))
-	store.baseline_gate = baseline_gate
-	from .baseline_review import worker_status
 	store.record_baseline_status(worker_status(baseline_gate, policy_root, now))
 	# Preserve the boundary presented by the fresh inventory before policy refusals.
 	cancellation_boundary_ready = store.round_boundary_ready(tickets, observation['inventory_sha256'], owner_config=publication_config, accepted_policy_root=policy_root)
@@ -4271,7 +4272,10 @@ def production_controller_cycle(store, *, controller_config, now, host_capacity=
 					continue
 				if payload.get('role', dispatch_role) != 'critic':
 					from .baseline_review import worker_status
-					baseline = worker_status(baseline_gate, policy_root, post_provider_time())
+					# Re-read baseline objects and owner evidence at launch. Use the
+					# latest controller time already sampled after provider reads;
+					# baseline admission must not consume an allowance-clock event.
+					baseline = worker_status(baseline_gate, policy_root, provider_controller_time)
 					store.record_baseline_status(baseline)
 					if baseline['status'] == 'BLOCKED':
 						store.cancel_pending_dispatch(dispatch_id, now, baseline['code'] + ': ' + baseline['reason'])

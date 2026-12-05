@@ -1397,6 +1397,7 @@ def catalog(*, include_ticket_plan=True):
             required=["name", "app_id", "workflow_path", "workflow_sha", "min_tests_executed"]), 0),
           "max_evidence_age_seconds": integer(1), "test_timeout_seconds": integer(1)}),
         "scope": obj({"protected_paths": arr(text(), 1, uniqueItems=True), "generated_paths": STRINGS,
+            "vendored_paths": STRINGS,
             "baseline_owner_exclusions": arr(obj({"path": text(), "reason": text()}), uniqueItems=True),
             "architecture_docs": STRINGS, "product_docs": STRINGS}),
         "critic": obj({"required": TRUE, "independent_context": TRUE, "blocking_severities": arr(enum("BLOCKER", "MAJOR", "MINOR", "NIT"), 2, uniqueItems=True),
@@ -1418,6 +1419,7 @@ def catalog(*, include_ticket_plan=True):
         "portfolio": obj({"read_only": TRUE, "cross_project_dispatch": FALSE})})
     jira = schemas["project-config"]["properties"]["jira"]
     schemas['project-config']['properties']['scope']['required'].remove('baseline_owner_exclusions')
+    schemas['project-config']['properties']['scope']['required'].remove('vendored_paths')
     # Current governance keys are optional for upgraded 1.8.9 configurations; the
     # code applies the documented defaults when they are absent. Bootstrap writes them.
     execution = schemas["project-config"]["properties"]["execution"]

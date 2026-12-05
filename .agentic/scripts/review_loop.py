@@ -12,7 +12,7 @@ import argparse
 import json
 from agentic.installer import verify_installed
 from agentic.safeio import read_bounded_json
-from agentic.review_loop import (LoopStore, complete_first_draft,
+from agentic.review_loop import (ValidationError, LoopStore, complete_first_draft,
     confirm_first_draft_publication, enroll, pause, record_first_draft_publication,
     record_first_draft_publication_plan, require_first_draft_config_binding,
     resume, resume_first_draft, tick, require)
@@ -25,6 +25,15 @@ from agentic.providers.github_review_host import HostDriver, load_config
 from agentic.interaction import loop_next_step, next_step, render_markdown, rejected_next_step
 
 DISPOSITION_INPUT_MAXIMUM = 65_536
+
+
+def _baseline_owner_verifier(driver):
+    try:
+        verifier = driver.verify_baseline_owner_source
+    except AttributeError as exc:
+        raise ValidationError('BASELINE_VERIFIER_UNAVAILABLE: review host has no owner-source verifier') from exc
+    require(callable(verifier), 'BASELINE_VERIFIER_UNAVAILABLE: review host owner-source verifier is not callable')
+    return verifier
 
 
 def main(argv=None):
@@ -58,7 +67,7 @@ def main(argv=None):
         from agentic.canonical import now_text
         if args.command in {'tick', 'first-draft'}:
             driver.baseline_gate = BaselineGate(ROOT, Path(config['state_dir']) / 'baseline.json',
-                verify_owner_source=getattr(driver, 'verify_baseline_owner_source', None))
+                verify_owner_source=_baseline_owner_verifier(driver))
         if args.command != 'qualify':
             driver.register_provenance_runtime()
         store = LoopStore(config['state_dir'])

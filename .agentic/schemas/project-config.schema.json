@@ -1153,6 +1153,15 @@
           "minItems": 0,
           "uniqueItems": true
         },
+        "vendored_paths": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 0,
+          "uniqueItems": true
+        },
         "baseline_owner_exclusions": {
           "type": "array",
           "items": {
