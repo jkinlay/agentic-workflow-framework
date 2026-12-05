@@ -473,6 +473,7 @@ The machine manifest excludes itself and this human-readable file to avoid recur
 | `.agentic/tests/test_awf134_recovery_lifecycle.py` | `31aa6618b393e44fba1ac08871e24f8e8a9ba0475d6e885a9662e662b5925985` |
 | `.agentic/tests/test_awf140_marker_validation.py` | `0bf5131678c191b2fc2313db23105656aac8f73e86bb57d8ee034d1f238aea61` |
 | `.agentic/tests/test_awf154_large_file_allowances.py` | `048efba4b4dd7c3509084be2c1066270257c9a7d95104ed2512d40e200097657` |
+| `.agentic/tests/test_awf168_oversize_rename.py` | `698d45726056ba410a2f96df2cec70be9a1a8e486b32880e27d4b68e4b03d52f` |
 | `.agentic/tests/test_awf238_cleanup_stopgap.py` | `411dfd6ee44f8347c098d3ae916542479ed03eb7aa6fb2d3484395537b9dd1dc` |
 | `.agentic/tests/test_awf238_legacy_receipt.py` | `af3ff8d97463cad05f084d5d650abe17adbe22a8ed967c09d885bc33821c2f5c` |
 | `.agentic/tests/test_awf238_migration_identity.py` | `5afdd9ea0c49298ba729a20d7a836c8901f6c791e573cfc4aa455856d63b4de2` |
