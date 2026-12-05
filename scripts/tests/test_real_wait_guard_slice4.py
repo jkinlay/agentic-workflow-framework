@@ -1,6 +1,7 @@
 """AWF-270 slice-four injections; source probes never execute their waits."""
 import json
 import unittest
+import warnings
 
 import test_real_wait_guard as guard
 
@@ -132,6 +133,31 @@ class SliceFourTests(unittest.TestCase):
     def test_argv_forwarding_reaches_nested_execution_sink(self):
         source = 'import subprocess\nsubprocess.run([sys.executable,\'-c\',"import subprocess,sys; subprocess.run([sys.executable,\'-c\',*sys.argv[1:]])",\'import time; time.sleep(1)\'])'
         self.assert_forms((source,), 'time.sleep')
+
+
+    def test_full_inventory_emits_no_warnings(self):
+        scanned = []
+        with warnings.catch_warnings(record=True) as observed:
+            warnings.simplefilter('error')
+            rows = guard.inventory(guard.ROOT, scanned_roots=scanned)
+        self.assertEqual([], observed)
+        self.assertEqual(set(guard.TEST_ROOTS), set(scanned))
+        document = json.loads(guard.ALLOWLIST.read_text(encoding='utf-8'))
+        self.assertEqual({'unreviewed': [], 'stale': []},
+                         guard.compare(rows, guard.reviewed_rows(document)))
+
+    def test_invalid_escape_child_literals_retain_waits(self):
+        program = r"import time; marker='\q'; time.sleep(1)"
+        probes = (
+            f'exec({program!r})',
+            f"import subprocess\nsubprocess.run(['python', '-c', {program!r}])",
+            f"run_bounded([sys.executable, '-c', {program!r}])",
+            f"def helper(source):\n exec(source)\nhelper({program!r})",
+        )
+        with warnings.catch_warnings(record=True) as observed:
+            warnings.simplefilter('error')
+            self.assert_forms(probes, 'time.sleep')
+        self.assertEqual([], observed)
 
 
 if __name__ == '__main__':

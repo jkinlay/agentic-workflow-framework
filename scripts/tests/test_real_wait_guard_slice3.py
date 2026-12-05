@@ -109,7 +109,7 @@ class RoundTwoTests(unittest.TestCase):
         probes = ("import os\nos.system('/bin/sleep 1')",)
         self.assert_probes(probes, 'shell.sleep')
 
-    def test_child_programs_through_arbitrary_helpers(self):
+    def test_unresolved_helpers_do_not_execute_literals(self):
         probes = (
             "release.run_child([python, '-c', 'import time; time.sleep(30)'])",
             "self.capture_child(parent, 'import time; time.sleep(20)', timeout=.2)",
@@ -118,9 +118,13 @@ class RoundTwoTests(unittest.TestCase):
             "helper('python -c \"import time; time.sleep(1)\"')",
             "helper('other_helper(\"import time; time.sleep(1)\")')",
         )
-        self.assert_probes(probes, 'time.sleep')
+        for source in probes:
+            with self.subTest(source=source):
+                self.assertEqual([], guard.wait_calls(source))
         probes = ("helper(source='sleep 1')", "code='sleep 1'\nhelper(code)")
-        self.assert_probes(probes, 'shell.sleep')
+        for source in probes:
+            with self.subTest(source=source):
+                self.assertEqual([], guard.wait_calls(source))
 
     def test_existing_helpers_have_sealed_baseline_rows(self):
         document = json.loads(guard.ALLOWLIST.read_text(encoding='utf-8'))

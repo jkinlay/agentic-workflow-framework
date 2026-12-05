@@ -977,10 +977,10 @@ The machine manifest excludes itself and this human-readable file to avoid recur
 | `scripts/tests/test_qualify_upgrade.py` | `8c2c284a84ad7029a99f35fa2540267fe209eaed89dcbca2217cf8f3a53d6384` |
 | `scripts/tests/test_qualify_upgrade_r1.py` | `bae57f2874ef72d39848505eaf5d3e4268ac3ad5de61f85787976c090710e014` |
 | `scripts/tests/test_qualify_upgrade_r2.py` | `f1b154531349b270b89669a9af301b4985acdcbfe4f2e8730038b550867b0972` |
-| `scripts/tests/test_real_wait_guard.py` | `a947388de10126d932c7a72ae5af06ff204ae54ce86799f96abe310a51898236` |
+| `scripts/tests/test_real_wait_guard.py` | `8e5e5f5dc4bdb80e96813886b74bd7f5f850292d395b3c4361f7622281a7adc3` |
 | `scripts/tests/test_real_wait_guard_slice2.py` | `aa21955be9cdbcff367756cfa8fa3113e811f28c539cbbaabcb9ba0c66edf8e9` |
-| `scripts/tests/test_real_wait_guard_slice3.py` | `6472535e79c3b9473cdeb86022ea36114d01617b21b32463f93832aae80af8e4` |
-| `scripts/tests/test_real_wait_guard_slice4.py` | `4af2146cb8a9a50cfc58ca72378f60c7501d0406a5aa5cc003d47f3a36a8b131` |
+| `scripts/tests/test_real_wait_guard_slice3.py` | `4278bdf9f601e015adaea101ac4b4fe77b6ee0428b258a64bcd3845bb176eca6` |
+| `scripts/tests/test_real_wait_guard_slice4.py` | `0ab4f2b30df86721f1d857d59bf3940a251d68ef76f2ac8b7c07a771835b44b4` |
 | `scripts/tests/test_release_hygiene.py` | `758d2bf6303658ac5de3652b9d14df93d42c1cb6383835bd1f9311ae21ed4c49` |
 | `scripts/tests/test_release_review.py` | `83e200b350b22ec835a2386215ec2586ee0a671da3fc822a786021c943d09b26` |
 | `scripts/tests/test_release_self_test.py` | `f40c2212c9512d126a269dc88f6d3d79203bb067ab0f6ca9281330c9c8e364f9` |

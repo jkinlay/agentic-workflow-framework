@@ -9,6 +9,7 @@ from pathlib import Path
 import re
 import shlex
 import unittest
+import warnings
 from unittest.mock import patch
 
 
@@ -311,6 +312,14 @@ POLL_FORMS = {
 }
 
 
+def parse_program(source):
+    """Ignore lexical escape warnings only while parsing inventory source."""
+    with warnings.catch_warnings():
+        warnings.simplefilter('ignore', SyntaxWarning)
+        warnings.simplefilter('ignore', DeprecationWarning)
+        return ast.parse(source)
+
+
 def wait_calls(source, module_path=None):
     """Conservative source inventory, never executing a test or its imports.
 
@@ -321,7 +330,7 @@ def wait_calls(source, module_path=None):
     resolved helper parameters, are parsed recursively. Dynamic generated
     programs remain outside this literal-source inventory.
     """
-    tree = ast.parse(source)
+    tree = parse_program(source)
     nodes = list(ast.walk(tree))
     bindings = {}
 
@@ -794,7 +803,7 @@ def wait_calls(source, module_path=None):
                     # A literal argv item is code only when the parent program
                     # forwards that sys.argv slot into another execution sink.
                     try:
-                        payload_tree = ast.parse(payload)
+                        payload_tree = parse_program(payload)
                     except (SyntaxError, ValueError, UnicodeError):
                         payload_tree = ast.Module(body=[], type_ignores=[])
                     for call in ast.walk(payload_tree):
