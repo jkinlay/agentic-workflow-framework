@@ -39,8 +39,12 @@ or special file prevents reuse. POSIX file and directory permission bits must
 match, including the runtime root; group/world-writable existing entries prevent
 reuse even if the fresh stage matches. Windows does not compare POSIX modes.
 Decisions appear on stdout and stderr.
-Reuse retains the unused stage as `.venv.unused-stage-ID`; replacement retains
-the previous runtime as `.venv.backup-ID`. No runtime is recursively deleted.
+In 1.9.7, each no-change `REUSED` run retains its fresh verification stage as
+`.agentic/.venv.unused-stage-<uuid>`; repeated runs leave one each. After moving
+a project, the first run reports `REPLACED` and retains the previous runtime as
+`.agentic/.venv.backup-<uuid>`. Neither retained directory is used. No runtime is
+recursively deleted: pathname recursive deletion is refused pending AWF-258's
+handle-bound recursive deletion in a later release.
 It writes only `.agentic/.venv`, its staging/backup/unused-stage siblings and the Git-ignored installer
 lock `.agentic-install/lock`. Replacement retains the
 previous runtime in a named backup sibling. Provisioning prints a stderr
@@ -50,8 +54,9 @@ names as REUSED, REPLACED or REFUSED residue, explicitly untrusted; these are
 neither authenticated execution history nor proof of current runtime integrity.
 Unused stages receive the same warning and exact cleanup commands as backups.
 Neither is ignored by Git
-and must not be committed. Once satisfied with the replacement, run the printed
-cleanup command yourself; substitute the exact reported path below:
+and must not be committed. Once satisfied that the selected runtime works, either
+retained directory is safe to remove with its printed PowerShell or POSIX cleanup
+command; substitute the exact reported path below:
 
 ```powershell
 Remove-Item -LiteralPath 'ABS_PROJECT/.agentic/.venv.backup-ID' -Recurse -Force
