@@ -121,8 +121,11 @@ class ApplyTests(unittest.TestCase):
         seal(corrected)
         restarted = build(dict(config, _http_transport=http, _runner=base.FakeRunner(), _clock=base.FakeClock()))
         http.calls.clear()
-        with self.assertRaisesRegex(ValidationError, 'E-1.*M-1:release.*T-1.*next-sprint'):
+        with self.assertRaises(ValidationError) as caught:
             apply_plan(corrected, approval(corrected), restarted, config, NOW)
+        self.assertEqual('PLAN_APPLY_ADMISSION_REFUSED: Plan apply admission refused: validation failed', str(caught.exception))
+        for provider_value in ('E-1', 'M-1:release', 'T-1', 'next-sprint'):
+            self.assertNotIn(provider_value, str(caught.exception))
         self.assertEqual([], http.calls)
         corrected['epics'][0]['existing_epic_key'] = next(k for k, v in http.issues.items()
             if v['fields']['issuetype']['name'] == 'Epic')

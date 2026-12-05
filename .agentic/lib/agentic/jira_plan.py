@@ -433,9 +433,11 @@ def check_plan(proposal, specification, config, plan, existing_tickets):
             and row['summary'].strip() for row in existing_tickets):
         raise ValueError('complete ticket-summary snapshot must be an array')
     checks = {key: {'status': 'UNEVALUATED', 'errors': []} for key in CRITERIA}
+    from .jira_plan_writes import without_person_identifiers
+
     report = {'format': 'awf-jira-plan-mechanical-1', 'execution_authority': False,
         'checks': checks, 'plan_sha256': None,
-        'snapshot_sha256': digest(existing_tickets)}
+        'snapshot_sha256': digest(without_person_identifiers(existing_tickets))}
     try:
         expected = build_plan(proposal, specification, config)
         report['plan_sha256'] = expected['plan_sha256']

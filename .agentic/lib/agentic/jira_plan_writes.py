@@ -125,13 +125,34 @@ def value_sha256(value):
                              ensure_ascii=False, allow_nan=False).encode('utf-8')).hexdigest()
 
 
+def without_person_identifiers(value):
+    """Discard person metadata before retention or digesting; never pseudonymize it."""
+    if isinstance(value, dict):
+        result = {}
+        for name, item in value.items():
+            normalized = re.sub(r'[^a-z0-9]', '', name.casefold()) if isinstance(name, str) else ''
+            if normalized in ('actor', 'observedactor'):
+                result[name] = 'unknown'
+            elif normalized.removesuffix('sha256').removesuffix('hash').removesuffix('hmac') not in (
+                    'actor', 'observedactor', 'accountid', 'email', 'emailaddress', 'displayname',
+                    'updatedby', 'creator', 'reporter', 'assignee', 'author', 'user', 'users',
+                    'actorid', 'actorlogin', 'observedactorid', 'observedactorlogin',
+                    'avatarurl', 'avatarurls'):
+                result[name] = without_person_identifiers(item)
+        return result
+    if isinstance(value, list):
+        return [without_person_identifiers(item) for item in value]
+    return value
+
+
 def safe_retained(value, jira):
     """Apply the existing diagnostic redactors at every retention boundary.
 
-    Drop credential fields recursively, including their entire values. Preserve
+    Drop person and credential fields recursively, including their entire values. Preserve
     safe approved multiline text. Other unsafe strings and keys become digests
     of their entire original value, rather than partially disclosing diagnostics.
     """
+    value = without_person_identifiers(value)
     if isinstance(value, dict):
         result = {}
         for name, item in value.items():
@@ -160,7 +181,7 @@ def safe_retained(value, jira):
 
 def issue_read_fields(kind, settings):
     """Closed selectors, including only comparison and stop-evidence fields."""
-    names = ['project', 'updated', 'updatedBy']
+    names = ['project', 'updated']
     if kind in ('create_epic', 'create_plan_ticket'):
         names += ['issuetype', 'summary', 'description', 'labels', 'duedate']
         names += [settings['field_ids'][name] for name in ('team', 'start_date', 'story_points')]
@@ -213,7 +234,8 @@ def normalized_observation(kind, value, settings):
 
 
 def hashed_observation(value):
-    """Unexpected provider values are evidence only by field name and digest."""
+    """Hash comparison evidence only after discarding person metadata."""
+    value = without_person_identifiers(value)
     result = {name: {'sha256': value_sha256(item)} for name, item in value.items() if name != 'fields'}
     if isinstance(value.get('fields'), dict):
         result['fields'] = {name: {'sha256': value_sha256(item)} for name, item in value['fields'].items()}
@@ -811,8 +833,8 @@ def build_plan_write_ports(jira, record_dir, scope_config, provider_identity,
             return WriteResult(result, wrote=sent, replayed=reuse is not None)
         except Exception as exc:
             if fenced:
-                # Actor/time remain explicitly unknown unless independently
-                # observed. Never infer them from the controller's own POST.
+                # Retain the observed time, but never a person identifier or
+                # any derived identifier. Never infer time from our own POST.
                 last = observations[-1] if observations else {}
                 data = last.get('fields', {})
                 stop_kind = 'OBSERVED_MISMATCH' if observations else 'UNKNOWN_OUTCOME'
@@ -824,13 +846,13 @@ def build_plan_write_ports(jira, record_dir, scope_config, provider_identity,
                     jira_timestamp(updated)
                 except (ValidationError, TypeError, ValueError):
                     updated = None
-                actor = data.get('updatedBy', {})
-                actor_id = actor.get('accountId') if isinstance(actor, dict) else None
-                retained.update(status='STOPPED', stop_kind=stop_kind,
-                                actor={'sha256': value_sha256(actor_id)} if actor_id is not None else None,
+                evidence = dict(status='STOPPED', stop_kind=stop_kind, actor='unknown',
                                 observed_at=clock(), jira_updated_at=updated,
                                 read_back=hashed_observation(last) if last else None,
-                                reason=reason, reason_sha256=value_sha256(str(exc)))
+                                reason=reason, reason_sha256=value_sha256(reason))
+                from .jira_plan import validate_schema
+                validate_schema(evidence, 'jira-plan-stop-evidence', 'BOUNDARY')
+                retained.update(evidence)
                 retained.pop('response', None)
                 for destination in created_paths:
                     write_record(destination, safe_retained(retained, jira))

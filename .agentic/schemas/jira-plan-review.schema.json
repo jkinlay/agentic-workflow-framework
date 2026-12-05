@@ -246,7 +246,17 @@
                   "actor": {
                     "type": "string",
                     "minLength": 1,
-                    "pattern": "\\S"
+                    "pattern": "\\S",
+                    "not": {
+                      "anyOf": [
+                        {
+                          "pattern": "^[0-9a-fA-F]{64}$"
+                        },
+                        {
+                          "pattern": "^[sS][hH][aA]256:"
+                        }
+                      ]
+                    }
                   },
                   "reason": {
                     "type": "string",

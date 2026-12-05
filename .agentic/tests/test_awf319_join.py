@@ -233,8 +233,10 @@ class JoinTests(unittest.TestCase):
         from test_awf319_plan_apply import approval
         now = datetime.fromisoformat(NOW.replace('Z', '+00:00'))
         observed['fields']['summary'] = 'External change'
-        with self.assertRaisesRegex(ValidationError, 'fields differ'):
+        with self.assertRaises(ValidationError) as caught:
             apply_plan(plan, approval(plan), self.ports, self.c, now)
+        self.assertEqual('PLAN_APPLY_ADMISSION_REFUSED: Plan apply admission refused: validation failed', str(caught.exception))
+        self.assertNotIn(observed['fields']['summary'], str(caught.exception))
         self.assertEqual([], self.http.posts)
         observed['fields']['summary'] = epic['summary']
         result = apply_plan(plan, approval(plan), self.ports, self.c, now)
@@ -256,8 +258,10 @@ class JoinTests(unittest.TestCase):
         from test_awf319_plan_apply import approval, seal, digest
         plan['configuration_sha256'] = digest(config)
         seal(plan)
-        with self.assertRaisesRegex(ValidationError, 'field mappings differ'):
+        with self.assertRaises(ValidationError) as caught:
             apply_plan(plan, approval(plan), self.ports, config, datetime.fromisoformat(NOW.replace('Z', '+00:00')))
+        self.assertEqual('PLAN_APPLY_ADMISSION_REFUSED: Plan apply admission refused: validation failed', str(caught.exception))
+        self.assertNotIn(plan['planning_defaults']['field_mapping']['team'], str(caught.exception))
         self.assertEqual([], self.http.calls)
 
     def test_adopted_epic_remains_in_cross_plan_ledger_after_interruption(self):
@@ -285,8 +289,10 @@ class JoinTests(unittest.TestCase):
         proposal['milestones'][0]['existing_release_id'] = '9'
         revised = build_plan(proposal, self.s, self.c)
         posts, calls = deepcopy(self.http.posts), len(self.http.calls)
-        with self.assertRaisesRegex(ValidationError, 'EPIC-1'):
+        with self.assertRaises(ValidationError) as caught:
             apply_plan(revised, approval(revised), self.ports, self.c, now)
+        self.assertEqual('PLAN_APPLY_ADMISSION_REFUSED: Plan apply admission refused: validation failed', str(caught.exception))
+        self.assertNotIn('EPIC-1', str(caught.exception))
         self.assertEqual(posts, self.http.posts)
         self.assertEqual(calls, len(self.http.calls))
         self.assertEqual(1, len(self.http.issues))

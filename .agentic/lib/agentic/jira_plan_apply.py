@@ -317,7 +317,7 @@ def apply_plan(plan, verified_approval, ports, config, now):
                 outcome = 'UNKNOWN_OUTCOME'
             report['status'] = 'STOPPED'
             report['stopped'] = [dict(identity(step), outcome=outcome,
-                                      reason=stop_reason(outcome), reason_sha256=value_sha256(str(exc)))]
+                                      reason=stop_reason(outcome), reason_sha256=value_sha256(stop_reason(outcome)))]
             report['not_attempted'] = [identity(row) for row in pending]
 
         try:

@@ -467,7 +467,27 @@ def jira_plan_schemas():
             'status': enum('OPEN', 'FIXED', 'OWNER_ACCEPTED'),
             'evidence': text(pattern=r'\S'), 'description': text(pattern=r'\S'),
             'resolution': resolution}), maxItems=512)})
-    return {'jira-plan-proposal': proposal, 'jira-plan-review': review}
+    # Authentication actors remain required; a person hash is never an actor.
+    resolution['oneOf'][0]['properties']['actor']['not'] = {'anyOf': [
+        {'pattern': '^[0-9a-fA-F]{64}$'}, {'pattern': '^[sS][hH][aA]256:'}]}
+    hashed = obj({'sha256': DIGEST})
+    fields = {'type': 'object', 'propertyNames': {'not': {'enum': [
+        'actor', 'actor_sha256', 'accountId', 'account_id', 'email', 'emailAddress',
+        'displayName', 'updatedBy', 'creator', 'reporter', 'assignee', 'author', 'user', 'users']}},
+        'additionalProperties': hashed}
+    read_back = obj({name: hashed for name in ('id', 'key', 'projectId', 'name',
+        'startDate', 'releaseDate', 'released', 'archived', 'originBoardId', 'state', 'endDate')}, required=[])
+    read_back['properties']['fields'] = fields
+    stop = obj({'status': const('STOPPED'),
+        'stop_kind': enum('VALIDATION_REFUSED', 'OBSERVED_MISMATCH', 'UNKNOWN_OUTCOME'),
+        'actor': const('unknown'), 'observed_at': text(format='date-time'),
+        'jira_updated_at': nullable(text()), 'read_back': nullable(read_back),
+        'reason': enum('validation refused before POST; reconcile without another POST',
+            'suspected external automation conflict; observed read-back mismatch; never reissue',
+            'suspected external automation conflict; outcome unknown; never reissue'),
+        'reason_sha256': DIGEST})
+    return {'jira-plan-proposal': proposal, 'jira-plan-review': review,
+            'jira-plan-stop-evidence': stop}
 
 
 def status_report_schemas():
