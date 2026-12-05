@@ -265,7 +265,8 @@ class RowRefusalTests(unittest.TestCase):
                     raw = {"status": "PASS", "template_version": self.h.VERSION,
                            "source_manifest_sha256": self.h.digest((ROOT / "MANIFEST.json").read_bytes()),
                            "tests": {"run": 1, "failures": 0, "errors": 0, "skipped": [],
-                                     "executed": ["fixture.executed"], "successful": True},
+                                     "executed": ["fixture.executed"], "successful": True,
+                                     "method_skips": [], "subtest_skips": []},
                            "test_log": "Ran 1 test\nOK"}
                     binding = json.loads(kwargs["extra"]["AWF_AC42_RUN_BINDING"])
                     raw.update(run_id=binding["run_id"], project_id=binding["project_id"],
@@ -509,6 +510,85 @@ class RowRefusalTests(unittest.TestCase):
         report, _ = self.main_report(step_name="validate-config", output="")
         self.refused(report, "validate_config")
 
+    def slice4_skip_report(self, raw, *, only_skipped=False):
+        entry = SelfTestProducerTests().entry()
+        class Cases(unittest.TestCase):
+            def test_pass(self):
+                self.assertTrue(True)
+            def test_subtests(self):
+                for index in range(3):
+                    with self.subTest(index=index):
+                        self.skipTest("symlink privilege unavailable")
+            @unittest.skip("method unavailable")
+            def test_skipped(self):
+                self.fail("must remain skipped")
+        names = ("test_skipped",) if only_skipped else ("test_pass", "test_subtests")
+        result, log = entry.execute_test_suite(unittest.TestSuite(Cases(name) for name in names),
+                                               entry.SelfTestProgress(stream=io.StringIO()))
+        skipped = [{"test": str(test), "reason": reason} for test, reason in result.skipped]
+        method_skips = skipped if only_skipped else []
+        subtest_skips = [] if only_skipped else [dict(row, method=result.started_tests[1]) for row in skipped]
+        executed = [] if only_skipped else result.started_tests
+        raw["tests"].update(run=result.testsRun, skipped=skipped, method_skips=method_skips,
+                            subtest_skips=subtest_skips, executed=executed,
+                            successful=result.wasSuccessful())
+        raw["test_log"] = log
+        self.assertEqual({key: raw["tests"][key] for key in ("method_skips", "subtest_skips", "executed")},
+                         entry.ac42_execution_inventory(result))
+        return entry, result
+
+    def test_slice4_valid_two_methods_with_three_skipped_subtests_passes(self):
+        def mutate(raw):
+            self.slice4_skip_report(raw)
+            self.assertEqual(2, raw["tests"]["run"])
+            self.assertEqual(3, len(raw["tests"]["skipped"]))
+            self.assertEqual(2, len(raw["tests"]["executed"]))
+            self.assertTrue(raw["tests"]["successful"])
+        report, _ = self.main_report(self_report_fault=mutate)
+        self.assertNotIn("error", report)
+        self.assertEqual("PASS", report["rows"]["self_test"]["result"])
+
+    def test_slice4_only_skipped_method_still_refused(self):
+        report, _ = self.main_report(self_report_fault=lambda raw: self.slice4_skip_report(raw, only_skipped=True))
+        self.assertNotIn("error", report)
+        self.refused(report, "self_test")
+
+    def test_slice4_inconsistent_split_skip_inventories_refused(self):
+        def mutate(raw, fault):
+            self.slice4_skip_report(raw)
+            tests = raw["tests"]
+            if fault == "missing_method_skips":
+                tests.pop("method_skips")
+            elif fault == "missing_subtest_skips":
+                tests.pop("subtest_skips")
+            elif fault == "wrong_type":
+                tests["method_skips"] = None
+            elif fault == "lost_subtest":
+                tests["subtest_skips"].pop()
+            elif fault == "duplicate":
+                tests["subtest_skips"].append(copy.deepcopy(tests["subtest_skips"][0]))
+            elif fault == "reason":
+                tests["subtest_skips"][0]["reason"] = "different reason"
+            elif fault == "missing_parent":
+                tests["subtest_skips"][0].pop("method")
+            elif fault == "foreign_parent":
+                tests["subtest_skips"][0]["method"] = "foreign method"
+            elif fault == "method_count":
+                row = tests["subtest_skips"].pop()
+                row.pop("method")
+                tests["method_skips"].append(row)
+            elif fault == "overlap":
+                tests["method_skips"].append({"test": tests["executed"][0], "reason": "unavailable"})
+                tests["skipped"].append(copy.deepcopy(tests["method_skips"][0]))
+                tests["run"] += 1
+                raw["test_log"] = "Ran 3 tests\nOK (skipped=4)"
+        for fault in ("missing_method_skips", "missing_subtest_skips", "wrong_type", "lost_subtest",
+                      "duplicate", "reason", "missing_parent", "foreign_parent", "method_count", "overlap"):
+            with self.subTest(fault=fault):
+                report, _ = self.main_report(self_report_fault=lambda raw: mutate(raw, fault))
+                self.assertNotIn("error", report)
+                self.refused(report, "self_test")
+
     def test_slice3_report_identity_mismatch_refused(self):
         for key in ("run_id", "project_id", "project_sha256", "candidate_head", "candidate_tree"):
             with self.subTest(key=key):
@@ -542,6 +622,7 @@ class RowRefusalTests(unittest.TestCase):
     def test_valid_execution_with_documented_skip_passes(self):
         def mutate(raw):
             raw["tests"].update(run=2, skipped=[{"test": "fixture.skipped", "reason": "unavailable"}])
+            raw["tests"]["method_skips"] = copy.deepcopy(raw["tests"]["skipped"])
             raw["test_log"] = "Ran 2 tests\nOK (skipped=1)"
         report, _ = self.main_report(self_report_fault=mutate)
         self.assertNotIn("error", report)

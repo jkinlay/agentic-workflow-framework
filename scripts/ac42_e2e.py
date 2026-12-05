@@ -269,7 +269,26 @@ def self_test_ok(value, pin, *, binding=None, started=None, finished=None):
         return False
     skipped_ids = [row["test"] for row in skipped]
     if (len(set(skipped_ids)) != len(skipped_ids) or len(set(executed)) != len(executed)
-            or set(skipped_ids) & set(executed) or tests["run"] - len(skipped) != len(executed)):
+            or set(skipped_ids) & set(executed)):
+        return False
+    method_skips, subtest_skips = tests.get("method_skips"), tests.get("subtest_skips")
+    if not isinstance(method_skips, list) or not isinstance(subtest_skips, list):
+        return False
+    for rows, fields in ((method_skips, {"test", "reason"}),
+                         (subtest_skips, {"test", "reason", "method"})):
+        if any(not isinstance(row, dict) or set(row) != fields
+               or any(not isinstance(row[key], str) or not row[key].strip() for key in fields)
+               for row in rows):
+            return False
+    # The split must account for every skip exactly once, including its reason.
+    classified = [{"test": row["test"], "reason": row["reason"]}
+                  for row in method_skips + subtest_skips]
+    if (len(classified) != len(skipped)
+            or len({row["test"] for row in classified}) != len(classified)
+            or {row["test"]: row["reason"] for row in classified}
+               != {row["test"]: row["reason"] for row in skipped}
+            or any(row["method"] not in executed for row in subtest_skips)
+            or tests["run"] - len(method_skips) != len(executed)):
         return False
     ran = re.findall(r"(?m)^Ran ([0-9]+) tests?(?: in [0-9.]+s)?[ \t]*$", log)
     summaries = re.findall(r"(?m)^OK(?: \(([^()\r\n]+)\))?[ \t]*$", log)

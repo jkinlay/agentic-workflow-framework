@@ -121,8 +121,12 @@ class ProgressTestResult(unittest.TextTestResult):
         super().__init__(stream, descriptions, verbosity)
         self.progress = progress
         self.started_tests = []
+        self.method_skips = []
+        self.subtest_skips = []
+        self._current_method = None
 
     def startTest(self, test):
+        self._current_method = test
         self.started_tests.append(str(test))
         self.progress.test_started(test)
         super().startTest(test)
@@ -132,6 +136,15 @@ class ProgressTestResult(unittest.TextTestResult):
             super().stopTest(test)
         finally:
             self.progress.test_stopped(test)
+            self._current_method = None
+
+    def addSkip(self, test, reason):
+        # unittest calls startTest for methods, never for their subtests.
+        if test is self._current_method:
+            self.method_skips.append((test, reason))
+        else:
+            self.subtest_skips.append((test, reason, self._current_method))
+        super().addSkip(test, reason)
 
     def addError(self, test, err):
         if isinstance(err, tuple) and len(err) == 3 and issubclass(err[0], TimeoutError):
@@ -153,6 +166,17 @@ def execute_test_suite(suite, progress):
     result = ProgressTestRunner(stream=output, verbosity=2, progress=progress).run(suite)
     deterministic_log = re.sub(r'Ran (\d+) tests? in [0-9.]+s', r'Ran \1 tests', output.getvalue())
     return result, deterministic_log
+
+
+def ac42_execution_inventory(result):
+    """Count methods independently of skipped subtests and retain parent identities."""
+    method_skips = [{'test': str(test), 'reason': reason} for test, reason in result.method_skips]
+    skipped_ids = {row['test'] for row in method_skips}
+    return {'method_skips': method_skips,
+            'subtest_skips': [{'test': str(test), 'reason': reason,
+                               'method': str(method) if method is not None else ''}
+                              for test, reason, method in result.subtest_skips],
+            'executed': [test for test in result.started_tests if test not in skipped_ids]}
 
 
 def ac42_report_identity(root, run_id):
@@ -513,8 +537,7 @@ def main(argv=None):
             'skipped': [{'test': str(test), 'reason': reason} for test, reason in result.skipped],
             'successful': result.wasSuccessful()}
         if args.ac42_run_id is not None:
-            skipped_ids = {str(test) for test, _reason in result.skipped}
-            report['tests']['executed'] = [test for test in result.started_tests if test not in skipped_ids]
+            report['tests'].update(ac42_execution_inventory(result))
             identity = ac42_report_identity(ROOT, args.ac42_run_id)
             if any(report[key] != value for key, value in identity.items()):
                 raise ValueError('AC42 project or candidate changed during self-test')

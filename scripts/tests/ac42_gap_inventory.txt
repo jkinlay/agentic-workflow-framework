@@ -205,3 +205,14 @@ Strict JSON float parsing rejects overflow as well as named nonfinite constants.
 The new inventory regressions are RED against slice-2 production code before fixes;
 existing assertions and designed additive/ignore/smoke/AWF-233 behavior are retained.
 These remain unit orchestration controls, not independent runtime qualification.
+
+Slice 4: risk tier 3, closure FULL for the skipped-subtest reconciliation finding.
+Unittest counts started methods in run; skipped subtests do not subtract from
+executed methods. The AC42 producer records method_skips and subtest_skips
+separately, with each subtest's parent method, retaining the total skipped list.
+The consumer requires an exact split (identities and reasons), executed parents,
+and run = executed methods + method skips. Total skips still match the log.
+RED against slice-3 production: two executed methods and three skipped subtests
+were refused; the method-only skip negative control remained refused.
+Zero executed, skipped-only, inconsistent inventories, stale/foreign identity
+and nonfinite input refusals remain. Existing assertions and main tests remain.
