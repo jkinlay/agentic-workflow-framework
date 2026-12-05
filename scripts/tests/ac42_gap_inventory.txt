@@ -1,13 +1,13 @@
-AWF-222 slice 1b - risk tier 3, closure FULL for inventory/tests only
+AWF-222 slice 1c - risk tier 3, closure FULL for inventory/tests only
 Comparison: 819990fea643100543433f48bd1323a137196ddf (not the older handoff base).
 No production fix. Refusal assertions remain expectedFailure until slice 2.
 
 Source map (all locations are scripts/ac42_e2e.py on the comparison head)
 Check / producer                     | Predicate / location | Missing-evidence behavior
-fixture                              | main:576 True after materialize/verify | no added_lines assertion
-upgrade                              | main:585,588-589 exit zero / literal True | in-process result ignored
+fixture                              | main:575-578 declared owner_files only | incomplete owner inventory accepted
+upgrade                              | main:585,588-589 exit zero / literal True | installer result/gitignore.added_lines ignored
 verify_installation, validate_config  | main:593-595 exit zero | output ignored
-self_test                            | main:601-618 exit zero | unreadable report diagnostic only
+self_test                            | main:601-618 exit zero | unreadable/foreign/stale report diagnostic only
 adoption_merge                       | main:620-624 True after Git helper | git:433-439 raises on failure
 active_single_status_run             | main:635-639 ACTIVE label | blockers/line/requests not required
 capability_matrix                    | main:640-641 nonempty dict | empty refused; incomplete accepted
@@ -44,30 +44,33 @@ Gap    | Function file:line (scripts/ac42_e2e.py) | Adversarial input | Current 
 A2-G1  | _compose_mapping:218; expected_project_config:231 | duplicate nested owner keys | ACCEPT
 A2-G2  | expected_project_config:301 | duplicate JSON execution.risk_tiers key | ACCEPT/collapsed
 A2-G3  | expected_project_config:307 | duplicate JSON tier3_review key | ACCEPT/collapsed
-A2-G4  | expected_project_config:301,318 | missing execution mapping | ACCEPT/synthesized
-A2-G5  | expected_project_config:304,331 | missing execution.risk_tiers | ACCEPT/synthesized
-A2-G6  | expected_gitignore:390; project_values_preserved:419 | historical block rewritten | PASS, prefix_preserved=true
-A2-G7  | expected_gitignore:392 | repeated historical blocks shrink to one | PASS
-A2-G8  | project_values_preserved:404 | new after-only owner filename | PASS/unseen
-A2-G9  | main:576 | absent/empty added_lines in fixture evidence | PASS/unchecked; AWF-228 overlap
+A2-G8  | main:575,650-656; project_values_preserved:404 | existing owner.txt omitted from owner_files, KEEP bytes rewritten | preservation PASS/unseen
+A2-G9  | .agentic/lib/agentic/installer.py:1539-1547; main:588-589 | real changed-file plan's gitignore.added_lines removed or emptied | upgrade PASS/unchecked (AWF-228)
 A2-G10 | main:585,588 | missing/FAILED installer result or absent bootstrap CLI output | upgrade PASS
 A2-G11 | main:595 | verify exit zero, missing/truncated/replacement-decoded/negative evidence | PASS
 A2-G12 | main:595 | validate exit zero, missing/unparseable/REJECTED evidence | PASS
 A2-G13 | main:607-618 | self-test report missing/empty/truncated/non-UTF-8, exit zero | PASS/UNREADABLE summary
 A2-G14 | main:618 | self-test FAILED with failures/errors, exit zero | PASS
 A2-G15 | main:609-618 | absent counts/log; zero run with FAIL log | PASS
-A2-G16 | main:590-591 | installed Python missing | ambient interpreter substituted, row PASS
+A2-G16 | main:581-595 | bootstrap_cli success but installed Python missing | ambient interpreter substituted, verify row PASS
 A2-G17 | main:635-639 | ACTIVE with empty checks, missing line/requests | PASS
 A2-G18 | main:635-639 | ACTIVE with FAIL blocker | PASS/blocker retained only
 A2-G19 | main:641 | capability dict containing a null entry | PASS
 A2-G20 | main:660 | clone fails with partial output; later verify succeeds | PASS
 A2-G21 | main:678 | exit 2 operational error naming notes-ac43.md | PASS
-A2-G22 | gate_outcome:134 | all required rows say PASS without evidence | aggregate PASS
 A2-G23 | Gate.record:427 | None evidence or truthy nonboolean ok | row PASS
 A2-G24 | Gate.record:427 | FAIL overwritten by later PASS for same row | PASS
 A2-G25 | main:657 | missing digest inventories both represented as {} | PASS
 A2-G26 | main:684-690 | report has no oracle_coverage inventory | absent
-A2-G27 | installed_active_status:518 | absent provider request log | accepted empty requests
+A2-G27 | installed_active_status:518-520 | missing requests.jsonl, or log containing null / {} | accepted [] / [None] / [{}]
+A2-G28 | main:608-618 | PASS self-test with foreign source_manifest_sha256 or stale template_version | self_test PASS; identity discarded
+
+Dropped IDs (designed behavior; no owner escalation):
+A2-G4: absent execution is created by documented additive migration (upgrade.py:1010-1059).
+A2-G5: absent execution.risk_tiers is created by the same documented additive migration.
+A2-G6: historical .gitignore replacement implements owner ruling D-1026-25, tested intentionally at test_ac42_e2e.py:247-262.
+A2-G7: historical .gitignore deduplication implements owner ruling D-1026-26, tested intentionally at test_ac42_e2e.py:264-279.
+A2-G22: gate_outcome aggregates supplied verdicts; test_ac42_e2e.py:78-82 does not test an evidence reader. No reachable evidence-bound failure shown there.
 
 Already-refused probes (ordinary passing assertions in the new module)
 Before/after config: absent, empty, syntactically truncated, non-UTF-8,
@@ -75,12 +78,12 @@ unparseable YAML, scalar/sequence/null root; missing template/jira; nonmapping
 template/jira/execution/risk_tiers; duplicate root/template/jira and YAML
 execution/tier keys. A None blob argument raises TypeError (refusal).
 After config with extra/dropped owner keys refuses; unchanged retained owner
-keys pass. Missing/empty/truncated/binary replacement of a known owner file
-refuses. New owner filenames are the separate G8 inventory gap.
+keys pass. Missing/empty/truncated/binary replacement of an inventoried owner
+file refuses. G8 instead rewrites an existing file omitted from owner_files.
 .gitignore absent after, empty, truncated, shrunk or owner-prefix rewritten
 outside a historical block refuses. Absent before permits exact template
 creation; arbitrary owner binary prefix is preserved byte-for-byte, not parsed.
-Historical block replacement/deduplication is G6/G7, not an append-only pass.
+Historical block replacement/deduplication is intentional, as recorded above.
 owner_blob missing path returns None; Git failure/timeout, unreadable content,
 truncation, malformed metadata and oversize refuse. Empty/non-UTF-8 raw blobs
 may be read successfully but config parsing refuses them.
@@ -96,40 +99,53 @@ objects; those use absent/empty/malformed corresponding evidence above.
 
 Probe boundaries
 These are unit fault injections into real oracle functions and main predicates;
-materialization, installer, provider and Git dependencies are mocked. They are
+materialization, install execution, provider and Git dependencies are mocked.
+G9 additionally calls the real operating_ignore_plan producer. These are
 not installed-runtime, release-provenance or end-to-end execution evidence.
 The baseline control permits every row except the intentional AWF-233 scenario.
 The test runner must verify expected-failure tracebacks identify AssertionError as the failure,
 so incidental setup/import errors cannot masquerade as discovered gaps.
-The fixture added_lines mutation specifically demonstrates non-consumption;
-no claim is made that materialize currently emits this additional field.
+G8 creates owner.txt before upgrade, omits it from the supplied inventory and
+records KEEP -> REWRITTEN bytes in the install fault; it is not a new-file probe.
+G9 uses real gitignore.added_lines from installer.py:1547, never a field invented
+on materialize(). Empty added_lines for a genuinely unchanged file is not a gap.
+G16 supplies --runtime-wheelhouse; a passing smoke control retains the documented
+in-process interpreter fallback and its execution_gate_eligible=false result.
+G28 uses the producer's template_version and source_manifest_sha256 fields
+(.agentic/scripts/self_test.py:292,326), independently compared to this run.
+Every remaining expectedFailure is also run once undecorated in external scratch;
+its receipt lists the test ID, intended assertion location, actual failure location
+and AssertionError. Setup errors, earlier control assertions and unexpected
+successes invalidate that evidence; they do not count as demonstrated gaps.
 
 Slice 2 plan (production changes require a new slice)
 1. Reject duplicate keys recursively before transformation, including the JSON
-   branch. Refuse missing required mapping evidence while retaining expressly
-   documented field migrations. Bind before/after owner inventory completeness.
-2. Resolve G6/G7 append-only conflict with the owner before modifying code or
-   existing tests. Do not silently relabel a replacement as prefix preservation.
+   branch. Preserve documented additive mapping migrations. Independently inventory
+   existing owner paths/bytes before upgrade and bind their complete after view;
+   supplied owner_files alone cannot prove preservation.
+2. Preserve D-1026-25/26 replacement/deduplication and all existing assertions.
+   Coordinate G9 with AWF-228: validate real producer added_lines evidence against
+   the documented before/after transformation, and test unchanged
+   files as legitimate empty deltas. Do not duplicate its production fix.
 3. Require structured successful install/integrity/config/self-test evidence,
-   real installed interpreter, successful clone, validated scan findings,
+   matching self-test template_version/source_manifest_sha256, installed interpreter
+   in bootstrap mode (retain smoke fallback), successful clone, validated scan findings,
    nonempty expected external inventory, complete capability/status/request
-   evidence, and noncontradictory ACTIVE observations.
+   evidence, and noncontradictory ACTIVE observations. Require nonempty recorded
+   provider endpoint strings; absent logs and null/object entries explicitly refuse.
 4. Reject absent evidence/nonboolean success and repeated row names. Emit
    oracle_coverage keyed by REQUIRED, with source check, scenario IDs, executed
-   probes, observed outcome, coverage state and reason for each unexercised
-   clause. Report missing evidence and coverage explicitly; do not count a
+   probes, observed outcome, evidence identities/digests, coverage state and reason
+   for each unexercised clause. Derive coverage from executed assertions, never
+   from PASS labels or counters supplied by a caller. Report missing evidence
+   and coverage explicitly; do not count a
    NOT_COVERED scenario as passing. Bind coverage to the report/source digest.
-   Add tests for removed row/coverage/log entries; remove expectedFailure only
+   Verify exact REQUIRED membership and source/scenario version before aggregation.
+   Add tests for removed row/coverage/log entries and stale/foreign identities;
+   remove expectedFailure only
    when the unchanged refusal assertion passes after the production fix.
-5. Coordinate G9 with AWF-228; do not implement its added_lines fix twice.
-   AWF-233 owns the missing read_only_external_resource_admission scenario.
+5. AWF-233 owns the missing read_only_external_resource_admission scenario.
    Existing aggregate rejection of its NOT_COVERED row already works; keep it.
 
-NEEDS_OWNER before slice 2, existing assertions preserved here:
-scripts/tests/test_ac42_e2e.py:78-82 accepts all PASS rows without evidence (G22).
-scripts/tests/test_ac42_e2e.py:247-269 explicitly accepts historical rewrite,
-CRLF replacement, EOF replacement and deduplication (G6/G7).
-scripts/tests/test_ac42_e2e.py:271-279 also expects historical replacement while
-preserving a later owner terminal. These expectations conflict with strict
-append-only refusal. Owner must select the policy and authorize exact test
-changes; no existing assertion/file was changed in this slice.
+NEEDS_OWNER: none. Both slice-1b escalations are withdrawn: D-1026-25/26 already
+govern historical blocks, and the aggregate-verdict control is correctly scoped.

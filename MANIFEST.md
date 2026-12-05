@@ -929,10 +929,10 @@ The machine manifest excludes itself and this human-readable file to avoid recur
 | `scripts/run_windows_unittests.py` | `d507dc0d2aa779715d5843b4d636d7496ffbfb9f71d095628332662f4de043da` |
 | `scripts/safe_materialize.py` | `a84f61708ae40b03d917320582e2e34c4b54f8b94e783504f0cf11850eddba4a` |
 | `scripts/self_test.py` | `b7f1385556fc00cc4ee2d0e78053825a94dd2cb0e193a42a62e5a06df5879496` |
-| `scripts/tests/ac42_gap_inventory.txt` | `6f5ecd9b17b6c805a30141c850d7dc02f9618251514ba9c669d3f3708f4c04e2` |
+| `scripts/tests/ac42_gap_inventory.txt` | `e703baad0ff1daadbd30db570e5476a6843a33b1e959506ebba1f5f736713d49` |
 | `scripts/tests/path_mutation_allowlist.json` | `382b9e33c108cc45fd043e214efbdbd88905e5e8a570391be7788dfb4eac88c4` |
 | `scripts/tests/test_ac42_e2e.py` | `040f5937b831ed1a297443fba40e2b6d7a1dce16a1cc9204a9d1ff09b9548d84` |
-| `scripts/tests/test_ac42_fail_closed_inventory.py` | `1531f794ac529d7be236382b23009d3b839c3fbe760c9457ed6389fee17520a4` |
+| `scripts/tests/test_ac42_fail_closed_inventory.py` | `f423bae4bfdbda7f0633fb2a016fc86fea685a38e8d659b10661b301a2c8eb4e` |
 | `scripts/tests/test_adoptable_source.py` | `3dbf4c3bab4a051d1c9bf3eed64f260d3fbd4918913504cbf42575bb60834178` |
 | `scripts/tests/test_autocrlf_scope.py` | `d2f82a1fc0e913bc36f7074fda2d43517e6eb81a37cf1cf53b2b471c767bfee3` |
 | `scripts/tests/test_awf195_publication_docs.py` | `2205023708e11a452fbd3e96be03c4f0fdcd95aadc6d9351498694f723f915b6` |
