@@ -45,7 +45,7 @@ The machine manifest excludes itself and this human-readable file to avoid recur
 | `.agentic/docs/30-REVIEW-TIERS-AND-CLOSEOUT.md` | `e24d6da7d3657d0320c6ab3fab1803c4fbb427bd7e6f600cb699f21ef8e39c60` |
 | `.agentic/docs/31-PUBLICATION-SAFETY.md` | `501389c7d706862d0501f8b00b465d153190f2a68e19508a23c425e90e94ca0d` |
 | `.agentic/docs/32-ACTIVATION-STATUS.md` | `53131b81043f21668ede6edcb8567e0289d63b6b55e5860c5f6a656f498d6a36` |
-| `.agentic/docs/32-RELEASE-PUBLISHING.md` | `5e2fd0e670a3a2ea99ab31598cc46ad1d8b53a340b881c5951d34ae12740c0ec` |
+| `.agentic/docs/32-RELEASE-PUBLISHING.md` | `be4f6fc32d7b65ee7855de6ad39f6eb2cadc438c0d6f9dba9980f1cc051454a6` |
 | `.agentic/docs/32-WINDOWS-DIAGNOSTICS.md` | `fe98eb7729184ad17697deee8fde4e996eb61d2de535e624aec767719b8d42d3` |
 | `.agentic/docs/33-PARALLEL-HEAVY-VALIDATION.md` | `1b2a8bf72aac20e78759b6a894d753149991352372bcb6ea3ab0f959fc973d42` |
 | `.agentic/docs/33-REVIEW-COMPLETION-BARRIER.md` | `eeb46dd15dbafdd209e9b4b745e617379f97d20ca0e2783d539849a345c14b16` |
@@ -970,6 +970,7 @@ The machine manifest excludes itself and this human-readable file to avoid recur
 | `scripts/tests/test_path_mutation_guard.py` | `a90160e3c2ad33f1b041fa8cb22496a76ce3137cb0695b0a6df0250f114335d5` |
 | `scripts/tests/test_pre_controller_registry.py` | `0599696190605486c8080b849cd5792d5d594e7894d8ce992fa66ea56cf5f4af` |
 | `scripts/tests/test_pre_push_gate_portable.py` | `26b165c8be6b9e8f403744d87935c6b3cd96755e8e59e9205009f3a58902b553` |
+| `scripts/tests/test_publication_full_range.py` | `264d135fc5242e5976839b70cfcac40a4c91d843f45dc53a8757edb56f8f9ace` |
 | `scripts/tests/test_publication_release_history.py` | `135abf25ed55db67370ac0734159b6635c8333cafcef4b26919a77dd69ccb79a` |
 | `scripts/tests/test_publish_catalog.py` | `8819957e524f852093bd483db2f92098e371b9ff0281bfefc764c8e3b06a1492` |
 | `scripts/tests/test_publish_release.py` | `53e65843e9c38a319d841a498d9541016ddb5fd16e2e7788154edc8d6bb0fc6c` |
@@ -992,5 +993,6 @@ The machine manifest excludes itself and this human-readable file to avoid recur
 | `scripts/upgrade_release.py` | `97cb3cc237328faa2b1c39fda7e82f7036d58f125fb516dfcc9c30ffb3af1cc8` |
 | `scripts/validate_archive.py` | `595e82a69ba16b3b9a60649f7b4ee7a6d467f119cec177925ba3e410c6281ed2` |
 | `scripts/validate_git_checkout.py` | `d8d9a2e85a611d16bfea7e5f67bc9666885a2b5c112aa6ea3ddad189b38c29bf` |
+| `scripts/validate_release_history.py` | `5cf07dcb9b36e2f823f47fa9b7ce4e5182b233eb69f67a1dedaa1f9e643e5b79` |
 | `tools/windows/Invoke-AC42.ps1` | `e3ff5069784a18400910674c430ab828c41cc0a0f14c18d297ea795464a5ba57` |
 | `tools/windows/pre-push-gate.ps1` | `57aa332dc71ba1921d5b293f1246b640dfedb43612f540f3832da6adfe584e47` |

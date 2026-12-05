@@ -1,6 +1,6 @@
 # Release publication
 
-Version 1.9.6. Owners publish the exact clean commit being tagged. Release publishing and `verify-release` run on Linux and Windows. On macOS both fail closed at materialization (no `O_TMPFILE`); publish from Linux or Windows.
+Version 1.9.6. Owners publish exact clean tagged commits. Publishing and `verify-release` run on Linux and Windows. On macOS both fail closed at materialization (no `O_TMPFILE`).
 
 ## Preconditions
 
@@ -27,6 +27,9 @@ git -c credential.helper= -c remote.origin.pushurl= -c remote.origin.pushurl=htt
 Recovery uses the resolved credential-free HTTPS origin, repeating empty `-c` resets for every safe local header key, excluding path-specific Authorization. Failures, timeouts and launch errors suppress subprocess output and header values.
 
 Validation checks a temporary detached Git worktree of that commit against raw tree bytes, removing it; self-tests inspect Git.
+
+
+Opt-in: `python -B scripts/validate_release_history.py --mode red`; repeat with `green`.
 
 ## Reproducible assets
 
