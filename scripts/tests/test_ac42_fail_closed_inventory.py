@@ -987,6 +987,184 @@ class SelfTestProducerTests(unittest.TestCase):
         self.assertIn("OK (skipped=1)", log)
 
 
+class SetupSkipInventoryTests(unittest.TestCase):
+    """Slice 5: real unittest fixture holders must never become subtests."""
+    def replay(self, fixture="setUpClass", exception=unittest.SkipTest, *, passing=True,
+               host_setup=False):
+        from types import ModuleType
+        entry = SelfTestProducerTests().entry()
+        skipped_module = ModuleType("ac42_setup_fixture")
+        passing_module = ModuleType("ac42_passing_fixture")
+        reason = "fixture unavailable"
+
+        def outcome(*args):
+            raise exception(reason)
+
+        def test_method(case):
+            case.assertTrue(True)
+
+        attrs = {"__module__": skipped_module.__name__, "test_one": test_method,
+                 "test_two": test_method}
+        if fixture == "class_cleanup":
+            attrs["setUpClass"] = classmethod(lambda cls: cls.addClassCleanup(outcome))
+        elif fixture == "module_cleanup":
+            skipped_module.setUpModule = lambda: unittest.addModuleCleanup(outcome)
+        elif fixture.endswith("Class"):
+            attrs[fixture] = classmethod(outcome)
+        else:
+            setattr(skipped_module, fixture, outcome)
+        if host_setup:
+            import test_host_process as host
+            reason = "Native synthetic process fixtures need the Windows .NET C# compiler"
+            def setup(cls):
+                missing = mock.MagicMock()
+                missing.__truediv__.return_value = missing
+                missing.is_file.return_value = False
+                shared = mock.Mock(name="fixture directory")
+                with mock.patch.object(host.os, "name", "nt"), \
+                        mock.patch.object(host, "Path", return_value=missing), \
+                        mock.patch.object(host.tempfile, "TemporaryDirectory", return_value=shared):
+                    host.HostProcessTests.setUpClass.__func__(cls)
+            attrs["setUpClass"] = classmethod(setup)
+        skipped_class = type("FixtureCases", (unittest.TestCase,), attrs)
+        passing_class = type("PassingCases", (unittest.TestCase,), {
+            "__module__": passing_module.__name__, "test_pass": test_method})
+        cases = [skipped_class("test_one"), skipped_class("test_two")]
+        if passing:
+            cases.append(passing_class("test_pass"))
+        inventory = [{"test": str(case), "class": case.__class__.__module__ + "." + case.__class__.__qualname__,
+                      "module": case.__class__.__module__} for case in cases]
+        with mock.patch.dict(sys.modules, {skipped_module.__name__: skipped_module,
+                                          passing_module.__name__: passing_module}):
+            result, log = entry.execute_test_suite(unittest.TestSuite(cases),
+                                                  entry.SelfTestProgress(stream=io.StringIO()))
+        tests = {"run": result.testsRun, "failures": len(result.failures), "errors": len(result.errors),
+                 "successful": result.wasSuccessful(),
+                 "skipped": [{"test": str(test), "reason": why} for test, why in result.skipped]}
+        tests.update(entry.ac42_execution_inventory(result))
+        binding = {"run_id": "this-run", "project_id": "this-project", "project_sha256": "a" * 64,
+                   "candidate": "b" * 40, "candidate_tree": "c" * 40}
+        created = datetime.now(timezone.utc)
+        raw = {"status": "PASS" if result.wasSuccessful() else "FAILED", "template_version": harness().VERSION,
+               "source_manifest_sha256": "d" * 64, "tests": tests, "test_log": log,
+               "run_id": binding["run_id"], "project_id": binding["project_id"],
+               "project_sha256": binding["project_sha256"], "candidate_head": binding["candidate"],
+               "candidate_tree": binding["candidate_tree"], "created_at": created.isoformat()}
+        return raw, binding, created.timestamp(), inventory, reason
+
+    def accepted(self, raw, binding, created):
+        return harness().self_test_ok(raw, "d" * 64, binding=binding,
+                                     started=created - 1, finished=created + 1)
+
+    def corrected_setup(self, fixture="setUpClass"):
+        raw, binding, created, inventory, reason = self.replay(fixture)
+        scope = "class" if fixture.endswith("Class") else "module"
+        identity = inventory[0][scope]
+        raw["tests"].update(subtest_skips=[], method_inventory=inventory, setup_skips=[{
+            "test": fixture + " (" + identity + ")", "reason": reason, "scope": scope,
+            "identity": identity, "method_count": 2,
+            "methods": [row["test"] for row in inventory[:2]]}])
+        self.assertTrue(self.accepted(raw, binding, created))
+        return raw, binding, created
+
+    def test_slice5_actual_host_class_setup_skip_and_pass_is_accepted(self):
+        raw, binding, created, inventory, reason = self.replay(host_setup=True)
+        self.assertEqual(1, raw["tests"]["run"])
+        self.assertTrue(raw["tests"]["successful"])
+        self.assertEqual(1, len(raw["tests"]["skipped"]))
+        self.assertEqual(1, len(raw["tests"]["executed"]))
+        self.assertTrue(self.accepted(raw, binding, created))
+        self.assertEqual([], raw["tests"]["subtest_skips"])
+        self.assertEqual(inventory, raw["tests"]["method_inventory"])
+        row = raw["tests"]["setup_skips"][0]
+        self.assertEqual(("class", inventory[0]["class"], reason, 2),
+                         (row["scope"], row["identity"], row["reason"], row["method_count"]))
+
+    def test_slice5_module_setup_skip_and_pass_is_accepted(self):
+        raw, binding, created, inventory, reason = self.replay("setUpModule")
+        self.assertEqual(1, raw["tests"]["run"])
+        self.assertTrue(self.accepted(raw, binding, created))
+        self.assertEqual([], raw["tests"]["subtest_skips"])
+        row = raw["tests"]["setup_skips"][0]
+        self.assertEqual(("module", inventory[0]["module"], reason, 2),
+                         (row["scope"], row["identity"], row["reason"], row["method_count"]))
+
+    def test_slice5_setup_skip_integrates_with_main_row(self):
+        for fixture in ("setUpClass", "setUpModule"):
+            with self.subTest(fixture=fixture):
+                raw, _binding, _created, _inventory, _reason = self.replay(fixture)
+                rows = RowRefusalTests()
+                rows.setUp()
+                report, _ = rows.main_report(self_report_fault=lambda report: report.update(
+                    tests=raw["tests"], test_log=raw["test_log"]))
+                self.assertNotIn("error", report)
+                self.assertEqual("PASS", report["rows"]["self_test"]["result"])
+
+    def test_slice5_skipped_only_and_zero_execution_still_refused(self):
+        for fixture in ("setUpClass", "setUpModule"):
+            with self.subTest(fixture=fixture):
+                raw, binding, created, _inventory, _reason = self.replay(fixture, passing=False)
+                self.assertEqual(0, raw["tests"]["run"])
+                self.assertFalse(self.accepted(raw, binding, created))
+
+    def test_slice5_inconsistent_setup_inventory_is_refused(self):
+        for fixture in ("setUpClass", "setUpModule"):
+            for fault in ("missing_category", "missing_inventory", "lost", "duplicate", "reason", "scope",
+                          "identity", "holder", "count", "unknown_count", "method", "overlap", "extra",
+                          "missing_discovered", "duplicate_discovered", "foreign_class", "foreign_module"):
+                with self.subTest(fixture=fixture, fault=fault):
+                    raw, binding, created = self.corrected_setup(fixture)
+                    tests = raw["tests"]
+                    row = tests["setup_skips"][0]
+                    if fault == "missing_category": tests.pop("setup_skips")
+                    elif fault == "missing_inventory": tests.pop("method_inventory")
+                    elif fault == "lost": tests["setup_skips"] = []
+                    elif fault == "duplicate": tests["setup_skips"].append(copy.deepcopy(row))
+                    elif fault == "reason": row["reason"] = "different"
+                    elif fault == "scope": row["scope"] = "teardown"
+                    elif fault == "identity": row["identity"] = "foreign"
+                    elif fault == "holder": row["test"] = "tearDownClass (foreign)"
+                    elif fault == "count": row["method_count"] = 1
+                    elif fault == "unknown_count": row["method_count"] = None
+                    elif fault == "method": row["methods"][0] = "foreign"
+                    elif fault == "overlap": row["methods"][0] = tests["executed"][0]
+                    elif fault == "extra": tests["executed"].append("foreign")
+                    elif fault == "missing_discovered": tests["method_inventory"].pop()
+                    elif fault == "duplicate_discovered": tests["method_inventory"].append(
+                        copy.deepcopy(tests["method_inventory"][0]))
+                    elif fault == "foreign_class": tests["method_inventory"][0]["class"] = "foreign"
+                    elif fault == "foreign_module": tests["method_inventory"][0]["module"] = "foreign"
+                    self.assertFalse(self.accepted(raw, binding, created))
+
+    def test_slice5_foreign_and_stale_report_identity_is_refused(self):
+        for field in ("run_id", "project_id", "project_sha256", "candidate_head", "candidate_tree", "created_at"):
+            with self.subTest(field=field):
+                raw, binding, created = self.corrected_setup()
+                raw[field] = "2000-01-01T00:00:00+00:00" if field == "created_at" else "foreign"
+                self.assertFalse(self.accepted(raw, binding, created))
+
+    def test_slice5_setup_errors_and_teardown_skips_or_errors_explicitly_refused(self):
+        for fixture in ("setUpClass", "setUpModule", "tearDownClass", "tearDownModule",
+                        "class_cleanup", "module_cleanup"):
+            for exception in (unittest.SkipTest, RuntimeError):
+                if fixture.startswith("setUp") and exception is unittest.SkipTest:
+                    continue
+                with self.subTest(fixture=fixture, exception=exception):
+                    raw, binding, created, _inventory, _reason = self.replay(fixture, exception)
+                    self.assertFalse(self.accepted(raw, binding, created))
+                    self.assertEqual([], raw["tests"]["subtest_skips"])
+                    self.assertEqual(1, len(raw["tests"].get("unsupported_results", [])))
+
+    def test_slice5_unknown_skip_holder_explicitly_refused(self):
+        entry = SelfTestProducerTests().entry()
+        result = entry.ProgressTestResult(unittest.runner._WritelnDecorator(io.StringIO()), False, 0,
+                                          entry.SelfTestProgress(stream=io.StringIO()))
+        result.addSkip(unittest.suite._ErrorHolder("unknown fixture (foreign)"), "unavailable")
+        inventory = entry.ac42_execution_inventory(result)
+        self.assertEqual([], inventory["subtest_skips"])
+        self.assertEqual(1, len(inventory.get("unsupported_results", [])))
+
+
 class InstalledStatusRefusalTests(unittest.TestCase):
     def setUp(self):
         self.h = harness()

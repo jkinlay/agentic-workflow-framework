@@ -216,3 +216,29 @@ RED against slice-3 production: two executed methods and three skipped subtests
 were refused; the method-only skip negative control remained refused.
 Zero executed, skipped-only, inconsistent inventories, stale/foreign identity
 and nonfinite input refusals remain. Existing assertions and main tests remain.
+
+Slice 5: risk tier 3, closure FULL for setup-level skip compatibility.
+The producer snapshots discovered method/class/module identities before unittest
+consumes the suite. setUpClass and setUpModule skips have a separate setup_skips
+category carrying fixture identity, reason, covered methods and their count.
+Known setup coverage is non-executed evidence: run still equals executed methods
+plus method skips. The consumer requires exact discovered-method coverage with
+no missing, foreign, duplicate or overlapping identities and an exact skip split.
+Unknown setup coverage is recorded with null methods/count and refused.
+Ordinary method/subtest inventories retain their shape when no fixture occurs.
+
+Survey: unittest uses _ErrorHolder for setUpClass/Module and tearDownClass/Module,
+including class/module cleanups. Setup errors, teardown/cleanup skips or errors,
+and unrecognized holders are explicitly retained as unsupported_results and
+refused. Only actual _SubTest instances with their running parent are subtests.
+The retained timeout exception path and all execution/identity refusals remain.
+Both Python unittest method-label forms are reconciled against class identity.
+
+RED on slice-4 production: the actual HostProcessTests.setUpClass compiler-missing
+path alongside a passing method and the module-setup equivalent were refused.
+The main-row replays also failed; after manifest regeneration the eight new tests
+had eleven intended assertion failures and no errors. Negative controls cover
+skipped-only/zero execution, malformed coverage, stale/foreign report identity,
+fixture errors, teardown/cleanup skips or errors and unknown holders. Independent
+valid-setup controls precede inventory mutations. Existing assertions are retained;
+these controls do not claim a complete installed suite or release qualification.

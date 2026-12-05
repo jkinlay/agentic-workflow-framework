@@ -280,9 +280,49 @@ def self_test_ok(value, pin, *, binding=None, started=None, finished=None):
                or any(not isinstance(row[key], str) or not row[key].strip() for key in fields)
                for row in rows):
             return False
+    # Teardown/cleanup skips, fixture errors and unknown holders cannot certify PASS.
+    if tests.get("unsupported_results", []) != []:
+        return False
+    setup_skips = tests.get("setup_skips", [])
+    if not isinstance(setup_skips, list):
+        return False
+    covered = []
+    if setup_skips or "method_inventory" in tests:
+        inventory = tests.get("method_inventory")
+        fields = {"test", "class", "module"}
+        if (not isinstance(inventory, list) or not inventory
+                or any(not isinstance(row, dict) or set(row) != fields
+                       or any(not isinstance(row[key], str) or not row[key].strip() for key in fields)
+                       or not row["class"].startswith(row["module"] + ".")
+                       or re.fullmatch(r"([^\s()]+) \(" + re.escape(row["class"])
+                                       + r"(?:\.\1)?\)", row["test"]) is None
+                       for row in inventory)
+                or len({row["test"] for row in inventory}) != len(inventory)):
+            return False
+        setup_fields = {"test", "reason", "scope", "identity", "methods", "method_count"}
+        for row in setup_skips:
+            if (not isinstance(row, dict) or set(row) != setup_fields
+                    or any(not isinstance(row[key], str) or not row[key].strip()
+                           for key in ("test", "reason", "scope", "identity"))
+                    or row["scope"] not in {"class", "module"}
+                    or type(row["method_count"]) is not int or row["method_count"] <= 0
+                    or not isinstance(row["methods"], list)
+                    or any(not isinstance(method, str) or not method.strip() for method in row["methods"])):
+                return False
+            fixture = "setUpClass" if row["scope"] == "class" else "setUpModule"
+            expected = [method["test"] for method in inventory if method[row["scope"]] == row["identity"]]
+            if (row["test"] != fixture + " (" + row["identity"] + ")"
+                    or row["methods"] != expected or row["method_count"] != len(expected)):
+                return False
+            covered.extend(expected)
+        method_ids = [row["test"] for row in method_skips]
+        accounted = executed + method_ids + covered
+        if (len(set(accounted)) != len(accounted)
+                or set(accounted) != {row["test"] for row in inventory}):
+            return False
     # The split must account for every skip exactly once, including its reason.
     classified = [{"test": row["test"], "reason": row["reason"]}
-                  for row in method_skips + subtest_skips]
+                  for row in method_skips + subtest_skips + setup_skips]
     if (len(classified) != len(skipped)
             or len({row["test"] for row in classified}) != len(classified)
             or {row["test"]: row["reason"] for row in classified}
