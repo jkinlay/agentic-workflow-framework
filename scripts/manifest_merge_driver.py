@@ -9,11 +9,16 @@ import re
 import shlex
 import subprocess
 import sys
+import time
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / ".agentic/lib"))
-from agentic.child_process import child_env  # noqa: E402
+from agentic import ValidationError  # noqa: E402
+from agentic.child_process import child_env, render_diagnostic  # noqa: E402
+from agentic.safeio import run_bounded  # noqa: E402
 
+
+GIT_OPERATION_SECONDS = 20
 
 MISSING = object()
 ROW = re.compile(r"^\| `(?P<path>.+)` \| `(?P<digest>[0-9a-f]{64})` \|$")
@@ -140,9 +145,21 @@ def driver_command():
     return command + " %O %A %B %P"
 
 
+def _run_git(arguments, *, timeout=GIT_OPERATION_SECONDS):
+    """Own Git and its descendants instead of relying on a caller's timeout."""
+    try:
+        completed = run_bounded(arguments, env=child_env(), timeout=timeout)
+    except (ValidationError, OSError, subprocess.SubprocessError) as exc:
+        print('AWF manifest Git failed: ' + render_diagnostic(str(exc)), file=sys.stderr)
+        return 1
+    print(completed.stdout.decode('utf-8', errors='replace'), end='')
+    print(completed.stderr.decode('utf-8', errors='replace'), end='', file=sys.stderr)
+    return completed.returncode
+
+
 def merge_ref(reference):
     """Rehearse a sync while registering the driver for this Git invocation."""
-    completed = subprocess.run(
+    return _run_git(
         [
             "git",
             *MERGE_IDENTITY_CONFIG,
@@ -156,15 +173,13 @@ def merge_ref(reference):
             "--",
             reference,
         ],
-        check=False,
-        env=child_env(),
     )
-    return completed.returncode
 
 
 def sync_ref(reference, push_branch):
     """Merge a base ref with the driver and push the resulting PR head."""
-    merged = subprocess.run(
+    started = time.monotonic()
+    merged = _run_git(
         [
             "git",
             *MERGE_IDENTITY_CONFIG,
@@ -178,17 +193,18 @@ def sync_ref(reference, push_branch):
             "--",
             reference,
         ],
-        check=False,
-        env=child_env(),
     )
-    if merged.returncode:
-        return merged.returncode
-    pushed = subprocess.run(
+    if merged:
+        return merged
+    remaining = GIT_OPERATION_SECONDS - (time.monotonic() - started)
+    if remaining <= 0:
+        print('AWF manifest Git failed: SUBPROCESS_TIMEOUT: operation deadline exhausted',
+              file=sys.stderr)
+        return 1
+    return _run_git(
         ["git", "push", "origin", "--", f"HEAD:refs/heads/{push_branch}"],
-        check=False,
-        env=child_env(),
+        timeout=remaining,
     )
-    return pushed.returncode
 
 
 def main(argv=None):

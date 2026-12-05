@@ -467,6 +467,15 @@ if os.name == "nt":
     kernel.AssignProcessToJobObject.restype = wintypes.BOOL
     kernel.TerminateJobObject.argtypes = [wintypes.HANDLE, wintypes.UINT]
     kernel.TerminateJobObject.restype = wintypes.BOOL
+    kernel.QueryInformationJobObject.argtypes = [
+        wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD, ctypes.c_void_p]
+    kernel.QueryInformationJobObject.restype = wintypes.BOOL
+    kernel.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    kernel.OpenProcess.restype = wintypes.HANDLE
+    kernel.IsProcessInJob.argtypes = [wintypes.HANDLE, wintypes.HANDLE, ctypes.POINTER(wintypes.BOOL)]
+    kernel.IsProcessInJob.restype = wintypes.BOOL
+    kernel.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+    kernel.WaitForSingleObject.restype = wintypes.DWORD
     kernel.CreateToolhelp32Snapshot.argtypes = [wintypes.DWORD, wintypes.DWORD]
     kernel.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
     kernel.Thread32First.argtypes = [wintypes.HANDLE, ctypes.c_void_p]
@@ -530,6 +539,22 @@ if os.name == "nt":
             ("peak_job_memory_used", ctypes.c_size_t),
         ]
 
+    class JobProcessIdList(ctypes.Structure):
+        _fields_ = [("assigned", wintypes.DWORD), ("count", wintypes.DWORD),
+                    ("identities", ctypes.c_size_t * 4096)]
+
+    class JobBasicAccountingInformation(ctypes.Structure):
+        _fields_ = [
+            ("total_user_time", ctypes.c_longlong),
+            ("total_kernel_time", ctypes.c_longlong),
+            ("period_user_time", ctypes.c_longlong),
+            ("period_kernel_time", ctypes.c_longlong),
+            ("page_fault_count", wintypes.DWORD),
+            ("total_processes", wintypes.DWORD),
+            ("active_processes", wintypes.DWORD),
+            ("terminated_processes", wintypes.DWORD),
+        ]
+
     class _WindowsJob:
         """Kill-on-close Job that owns every descendant of one runner launch."""
 
@@ -578,10 +603,50 @@ if os.name == "nt":
                 kernel.CloseHandle(snapshot)
 
         def terminate(self):
-            if self._handle and not kernel.TerminateJobObject(self._handle, 1):
-                error = ctypes.get_last_error()
-                if error not in {5, 6}:
-                    raise ctypes.WinError(error)
+            if not self._handle:
+                return
+            # Job accounting can reach zero before process handles are signaled.
+            # Hold handles to observed members, but terminate only by the owned
+            # Job handle, never by a PID. Failed observation cannot claim cleanup.
+            handles = []
+            try:
+                members = JobProcessIdList()
+                if not kernel.QueryInformationJobObject(
+                        self._handle, 3, ctypes.byref(members), ctypes.sizeof(members), None):
+                    raise ctypes.WinError(ctypes.get_last_error())
+                for identity in members.identities[:members.count]:
+                    handle = kernel.OpenProcess(0x00101000, False, identity)
+                    if not handle:
+                        if ctypes.get_last_error() == 87:  # Member already exited.
+                            continue
+                        raise ctypes.WinError(ctypes.get_last_error())
+                    handles.append(handle)
+                    member = wintypes.BOOL()
+                    if not kernel.IsProcessInJob(handle, self._handle, ctypes.byref(member)):
+                        raise ctypes.WinError(ctypes.get_last_error())
+                    if not member.value:
+                        kernel.CloseHandle(handles.pop())
+                if not kernel.TerminateJobObject(self._handle, 1):
+                    raise ctypes.WinError(ctypes.get_last_error())
+                deadline = time.monotonic() + 2
+                for handle in handles:
+                    remaining = max(0, int((deadline - time.monotonic()) * 1000))
+                    if kernel.WaitForSingleObject(handle, remaining) != 0:
+                        raise ValidationError('SUBPROCESS_TREE_CLEANUP: owned member did not exit')
+                while True:
+                    accounting = JobBasicAccountingInformation()
+                    if not kernel.QueryInformationJobObject(
+                            self._handle, 1, ctypes.byref(accounting),
+                            ctypes.sizeof(accounting), None):
+                        raise ctypes.WinError(ctypes.get_last_error())
+                    if accounting.active_processes == 0:
+                        return
+                    if time.monotonic() >= deadline:
+                        raise ValidationError('SUBPROCESS_TREE_CLEANUP: owned job did not drain')
+                    time.sleep(0.01)
+            finally:
+                for handle in handles:
+                    kernel.CloseHandle(handle)
 
         def close(self):
             if self._handle:
