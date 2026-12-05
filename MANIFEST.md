@@ -665,7 +665,7 @@ The machine manifest excludes itself and this human-readable file to avoid recur
 | `.agentic/tests/test_reporting_chain_index.py` | `5180c8df26417e21f3590dac845bcd43fdeba610a08e8066aed4806947087e18` |
 | `.agentic/tests/test_reporting_delivery.py` | `cf7693457680c06d18b66a88f376a52dc6c5da4c8ea9c1d8a99922c59c706c94` |
 | `.agentic/tests/test_reporting_e10_regressions.py` | `1c5d1636542b7cad8583fcbd63f4dd0302fa8620505d39b39797c5062658354e` |
-| `.agentic/tests/test_reporting_e11_regressions.py` | `242694c639ac1fecf449964bb3eb7a00d3c9b51c69e6121496d49ebc098a2c16` |
+| `.agentic/tests/test_reporting_e11_regressions.py` | `bf1fa52d5add9ce8fc513d537af244059df3179c3b48ade1da5608b2e98164ff` |
 | `.agentic/tests/test_reporting_e12_regressions.py` | `0eb7db777a375c2ec356c697821bf4490788d99c34793e1f1274324f86d1e7ce` |
 | `.agentic/tests/test_reporting_e13_regressions.py` | `574ce5a56764417e3694fdfb8dc4f913c97ed3d2d7ff3246b8d9d66ef5975838` |
 | `.agentic/tests/test_reporting_e15_regressions.py` | `bf9635f8f6f3ee0852d26156954b2bb77025bca33c0cb17a8bcfd25c8fc6cb07` |
@@ -677,7 +677,7 @@ The machine manifest excludes itself and this human-readable file to avoid recur
 | `.agentic/tests/test_reporting_e5_regressions.py` | `86dfe4e00d3c37b3067e23a69394b4f789425cdd82c61639e2e1ef749304eb8c` |
 | `.agentic/tests/test_reporting_e6_regressions.py` | `722554fa356bc0aaaaeb3decd7a551f97cad4eb9140a66743fe013ec4785dc9a` |
 | `.agentic/tests/test_reporting_e7_regressions.py` | `81e08a51d74dc275ff6dbb543b34f31755ad7c71a78e0a25942faa7273f14c16` |
-| `.agentic/tests/test_reporting_e8_regressions.py` | `f6ed5c8c7908c31d6bab5422a388c4c2af119cfbc0549d958809d119acb27c3c` |
+| `.agentic/tests/test_reporting_e8_regressions.py` | `3a981e9cf77c169a94649c44a31f53ea7f570614d82740832393f667364824db` |
 | `.agentic/tests/test_reporting_e9_regressions.py` | `3dac46024a366c071abb8de29b072f276ea98ab49761b130a1f9a784dc2ac090` |
 | `.agentic/tests/test_reporting_fixtures.py` | `b2b2683ef7172a2885b9978d419d5a19baccecfb6d33804664163b5ee74b6558` |
 | `.agentic/tests/test_reporting_owner_admission.py` | `81a1aa76c570226a3375a2b3c65ece02768aa7e7635679ac2eb96a83f39951bd` |

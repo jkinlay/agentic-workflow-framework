@@ -11,10 +11,10 @@ from urllib.error import HTTPError
 from urllib.parse import parse_qs, unquote, urlsplit
 
 import agentic.reporting.bounded as bounded
-import agentic.reporting.runtime as runtime
 import test_reporting_e3_regressions as e3
 import test_reporting_e6_regressions as e6
 import test_reporting_e7_regressions as e7
+from test_reporting_e8_regressions import bounded_stage
 from test_reporting_fixtures import graph_message, slack_message
 
 
@@ -136,21 +136,11 @@ class E11Tests(unittest.TestCase):
         case.network.prove_overlap = True
         for second in (2, 3):
             e6.ControllerTests.restart(case)
-            # The documented bound covers delivery, cancellation and joins,
-            # excluding storage and host work. Time the bounded stage itself
-            # and check the product's own non-quiescence record.
-            stage_seconds = []
-            original_drain = runtime.drain
-            def timed_drain(*args, **kwargs):
-                started = time.monotonic()
-                try:
-                    return original_drain(*args, **kwargs)
-                finally:
-                    stage_seconds.append(time.monotonic() - started)
-            with patch.object(runtime, 'drain', side_effect=timed_drain):
-                run('2026-11-11T10:00:0%dZ' % second)
-            self.assertTrue(stage_seconds)
-            self.assertLess(max(stage_seconds), bounded.DESTINATION_SECONDS + bounded.HTTP_TIMEOUT_SECONDS)
+            # Anchor delivery, cancellation and joins at the first budget,
+            # through the last drain, as in E8; exclude work outside the budget.
+            stage = bounded_stage(lambda: run('2026-11-11T10:00:0%dZ' % second))
+            self.assertIsNotNone(stage)
+            self.assertLess(stage, bounded.DESTINATION_SECONDS + bounded.HTTP_TIMEOUT_SECONDS)
             with contextlib.closing(sqlite3.connect(case.helper.path)) as connection:
                 count = connection.execute(
                     "SELECT COUNT(*) FROM controller_meta WHERE key LIKE 'reporting-worker-timeout:%'").fetchone()[0]

@@ -15,7 +15,35 @@ import test_reporting_e6_regressions as e6
 from test_reporting_e5_regressions import legacy_intent
 from agentic import ValidationError
 from agentic.canonical import timestamp
+import agentic.reporting.bounded as bounded
 from agentic.reporting.delivery import DeliveryOutbox
+import agentic.reporting.runtime as runtime
+
+
+def bounded_stage(turn):
+    """Run one controller turn and time its documented 45-second stage.
+
+    The stage is anchored when the turn creates its DeliveryBudget, whose own
+    deadlines are DESTINATION_SECONDS and then HTTP_TIMEOUT_SECONDS later. It
+    covers candidate checks, delivery, cancellation and joins up to the last
+    drain. Storage and host work outside the budget are excluded, as documented.
+    """
+    created, ended = [], []
+    original_init, original_drain = bounded.DeliveryBudget.__init__, runtime.drain
+
+    def init(budget, *args, **kwargs):
+        original_init(budget, *args, **kwargs)
+        created.append(time.monotonic())
+
+    def drain(*args, **kwargs):
+        try:
+            return original_drain(*args, **kwargs)
+        finally:
+            ended.append(time.monotonic())
+
+    with patch.object(bounded.DeliveryBudget, '__init__', init), patch.object(runtime, 'drain', drain):
+        turn()
+    return (max(ended) - min(created)) if created and ended else None
 
 
 class E8ControllerTests(unittest.TestCase):
@@ -75,9 +103,7 @@ class E8ControllerTests(unittest.TestCase):
         self.helper.listed = []
         self.network.before_call = None
         slow = True
-        started = time.monotonic()
-        self.cycle('2026-11-10T10:00:01Z')
-        elapsed = time.monotonic() - started
+        stage = bounded_stage(lambda: self.cycle('2026-11-10T10:00:01Z'))
         alive = [t for t in threading.enumerate() if t.name.startswith('awf-report-')]
         states = deepcopy(self.status()['deliveries'])
         posts = deepcopy(self.network.posts)
@@ -87,7 +113,13 @@ class E8ControllerTests(unittest.TestCase):
         late_states = self.status()['deliveries'] != states
         for thread in alive:
             thread.join(60)
-        self.assertLess(elapsed, 45)
+        # Time the documented budget stage rather than the whole turn, and check
+        # the product's own non-quiescence record.
+        self.assertIsNotNone(stage)
+        self.assertLess(stage, bounded.DESTINATION_SECONDS + bounded.HTTP_TIMEOUT_SECONDS)
+        with self.helper.store.connection() as db:
+            self.assertEqual([], db.execute(
+                "SELECT key FROM controller_meta WHERE key LIKE 'reporting-worker-timeout:%'").fetchall())
         self.assertTrue(observations)
         self.assertEqual(alive, [])
         self.assertFalse(late_posts)
