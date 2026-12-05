@@ -23,6 +23,7 @@ import uuid
 from . import ValidationError
 from .canonical import fingerprint, timestamp
 from .child_process import child_env, isolated_git_env
+from .git_runtime import require_git_version, unsupported_merge_option
 from .safeio import (
     SnapshotChangedError, SnapshotSizeError, Tree, run_bounded, snapshot_file,
 )
@@ -1220,9 +1221,17 @@ class _Git:
             input_bytes=None):
         if self._identity_ready:
             self._verify_repository_identity()
+        executable = "git"
+        if args[0] == "merge-tree":
+            from .providers.github_status import host_executable
+            executable = host_executable("git", self.root)
+            require_git_version(lambda: run_bounded(
+                [executable, "--version"], timeout=60,
+                stdout_limit=_GIT_OUTPUT_LIMIT, stderr_limit=_GIT_OUTPUT_LIMIT,
+                env=child_env(isolated_git_env(extra=environment))), executable=executable)
         try:
             completed = run_bounded(
-                ["git", "--no-replace-objects", "--literal-pathspecs",
+                [executable, "--no-replace-objects", "--literal-pathspecs",
                  "-c", "core.useReplaceRefs=false",
                  "-c", "core.quotepath=false", "-c", "i18n.commitEncoding=UTF-8",
                  "-c", "i18n.logOutputEncoding=UTF-8",
@@ -1638,6 +1647,8 @@ def _origin_main_merge(git, details, origin_main_oid, generated_paths,
             parents[0], parents[1], binary=True, allow_failure=True,
             environment=environment,
         )
+        if reproduced.returncode != 0 and unsupported_merge_option(reproduced):
+            return False, "MERGE_TREE_UNSUPPORTED: upgrade trusted Git to 2.40.0 or later; reviewed-tree equality is unverified"
         if reproduced.returncode not in {0, 1}:
             return False, "MERGE_TREE_COMMAND: merge reproduction returned an invalid status"
         tree, conflict_paths = _decode_merge_tree_output(
