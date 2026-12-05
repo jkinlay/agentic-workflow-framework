@@ -894,7 +894,7 @@ The machine manifest excludes itself and this human-readable file to avoid recur
 | `global/awf/tests/test_awf.py` | `33e6bf8f630701c2db7bd8010a026ff5c51c220aa68d06cf991cc9714a9f7077` |
 | `global/awf/tests/test_discovery_codeowners.py` | `eb849f135069dfd00a1b8a7d20001c00b2cf99a43114922793ad8c1adeb24262` |
 | `requirements.txt` | `42f89dd8f1c14da4d2cf3ef52ac3513592bc0b21efa709eead6cf138ba4bd92d` |
-| `scripts/ac42_e2e.py` | `625b0ba9769d82de2300d593041e0afc3a757de022954d51389800c201cf0710` |
+| `scripts/ac42_e2e.py` | `ab86bc74fdbe783cbf914d71b2ad8a918c0bf2611cd305ee1ebaf66102acd15f` |
 | `scripts/bootstrap_project.py` | `e8b2d1cc344aec373d1a13fe1888e10bdf98194172be5c12259fcd3aa54ab8e2` |
 | `scripts/build_release.py` | `a3e2265cfc66506305fca098c8148db0e9297e458fa9f05602d2b76da5fa6ce6` |
 | `scripts/build_skill_distribution.py` | `4deacc432d525694fcd2f1c17956c6053b9b15e5665af292702477a127439a46` |
@@ -929,10 +929,10 @@ The machine manifest excludes itself and this human-readable file to avoid recur
 | `scripts/run_windows_unittests.py` | `d507dc0d2aa779715d5843b4d636d7496ffbfb9f71d095628332662f4de043da` |
 | `scripts/safe_materialize.py` | `a84f61708ae40b03d917320582e2e34c4b54f8b94e783504f0cf11850eddba4a` |
 | `scripts/self_test.py` | `b7f1385556fc00cc4ee2d0e78053825a94dd2cb0e193a42a62e5a06df5879496` |
-| `scripts/tests/ac42_gap_inventory.txt` | `e703baad0ff1daadbd30db570e5476a6843a33b1e959506ebba1f5f736713d49` |
+| `scripts/tests/ac42_gap_inventory.txt` | `9b93810fbb5626ff28be61cd81c4febdda380b33d949e6047260d989ee079cbb` |
 | `scripts/tests/path_mutation_allowlist.json` | `382b9e33c108cc45fd043e214efbdbd88905e5e8a570391be7788dfb4eac88c4` |
 | `scripts/tests/test_ac42_e2e.py` | `040f5937b831ed1a297443fba40e2b6d7a1dce16a1cc9204a9d1ff09b9548d84` |
-| `scripts/tests/test_ac42_fail_closed_inventory.py` | `f423bae4bfdbda7f0633fb2a016fc86fea685a38e8d659b10661b301a2c8eb4e` |
+| `scripts/tests/test_ac42_fail_closed_inventory.py` | `5eee056d282cb7e72e00d397826377262996d58e094229140459840c6f18a2af` |
 | `scripts/tests/test_adoptable_source.py` | `3dbf4c3bab4a051d1c9bf3eed64f260d3fbd4918913504cbf42575bb60834178` |
 | `scripts/tests/test_autocrlf_scope.py` | `d2f82a1fc0e913bc36f7074fda2d43517e6eb81a37cf1cf53b2b471c767bfee3` |
 | `scripts/tests/test_awf195_publication_docs.py` | `2205023708e11a452fbd3e96be03c4f0fdcd95aadc6d9351498694f723f915b6` |

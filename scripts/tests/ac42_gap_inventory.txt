@@ -1,6 +1,7 @@
-AWF-222 slice 1c - risk tier 3, closure FULL for inventory/tests only
+AWF-222 slice 2 - risk tier 3, closure FULL for fail-closed oracle fixes
 Comparison: 819990fea643100543433f48bd1323a137196ddf (not the older handoff base).
-No production fix. Refusal assertions remain expectedFailure until slice 2.
+The source map/results below retain the slice-1c baseline. Slice-2 dispositions
+and additional controls follow the implementation contract at the end.
 
 Source map (all locations are scripts/ac42_e2e.py on the comparison head)
 Check / producer                     | Predicate / location | Missing-evidence behavior
@@ -118,7 +119,10 @@ its receipt lists the test ID, intended assertion location, actual failure locat
 and AssertionError. Setup errors, earlier control assertions and unexpected
 successes invalidate that evidence; they do not count as demonstrated gaps.
 
-Slice 2 plan (production changes require a new slice)
+Slice 2 implementation contract (authorized production slice)
+Positive control: obtain actual installer and installed verification/configuration
+CLI outputs in disposable scratch. Bind fresh self-test capture, ACTIVE status and
+provider request evidence to project, candidate and run; keep all refusal assertions.
 1. Reject duplicate keys recursively before transformation, including the JSON
    branch. Preserve documented additive mapping migrations. Independently inventory
    existing owner paths/bytes before upgrade and bind their complete after view;
@@ -149,3 +153,40 @@ Slice 2 plan (production changes require a new slice)
 
 NEEDS_OWNER: none. Both slice-1b escalations are withdrawn: D-1026-25/26 already
 govern historical blocks, and the aggregate-verdict control is correctly scoped.
+
+Slice-2 disposition
+CLOSED: A2-G1, G2, G3, G8, G9, G10, G11, G12, G13, G14, G15, G16,
+G17, G18, G19, G20, G21, G23, G24, G25, G26, G27, G28. All 38 retained
+refusal tests are undecorated. STILL_OPEN retained gap IDs: none.
+Withdrawn G4/G5/G6/G7/G22 stay withdrawn; documented migration and aggregation
+behaviors are preserved. AWF-233 remains NOT_COVERED and refuses the whole gate.
+
+Strict UTF-8/JSON/YAML parsing rejects ambiguity recursively. Verification binds
+the source manifest; configuration binds the independently recomputed policy hash.
+Self-test capture uses an exclusive fresh sidecar, source identity, command/run
+context and unchanged candidate. Status binds accepted head and repository plus
+complete check/capability rows. Request logs carry identities, ordered sequence
+numbers and a terminal count/digest, so missing or malformed records refuse.
+
+Owner inventory comes from actual files and receipt immutable membership, never
+the supplied owner_files list or a broad managed-prefix exclusion. Untracked
+owner files use raw before/after bytes; committed files use blobs to retain the
+documented autocrlf behavior. The additive SQLite ledger migration validates its
+published schema while an independent SQL projection compares every old table,
+column, row identity and row, including internal sequence state; deleted records,
+reordered audit identities, current-schema rewrites and fabricated attribution
+refuse. Only the published legacy-to-current migration is admitted. Inventory
+digests cover both views. Real scan findings bind base/head/mapping and the
+sensitive literal digest, without assuming a fixed merged-detector index.
+
+AWF-228 coordination: this oracle asserts real gitignore.added_lines: the full
+template for a changed file and [] for an unchanged file, plus before/proposed
+digests. It makes no change to that producer. D-1026-25/26 remain in force.
+
+oracle_coverage discovers source assertion sites from the AST and records only
+executed evaluate calls. It binds assertion/source/scenario/report/evidence
+digests and candidate/project/run identities. Missing rows, probes, request
+entries and stale/foreign identities have refusal controls. The first faithful
+baseline replay ran 58 original tests: 20 passed and 38 failed at refusal
+assertions, with no setup errors or skips. Final validation is reported by the
+writer; these unit fixtures do not claim release or installed-runtime qualification.

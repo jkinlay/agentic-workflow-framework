@@ -1,4 +1,4 @@
-"""AWF-222 slice 1c: refusal contracts, deliberately red until slice 2.
+"""AWF-222 slice 2: fail-closed refusal contracts and bound positive controls.
 
 See ac42_gap_inventory.txt for the base-bound inventory and fix boundaries.
 The orchestration probes execute main's real row predicates, with local fixture,
@@ -10,9 +10,11 @@ from __future__ import annotations
 
 from contextlib import ExitStack, redirect_stderr, redirect_stdout
 import copy
+from functools import lru_cache
 import importlib.util
 import io
 import json
+import sqlite3
 from pathlib import Path
 import subprocess
 import sys
@@ -20,6 +22,7 @@ import tempfile
 import unittest
 from unittest import mock
 import uuid
+import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
 CONFIG = ".agentic/PROJECT_CONFIG.yaml"
@@ -35,6 +38,39 @@ def harness():
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+@lru_cache(maxsize=1)
+def producer_evidence():
+    """Obtain real successful install and CLI outputs in inherited-ACL scratch.
+
+    These are orchestration fixtures, not a claimed installed-runtime gate run.
+    The smoke interpreter invokes the installed workflow exactly as main does.
+    """
+    h = harness()
+    from upgrade_fixtures import materialize
+    from agentic.installer import install
+    scratch = Path(tempfile.gettempdir()) / ("ac42-producers-" + uuid.uuid4().hex)
+    scratch.mkdir()
+    project = scratch / "project"
+    materialize("1.9.2", project)
+    (project / ".gitignore").write_bytes(b"owner/\n")
+    before = (project / CONFIG).read_bytes()
+    receipt_before = (project / INSTALLED).read_bytes()
+    ledger_before = (project / ".agentic-state/routing/ledger.sqlite").read_bytes()
+    pin = h.digest((ROOT / "MANIFEST.json").read_bytes())
+    result = install(ROOT, project, pin, mode="upgrade", configure=True, discover=False)
+    outputs = {}
+    for command in ("verify-installation", "validate-config"):
+        step = h.run([sys.executable, "-B", project / ".agentic/scripts/workflow.py",
+                      "--root", project, command], project, full_output=True)
+        if step["exit_code"] != 0:
+            raise AssertionError((command, step))
+        outputs[command] = step["stdout"]
+    return {"install": result, "outputs": outputs, "before": before,
+            "after": (project / CONFIG).read_bytes(), "receipt_before": receipt_before,
+            "receipt_after": (project / INSTALLED).read_bytes(), "ledger_before": ledger_before,
+            "ledger_after": (project / ".agentic-state/routing/ledger.sqlite").read_bytes()}
 
 
 class ConfigRefusalTests(unittest.TestCase):
@@ -141,13 +177,11 @@ class ConfigRefusalTests(unittest.TestCase):
         after[".gitignore"] = before[".gitignore"] + self.ignore
         self.assertTrue(self.decision(before, after))
 
-    @unittest.expectedFailure
     def test_g1_nested_owner_duplicate_keys_must_be_refused(self):
         # A2-G1: top-level uniqueness leaves nested owner ambiguity accepted.
         self.assertIsNone(self.h.expected_project_config(BEFORE.replace(
             b"retained: KEEP", b"retained: OLD, retained: KEEP")))
 
-    @unittest.expectedFailure
     def test_g2_json_execution_duplicate_keys_must_be_refused(self):
         # A2-G2: the JSON migration bypasses composed execution uniqueness.
         raw = json.dumps({"template": {"expected_workflow_version": "1.9.2"},
@@ -156,7 +190,6 @@ class ConfigRefusalTests(unittest.TestCase):
         raw = raw.replace(b'"risk_tiers":', b'"risk_tiers": {}, "risk_tiers":')
         self.assertIsNone(self.h.expected_project_config(raw))
 
-    @unittest.expectedFailure
     def test_g3_json_tier_duplicate_keys_must_be_refused(self):
         # A2-G3: JSON duplicate tier values are silently collapsed.
         raw = (b'{"template":{"expected_workflow_version":"1.9.2"},'
@@ -171,19 +204,36 @@ class RowRefusalTests(unittest.TestCase):
     def main_report(self, *, step_name=None, code=0, output="", self_report="valid",
                     observed=None, requests=None, install_result=None, clone_code=0,
                     timeout=False, external_missing=False, owner_rewrite=False,
-                    bootstrap=False, clone_timeout=False, git_failure=None, snapshot=None):
+                    bootstrap=False, clone_timeout=False, git_failure=None, snapshot=None,
+                    self_binding_fault=None, status_binding_fault=None, untracked_owner=False):
         # Retain scratch under the caller's system TEMP; inherit permissions.
         scratch = Path(tempfile.gettempdir()) / ("ac42-inventory-" + uuid.uuid4().hex)
         scratch.mkdir()
         project = scratch / "work/project"
-        after = BEFORE.replace(b"1.9.2", self.h.VERSION.encode(), 1)
+        self.last_project = project
+        producer = producer_evidence()
+        github = yaml.safe_load(producer["before"])["github"]
+        after = producer["after"]
         ignore = (ROOT / ".agentic/templates/operating.gitignore").read_bytes()
-        owner_before = {CONFIG: BEFORE, ".gitignore": b"owner/\n", "owner.txt": b"KEEP\n"}
+        attributes = (ROOT / ".agentic/templates/installed.gitattributes").read_bytes()
+        owner_before = {CONFIG: producer["before"], ".gitignore": b"owner/\n", "owner.txt": b"KEEP\n",
+                        ".gitattributes": attributes, INSTALLED: producer["receipt_before"]}
         owner_after = {CONFIG: after, ".gitignore": b"owner/\n" + ignore, "owner.txt": b"KEEP\n"}
+        owner_after[".gitattributes"] = attributes
+        owner_after[INSTALLED] = producer["receipt_after"]
         head = "a" * 40
-        status = {"project_state": "ACTIVE", "line": "ACTIVE recorded fixture",
-                  "checks": [{"name": "receipt", "state": "PASS"}],
-                  "capabilities": {"local": {"state": "PASS"}}}
+        from agentic.activation import check, build_capability_matrix
+        checks = [check(code, stage, "PASS", "recorded fixture", "repeat observation") for code, stage in (
+            ("INSTALLATION_INTEGRITY", "installation"), ("PROJECT_CONFIGURATION", "configuration"),
+            ("OPERATING_SNAPSHOT", "operating"), ("HOST_PREFLIGHT", "host"), ("RELEASE_TRUST", "release_trust"),
+            ("ADOPTION_MERGE", "adoption"), ("ACCEPTED_CHECKOUT", "checkout"))]
+        status = {"version": self.h.VERSION, "project_state": "ACTIVE", "line": "ACTIVE recorded fixture",
+                  "checks": checks, "integrity_valid": True, "configuration": {"status": "ACCEPTED"},
+                  "adoption": "MERGED_VERIFIED", "accepted_checkout": "VERIFIED", "accepted_head_sha": head,
+                  "release_trust": {"manifest_sha256": self.h.digest((ROOT / "MANIFEST.json").read_bytes())},
+                  "repository": github["repository"], "repository_id": github["repository_id"],
+                  "default_branch": github["base_branch"],
+                  "capabilities": build_capability_matrix("ACTIVE", checks)}
         if observed is not None:
             status.update(observed)
         calls = []
@@ -193,11 +243,12 @@ class RowRefusalTests(unittest.TestCase):
                 path = destination / name
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_bytes(raw)
+            (destination / ".agentic/workflow.yaml").write_bytes((ROOT / ".agentic/workflow.yaml").read_bytes())
             return {"owner_files": [name for name in owner_before
                                     if not (owner_rewrite and name == "owner.txt")]}
 
         def load(path):
-            return {"github": {"repository": "fixture/project", "repository_id": 7, "base_branch": "main"}}
+            return yaml.safe_load(Path(path).read_bytes())
 
         def run(command, cwd, **kwargs):
             command = [str(part) for part in command]
@@ -209,15 +260,32 @@ class RowRefusalTests(unittest.TestCase):
                 name = "self_test"
                 sidecar = Path(command[command.index("--report") + 1])
                 if self_report != "missing":
-                    raw = {"status": "PASS", "tests": {"run": 1, "failures": 0, "errors": 0}, "test_log": "Ran 1 test\nOK"}
+                    raw = {"status": "PASS", "template_version": self.h.VERSION,
+                           "source_manifest_sha256": self.h.digest((ROOT / "MANIFEST.json").read_bytes()),
+                           "tests": {"run": 1, "failures": 0, "errors": 0}, "test_log": "Ran 1 test\nOK"}
                     raw = raw if self_report == "valid" else self_report
                     sidecar.write_bytes(raw if isinstance(raw, bytes) else json.dumps(raw).encode())
             selected = name == step_name
             if selected and timeout:
                 raise subprocess.TimeoutExpired(command, 1800, output=b"partial output")
-            stdout = output if selected else ("notes-ac43.md" if name == "publication-scan" else "{}")
-            return {"command": command, "exit_code": code if selected else (1 if name == "publication-scan" else 0),
-                    "stdout_tail": stdout, "stderr_tail": "partial output" if selected else ""}
+            baseline = producer["outputs"].get(name, json.dumps(producer["install"]) if name == "upgrade" else "{}")
+            if name == "publication-scan":
+                mapping = Path(command[command.index("--mapping") + 1])
+                baseline = json.dumps({"schema_version": 3, "base_sha": head, "head_sha": "e" * 40,
+                    "mapping_sha256": self.h.digest(json.dumps(json.loads(mapping.read_bytes()), sort_keys=True,
+                        separators=(",", ":")).encode()), "commits_scanned": ["d" * 40, "e" * 40],
+                    "status": "BLOCKED", "unscanned_count": 0, "unscanned": [], "findings": [{
+                    "path": "notes-ac43.md", "source": "patch", "classification": "BLOCKING",
+                    "commit": "d" * 40, "change": "added", "line": 1, "detector_id": "declared.literal.1",
+                    "redacted_excerpt": "sha256:" + self.h.digest(self.h.SENSITIVE_PLACEHOLDER.encode())}]})
+            stdout = output if selected else baseline
+            step = {"command": command, "exit_code": code if selected else (2 if name == "publication-scan" else 0),
+                    "stdout": stdout, "stdout_tail": stdout, "stderr_tail": "partial output" if selected else ""}
+            if "AWF_AC42_RUN_BINDING" in kwargs.get("extra", {}):
+                step["capture_binding"] = json.loads(kwargs["extra"]["AWF_AC42_RUN_BINDING"])
+                if self_binding_fault:
+                    step["capture_binding"][self_binding_fault] = "foreign"
+            return step
 
         import upgrade_fixtures
         import agentic.canonical
@@ -225,18 +293,43 @@ class RowRefusalTests(unittest.TestCase):
         import agentic.handoff
 
         def install(*args, **kwargs):
+            for name, raw in owner_after.items():
+                (project / name).write_bytes(raw)
             if owner_rewrite:
                 path = project / "owner.txt"
                 original = path.read_bytes()
                 path.write_bytes(b"REWRITTEN\n")
                 owner_after["owner.txt"] = path.read_bytes()
                 self.owner_mutation = (original, path.read_bytes())
-            return {} if install_result is None else install_result
+            return copy.deepcopy(producer["install"]) if install_result is None else install_result
 
+        current_head, commits = "b" * 40, 0
         def git(repo, *arguments):
+            nonlocal current_head, commits
             if arguments[0] == git_failure:
                 raise RuntimeError("fixture Git failure with partial output")
-            return head
+            if arguments[0] == "commit":
+                commits += 1
+                current_head = {1: "b", 2: "c", 3: "d", 4: "e"}[commits] * 40
+            elif arguments[0] == "merge":
+                current_head = head
+            elif arguments[0] == "checkout" and arguments[-1] == "main":
+                current_head = "b" * 40
+            return "true" if arguments[0] == "config" else current_head
+
+        def active_status(python, workflow, root, release, pin, fixture, work):
+            binding = fixture.get("_ac42_binding", {})
+            entries = [{"endpoint": endpoint, "binding": copy.deepcopy(binding)}
+                       for endpoint in ("fixture-request", "graphql")] if requests is None else requests
+            capture_binding = copy.deepcopy(binding)
+            if status_binding_fault:
+                capture_binding[status_binding_fault] = "foreign"
+            return status, {"command": [str(python), "-B", str(workflow), "--root", str(root), "status"],
+                            "exit_code": 0, "capture": {"binding": capture_binding,
+                                "status_sha256": self.h.digest(json.dumps(status, sort_keys=True, ensure_ascii=True,
+                                    separators=(",", ":")).encode()),
+                                "requests_sha256": self.h.digest(json.dumps(entries, sort_keys=True, ensure_ascii=True,
+                                    separators=(",", ":")).encode())}}, entries
 
         with ExitStack() as stack:
             patches = (
@@ -248,10 +341,12 @@ class RowRefusalTests(unittest.TestCase):
                     "awf": {"project_state": {"value": status["project_state"]}}, "repository": {"head": {"value": head}}}),
                 mock.patch.object(self.h, "git", side_effect=git),
                 mock.patch.object(self.h, "run", run),
-                mock.patch.object(self.h, "owner_blob", side_effect=lambda repo, commit, name: (owner_before if commit == head and commit != "HEAD" else owner_after).get(name)),
-                mock.patch.object(self.h, "provider_fixture", return_value={}),
+                mock.patch.object(self.h, "owner_blob", side_effect=lambda repo, commit, name: None if (
+                    untracked_owner and name == "owner.txt") else (
+                        owner_before if commit == "b" * 40 else owner_after).get(name)),
+                mock.patch.object(self.h, "provider_fixture", return_value={"api": {"fixture-request": {}}, "graphql": {}}),
                 mock.patch.object(self.h.shutil, "copytree"),
-                mock.patch.object(self.h, "installed_active_status", return_value=(status, {"command": ["fixture"], "exit_code": 0}, ["fixture-request"] if requests is None else requests)),
+                mock.patch.object(self.h, "installed_active_status", side_effect=active_status),
                 mock.patch.object(self.h, "clone_with_autocrlf", return_value={"exit_code": clone_code, "stderr_tail": "partial output"},
                                   side_effect=subprocess.TimeoutExpired("clone", 1800, output=b"partial") if clone_timeout else None),
                 mock.patch.object(Path, "unlink"),
@@ -323,7 +418,6 @@ class RowRefusalTests(unittest.TestCase):
                 report, _ = self.main_report(observed={"capabilities": matrix})
                 self.refused(report, "capability_matrix")
 
-    @unittest.expectedFailure
     def test_g8_existing_owner_file_rewrite_outside_declared_inventory_must_be_refused(self):
         # A2-G8: existing bytes are lost, not merely a new file being added.
         report, _ = self.main_report(owner_rewrite=True)
@@ -342,106 +436,88 @@ class RowRefusalTests(unittest.TestCase):
         self.assertEqual("MERGED", gitignore["status"])
         self.assertEqual(required.decode("utf-8").splitlines(), gitignore["added_lines"])
         self.assertTrue(gitignore["added_lines"])
-        return gitignore
+        return dict(producer_evidence()["install"]["gitignore"], **gitignore)
 
-    @unittest.expectedFailure
     def test_g9_real_producer_added_lines_absent_must_be_refused(self):
         # A2-G9 / AWF-228: remove evidence from the real install report shape.
         gitignore = self.ignore_producer()
         gitignore.pop("added_lines")
-        report, _ = self.main_report(install_result={"status": "UPGRADED", "installed": True,
-                                                   "gitignore": gitignore})
+        report, _ = self.main_report(install_result=dict(producer_evidence()["install"], gitignore=gitignore))
         self.assertNotIn("error", report)
         self.refused(report, "upgrade")
 
-    @unittest.expectedFailure
     def test_g9_real_producer_added_lines_empty_for_changed_file_must_be_refused(self):
         gitignore = self.ignore_producer()
         gitignore["added_lines"] = []
-        report, _ = self.main_report(install_result={"status": "UPGRADED", "installed": True,
-                                                   "gitignore": gitignore})
+        report, _ = self.main_report(install_result=dict(producer_evidence()["install"], gitignore=gitignore))
         self.assertNotIn("error", report)
         self.refused(report, "upgrade")
 
-    @unittest.expectedFailure
     def test_g10_failed_install_result_must_be_refused(self):
         # A2-G10: in-process upgrade unconditionally records ok=True.
         report, _ = self.main_report(install_result={"status": "FAILED", "installed": False})
         self.refused(report, "upgrade")
 
-    @unittest.expectedFailure
     def test_g10_missing_install_result_must_be_refused(self):
         # A2-G10: absent status and installed fields are accepted too.
         report, _ = self.main_report(install_result={})
         self.refused(report, "upgrade")
 
-    @unittest.expectedFailure
     def test_g10_bootstrap_missing_success_evidence_must_be_refused(self):
         # A2-G10: the CLI path also accepts absent output on exit zero.
         report, _ = self.main_report(bootstrap=True, step_name="upgrade", output="")
         self.refused(report, "upgrade")
 
-    @unittest.expectedFailure
     def test_g11_verify_missing_output_must_be_refused(self):
         # A2-G11: exit zero alone proves no integrity result.
         report, _ = self.main_report(step_name="verify-installation", output="")
         self.refused(report, "verify_installation")
 
-    @unittest.expectedFailure
     def test_g11_verify_negative_output_must_be_refused(self):
         # A2-G11: contradictory structured output is ignored.
         report, _ = self.main_report(step_name="verify-installation", output='{"integrity_valid":false}')
         self.refused(report, "verify_installation")
 
-    @unittest.expectedFailure
     def test_g11_verify_unparseable_output_must_be_refused(self):
         # A2-G11: truncated and replacement-decoded evidence is unchecked.
         report, _ = self.main_report(step_name="verify-installation", output="{partial\ufffd")
         self.refused(report, "verify_installation")
 
-    @unittest.expectedFailure
     def test_g12_validate_unparseable_output_must_be_refused(self):
         # A2-G12: no accepted configuration evidence is parsed.
         report, _ = self.main_report(step_name="validate-config", output="{partial")
         self.refused(report, "validate_config")
 
-    @unittest.expectedFailure
     def test_g12_validate_negative_output_must_be_refused(self):
         # A2-G12: rejected validation output still produces PASS.
         report, _ = self.main_report(step_name="validate-config", output='{"status":"REJECTED"}')
         self.refused(report, "validate_config")
 
-    @unittest.expectedFailure
     def test_g12_validate_missing_output_must_be_refused(self):
         # A2-G12: no result bytes are required when the exit is zero.
         report, _ = self.main_report(step_name="validate-config", output="")
         self.refused(report, "validate_config")
 
-    @unittest.expectedFailure
     def test_g13_missing_self_test_report_must_be_refused(self):
         # A2-G13: the UNREADABLE summary does not affect row success.
         report, _ = self.main_report(self_report="missing")
         self.refused(report, "self_test")
 
-    @unittest.expectedFailure
     def test_g13_truncated_self_test_report_must_be_refused(self):
         # A2-G13: partial report with a zero exit is still PASS.
         report, _ = self.main_report(self_report=b'{"status":')
         self.refused(report, "self_test")
 
-    @unittest.expectedFailure
     def test_g13_non_utf8_self_test_report_must_be_refused(self):
         # A2-G13: UnicodeDecodeError is caught as ValueError, then ignored.
         report, _ = self.main_report(self_report=b"\xff")
         self.refused(report, "self_test")
 
-    @unittest.expectedFailure
     def test_g13_empty_self_test_report_must_be_refused(self):
         # A2-G13: empty report bytes become an ignored UNREADABLE summary.
         report, _ = self.main_report(self_report=b"")
         self.refused(report, "self_test")
 
-    @unittest.expectedFailure
     def test_g28_foreign_self_test_manifest_must_be_refused(self):
         # A2-G28: producer's source identity differs from this run's pin.
         foreign = {"status": "PASS", "template_version": self.h.VERSION,
@@ -452,7 +528,6 @@ class RowRefusalTests(unittest.TestCase):
         self.assertNotIn("error", report)
         self.refused(report, "self_test")
 
-    @unittest.expectedFailure
     def test_g28_stale_self_test_version_must_be_refused(self):
         # A2-G28: use real producer identity fields, not invented binding keys.
         stale = {"status": "PASS", "template_version": "1.9.1",
@@ -464,31 +539,29 @@ class RowRefusalTests(unittest.TestCase):
         self.assertNotIn("error", report)
         self.refused(report, "self_test")
 
-    @unittest.expectedFailure
     def test_g14_failed_self_test_summary_must_be_refused(self):
         # A2-G14: report status/failures/errors are diagnostic only.
         report, _ = self.main_report(self_report={"status": "FAILED", "tests": {"run": 1, "failures": 1, "errors": 1}})
         self.refused(report, "self_test")
 
-    @unittest.expectedFailure
     def test_g15_missing_self_test_counts_and_log_must_be_refused(self):
         # A2-G15: absent run/count/log fields do not prevent PASS.
         report, _ = self.main_report(self_report={"status": "PASS"})
         self.refused(report, "self_test")
 
-    @unittest.expectedFailure
     def test_g15_zero_self_test_count_and_failure_log_must_be_refused(self):
         # A2-G15: zero executed tests and a contradictory log still pass.
         report, _ = self.main_report(self_report={"status": "PASS", "tests": {"run": 0, "failures": 0, "errors": 0},
                                                   "test_log": "FAIL: retained failure"})
         self.refused(report, "self_test")
 
-    @unittest.expectedFailure
     def test_g16_missing_installed_interpreter_must_be_refused(self):
         # A2-G16: bootstrap must refuse absence of its promised installed runtime.
         report, calls = self.main_report(bootstrap=True)
         self.assertEqual("bootstrap_cli", report["mode"])
-        self.assertTrue(any("verify-installation" in call and call[0] == sys.executable for call in calls))
+        installed_python = self.last_project / ".agentic/.venv" / (
+            "Scripts/python.exe" if sys.platform == "win32" else "bin/python")
+        self.assertFalse(installed_python.is_file())
         self.refused(report, "verify_installation")
 
     def test_in_process_smoke_retains_documented_interpreter_fallback(self):
@@ -498,37 +571,31 @@ class RowRefusalTests(unittest.TestCase):
         self.assertTrue(any("verify-installation" in call and call[0] == sys.executable for call in calls))
         self.assertEqual("PASS", report["rows"]["verify_installation"]["result"])
 
-    @unittest.expectedFailure
     def test_g17_active_missing_line_and_checks_must_be_refused(self):
         # A2-G17: ACTIVE with no supporting checks or status line passes.
         report, _ = self.main_report(observed={"checks": [], "line": None}, requests=[])
         self.refused(report, "active_single_status_run")
 
-    @unittest.expectedFailure
     def test_g18_active_contradictory_blocker_must_be_refused(self):
         # A2-G18: blockers are collected but ignored by the row predicate.
         report, _ = self.main_report(observed={"checks": [{"name": "receipt", "state": "FAIL"}]})
         self.refused(report, "active_single_status_run")
 
-    @unittest.expectedFailure
     def test_g19_incomplete_capability_matrix_must_be_refused(self):
         # A2-G19: any nonempty dict, including a null row, is accepted.
         report, _ = self.main_report(observed={"capabilities": {"missing": None}})
         self.refused(report, "capability_matrix")
 
-    @unittest.expectedFailure
     def test_g20_clone_failure_with_partial_output_must_be_refused(self):
         # A2-G20: clone exit is discarded before the later verify result.
         report, _ = self.main_report(clone_code=2)
         self.refused(report, "autocrlf_fresh_clone")
 
-    @unittest.expectedFailure
     def test_g21_history_operational_error_naming_file_must_be_refused(self):
         # A2-G21: nonzero plus filename is not a scan finding.
         report, _ = self.main_report(step_name="publication-scan", code=2, output="cannot read notes-ac43.md")
         self.refused(report, "history_sensitive_value_blocked")
 
-    @unittest.expectedFailure
     def test_g23_gate_record_missing_evidence_must_be_refused(self):
         # A2-G23: a truthy ok can create PASS with absent evidence.
         gate = self.h.Gate()
@@ -536,7 +603,6 @@ class RowRefusalTests(unittest.TestCase):
             gate.record("fixture", True, None)
         self.assertNotEqual("PASS", gate.rows["fixture"]["result"])
 
-    @unittest.expectedFailure
     def test_g23_truthy_nonboolean_ok_must_be_refused(self):
         # A2-G23: a string meaning false is treated as successful evidence.
         gate = self.h.Gate()
@@ -544,7 +610,6 @@ class RowRefusalTests(unittest.TestCase):
             gate.record("fixture", "false", {"observed": False})
         self.assertNotEqual("PASS", gate.rows["fixture"]["result"])
 
-    @unittest.expectedFailure
     def test_g24_duplicate_row_must_not_erase_failure(self):
         # A2-G24: second record silently overwrites an earlier refusal.
         gate = self.h.Gate()
@@ -553,13 +618,11 @@ class RowRefusalTests(unittest.TestCase):
             gate.record("fixture", True, {"observed": True})
         self.assertNotEqual("PASS", gate.rows["fixture"]["result"])
 
-    @unittest.expectedFailure
     def test_g25_empty_external_inventory_must_be_refused(self):
         # A2-G25: equality of empty inventories proves no file was checked.
         report, _ = self.main_report(external_missing=True)
         self.refused(report, "external_data_unchanged")
 
-    @unittest.expectedFailure
     def test_g26_oracle_must_report_own_coverage(self):
         # A2-G26: rows exist, but no explicit coverage inventory is emitted.
         report, _ = self.main_report()
@@ -571,10 +634,160 @@ class RowRefusalTests(unittest.TestCase):
         self.assertIn("error", report)
         self.refused(report, "self_test")
 
+    def test_self_test_and_status_capture_refuse_foreign_run_project_and_candidate(self):
+        for key in ("run_id", "project_id", "project_sha256", "candidate", "source_manifest_sha256"):
+            with self.subTest(kind="self_test", key=key):
+                report, _ = self.main_report(self_binding_fault=key)
+                self.refused(report, "self_test")
+            with self.subTest(kind="status", key=key):
+                report, _ = self.main_report(status_binding_fault=key)
+                self.refused(report, "active_single_status_run")
+
+    def test_status_refuses_each_missing_check_or_foreign_candidate(self):
+        for code in ("INSTALLATION_INTEGRITY", "PROJECT_CONFIGURATION", "OPERATING_SNAPSHOT", "HOST_PREFLIGHT",
+                     "RELEASE_TRUST", "ADOPTION_MERGE", "ACCEPTED_CHECKOUT"):
+            baseline, _ = self.main_report()
+            checks = baseline["rows"]["active_single_status_run"]["evidence"]["checks"]
+            with self.subTest(code=code):
+                report, _ = self.main_report(observed={"checks": [row for row in checks if row["code"] != code]})
+                self.refused(report, "active_single_status_run")
+        report, _ = self.main_report(observed={"accepted_head_sha": "b" * 40})
+        self.refused(report, "active_single_status_run")
+        report, _ = self.main_report(observed={"release_trust": {"manifest_sha256": "0" * 64}})
+        self.refused(report, "active_single_status_run")
+
+    def test_coverage_rejects_removed_rows_probes_logs_and_foreign_identities(self):
+        baseline, _ = self.main_report()
+        self.assertTrue(self.h.validate_oracle_coverage(baseline["oracle_coverage"], baseline))
+        for kind in ("row", "coverage", "probe", "requests", "source", "scenario", "binding"):
+            report = copy.deepcopy(baseline)
+            coverage = report["oracle_coverage"]
+            name = "active_single_status_run"
+            if kind == "row":
+                report["rows"].pop(name)
+            elif kind == "coverage":
+                coverage.pop(name)
+            elif kind == "probe":
+                coverage[name]["executed_probes"].clear()
+            elif kind == "requests":
+                report["rows"][name]["evidence"]["provider_requests"].pop()
+            elif kind == "source":
+                coverage[name]["source_sha256"] = "0" * 64
+            elif kind == "scenario":
+                coverage[name]["scenario_version"] = "0" * 64
+            else:
+                coverage[name]["executed_probes"][0]["binding"]["candidate"] = "foreign"
+            report["oracle_coverage_sha256"] = self.h.object_digest(coverage)
+            with self.subTest(kind=kind):
+                self.assertFalse(self.h.validate_oracle_coverage(coverage, report))
+
+    def test_untracked_owner_bytes_preserved_and_rewrite_refused(self):
+        report, _ = self.main_report(untracked_owner=True)
+        self.assertNotIn("error", report)
+        self.assertEqual("PASS", report["rows"]["project_values_preserved"]["result"])
+        report, _ = self.main_report(untracked_owner=True, owner_rewrite=True)
+        self.assertNotIn("error", report)
+        self.refused(report, "project_values_preserved")
+
+    def test_structured_cli_outputs_refuse_duplicate_keys_and_wrong_types(self):
+        for command, row in (("verify-installation", "verify_installation"), ("validate-config", "validate_config")):
+            valid = producer_evidence()["outputs"][command]
+            report, _ = self.main_report(step_name=command, output=valid)
+            self.assertEqual("PASS", report["rows"][row]["result"])
+            key = '"integrity_valid": true' if command == "verify-installation" else '"status": "ACCEPTED"'
+            duplicate = valid.replace(key, key + ", " + key, 1)
+            for raw in (duplicate, "{}", "[]", "null", "false", '"string"', "0", "{partial\ufffd"):
+                with self.subTest(command=command, raw=raw):
+                    report, _ = self.main_report(step_name=command, output=raw)
+                    self.refused(report, row)
+
+
+class StrictEvidenceTests(unittest.TestCase):
+    def test_ledger_migration_refuses_rowid_rewrites_and_unapproved_current_schema_rewrites(self):
+        h = harness()
+        evidence = producer_evidence()
+        name = ".agentic-state/routing/ledger.sqlite"
+        before, after = evidence["ledger_before"], evidence["ledger_after"]
+        connection = sqlite3.connect(":memory:")
+        try:
+            connection.deserialize(after)
+            self.assertGreater(connection.execute("SELECT COUNT(*) FROM model_runs").fetchone()[0], 0)
+            connection.execute("UPDATE model_runs SET rowid=rowid+1000")
+            connection.commit()
+            rewritten = connection.serialize()
+            self.assertFalse(h.routing_data_preserved(name, before, rewritten))
+            self.assertFalse(h.routing_data_preserved(name, after, rewritten))
+        finally:
+            connection.close()
+
+    def test_additive_ledger_migration_retains_every_prior_row_and_refuses_data_loss(self):
+        h = harness()
+        evidence = producer_evidence()
+        name = ".agentic-state/routing/ledger.sqlite"
+        before, after = evidence["ledger_before"], evidence["ledger_after"]
+        self.assertNotEqual(before, after)
+        self.assertTrue(h.routing_data_preserved(name, before, after))
+        connection = sqlite3.connect(":memory:")
+        try:
+            connection.deserialize(after)
+            self.assertGreater(connection.execute("SELECT COUNT(*) FROM model_runs").fetchone()[0], 0)
+            connection.execute("DELETE FROM model_runs")
+            connection.commit()
+            self.assertFalse(h.routing_data_preserved(name, before, connection.serialize()))
+        finally:
+            connection.close()
+        for raw in (None, b"", b"partial", b"\xff"):
+            with self.subTest(raw=raw):
+                self.assertFalse(h.routing_data_preserved(name, before, raw))
+    def test_owner_inventory_includes_unreceipted_files_inside_agentic(self):
+        h = harness()
+        root = Path(tempfile.gettempdir()) / ("ac42-owner-inventory-" + uuid.uuid4().hex)
+        (root / ".agentic").mkdir(parents=True)
+        (root / INSTALLED).write_text(json.dumps({"immutable_files": {".agentic/managed.py": "a" * 64}}), encoding="utf-8")
+        (root / ".agentic/managed.py").write_bytes(b"managed")
+        (root / ".agentic/owner.txt").write_bytes(b"KEEP")
+        inventory = h.owner_inventory(root)
+        self.assertEqual(b"KEEP", inventory[".agentic/owner.txt"])
+        self.assertNotIn(".agentic/managed.py", inventory)
+    def test_json_rejects_empty_truncated_non_utf8_duplicate_nonfinite_and_wrong_type(self):
+        h = harness()
+        for raw in (None, "", "{", b"\xff", '{"nested":{"key":1,"key":2}}', '{"key":NaN}', "{partial\ufffd"):
+            with self.subTest(raw=raw), self.assertRaises((TypeError, ValueError)):
+                h.strict_json(raw)
+        for raw in ("[]", "null", "false", '"string"', "0", "{}"):
+            with self.subTest(raw=raw):
+                self.assertIsNone(h.step_object({"stdout": raw}))
+
+    def test_gitignore_unchanged_empty_delta_is_valid_but_changed_empty_delta_refuses(self):
+        h = harness()
+        from agentic.installer import operating_ignore_plan
+        required = (ROOT / ".agentic/templates/operating.gitignore").read_bytes()
+        for before in (None, b"owner/\n", required, b"owner/\n" + required):
+            _, report = operating_ignore_plan(before, required)
+            report.update(path=".gitignore", project_owned=True)
+            with self.subTest(before=before):
+                self.assertTrue(h.gitignore_evidence({"gitignore": report}, before))
+                if before != h.expected_gitignore(before):
+                    report["added_lines"] = []
+                    self.assertFalse(h.gitignore_evidence({"gitignore": report}, before))
+
 
 class InstalledStatusRefusalTests(unittest.TestCase):
     def setUp(self):
         self.h = harness()
+
+    def fixture(self):
+        return {"api": {"fixture": {}}, "graphql": {}, "_ac42_binding": {
+            "run_id": "fixture-run", "project_id": "fixture-project", "candidate": "a" * 40,
+            "source_manifest_sha256": "a" * 64}}
+
+    def complete_log(self):
+        binding = self.fixture()["_ac42_binding"]
+        rows = [{"endpoint": endpoint, "binding": binding, "sequence": index}
+                for index, endpoint in enumerate(("fixture", "graphql"))]
+        trailer = {"complete": True, "binding": binding, "count": len(rows),
+                   "sha256": self.h.object_digest(rows)}
+        return rows, trailer
 
     def invoke(self, code=0, stdout='{"project_state":"ACTIVE"}', timeout=False, request_log=None):
         work = Path(tempfile.gettempdir()) / ("ac42-status-" + uuid.uuid4().hex)
@@ -585,13 +798,34 @@ class InstalledStatusRefusalTests(unittest.TestCase):
             if timeout:
                 raise subprocess.TimeoutExpired("fixture", 1800, output=b"partial")
             if request_log is not None:
-                Path(kwargs["extra"]["AWF_AC42_PROVIDER_REQUEST_LOG"]).write_text(
-                    request_log, encoding="utf-8", newline="\n")
+                path = Path(kwargs["extra"]["AWF_AC42_PROVIDER_REQUEST_LOG"])
+                if isinstance(request_log, bytes):
+                    path.write_bytes(request_log)
+                else:
+                    path.write_text(request_log, encoding="utf-8", newline="\n")
             return step
 
         with mock.patch.object(self.h, "run", side_effect=run):
             return self.h.installed_active_status(Path(sys.executable), Path("workflow.py"),
-                                                  work, work, "a" * 64, {}, work)
+                                                  work, work, "a" * 64, self.fixture(), work)
+
+    def test_complete_request_log_control_and_removed_foreign_malformed_entries(self):
+        rows, trailer = self.complete_log()
+        encode = lambda entries: "".join(json.dumps(entry) + "\n" for entry in entries)
+        observed, step, requests = self.invoke(request_log=encode(rows + [trailer]))
+        self.assertEqual("ACTIVE", observed["project_state"])
+        self.assertEqual(rows, requests)
+        self.assertEqual(self.fixture()["_ac42_binding"], step["capture"]["binding"])
+        foreign = copy.deepcopy(rows)
+        foreign[0]["binding"]["run_id"] = "foreign"
+        for raw in (b"\xff", "", "\n", "{", encode(rows), encode(rows[1:] + [trailer]),
+                    encode(rows + [trailer, trailer]), encode(foreign + [trailer]),
+                    encode([None] + rows[1:] + [trailer]), encode([{}] + rows[1:] + [trailer])):
+            with self.subTest(raw=raw), self.assertRaises(RuntimeError):
+                self.invoke(request_log=raw)
+        with self.assertRaises(RuntimeError):
+            self.invoke(stdout='{"project_state":"FAILED","project_state":"ACTIVE"}',
+                        request_log=encode(rows + [trailer]))
 
     def test_failed_timed_out_empty_truncated_non_utf8_status_refused(self):
         for kwargs, error in (({"code": 2}, RuntimeError), ({"timeout": True}, subprocess.TimeoutExpired),
@@ -600,19 +834,16 @@ class InstalledStatusRefusalTests(unittest.TestCase):
             with self.subTest(kwargs=kwargs), self.assertRaises(error):
                 self.invoke(**kwargs)
 
-    @unittest.expectedFailure
     def test_g27_missing_provider_request_log_must_be_refused(self):
         # A2-G27: a missing requests.jsonl is silently replaced with [].
         with self.assertRaises(RuntimeError):
             self.invoke()
 
-    @unittest.expectedFailure
     def test_g27_null_provider_request_must_be_refused(self):
         # Real log reader accepts null as a request without a provider identity.
         with self.assertRaises(RuntimeError):
             self.invoke(request_log="null\n")
 
-    @unittest.expectedFailure
     def test_g27_empty_object_provider_request_must_be_refused(self):
         with self.assertRaises(RuntimeError):
             self.invoke(request_log="{}\n")
