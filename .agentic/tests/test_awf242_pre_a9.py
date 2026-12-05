@@ -57,6 +57,7 @@ class ProductionPreA9Tests(unittest.TestCase):
         return launches
 
     def loop(self, driver):
+        pre_a6.ProductionPreA6Tests.pin_review_ci(self, driver)
         config = dict(driver.c, key='101:7', config_hash='f'*64,
             max_amendment_cycles=3, max_ci_wait_ticks=2, max_agent_runs=1)
         store = LoopStore(driver.state)

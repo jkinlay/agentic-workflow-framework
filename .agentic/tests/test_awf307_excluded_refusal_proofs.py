@@ -606,7 +606,7 @@ class LifecycleRefusalTests(ProviderPolicyFixture):
     def test_review_round_transition_refuses_shared_with_distinct_control(self):
         from test_review_tiers_195_overcap import Tier3OvercapGateTests, ROUND
         from test_review_policy import bind_review_admission, bind_production_posting_fixture
-        from agentic.lifecycle import review_round_transition
+        from test_authorization_awf98 import review_round_transition
         fixture = Tier3OvercapGateTests("runTest")
         fixture.setUpClass()
         fixture.setUp()

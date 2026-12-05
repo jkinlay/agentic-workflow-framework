@@ -11,7 +11,7 @@ from agentic.canonical import fingerprint
 from agentic.review_policy import cap_disposition_plan, cap_status
 from agentic.review_tiers import review_decision, round_cap, validate_round
 from agentic.intake_assignment import assign_intake, assign_inventory
-from agentic.lifecycle import review_round_transition
+from test_authorization_awf98 import review_round_transition
 
 
 class AssignmentRecordCaps(unittest.TestCase):

@@ -19,7 +19,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import source_only  # noqa: E402,F401
 
 from agentic import VERSION
-from agentic.canonical import now_text, sha256
+from agentic.canonical import now_text, sha256, timestamp
+from agentic.ci_review import admit
+from test_authorization_awf98 import fixture_ci_context
 from agentic.providers.github_review_host import HostDriver
 from agentic.review_qualification import host_binding_sha256
 from agentic.safeio import run_bounded
@@ -196,6 +198,10 @@ class Launcher {
         governance = json.loads((ROOT / '.agentic/examples/PROJECT_CONFIG.yaml').read_text(encoding='utf-8'))
         governance['github'].update(repository='fixture/project', repository_id=12,
                                      expected_actor_id=7001)
+        governance['validation']['required_ci_checks'][0].update(
+            name='test', app_id=1, workflow_path='.github/workflows/ci.yml',
+            workflow_blob_sha=self.command('-C', str(self.worker), 'hash-object',
+                                           '.github/workflows/ci.yml').strip())
         (self.worker / '.agentic').mkdir()
         (self.worker / '.agentic/PROJECT_CONFIG.yaml').write_text(
             json.dumps(governance), encoding='utf-8', newline='\n')
@@ -218,6 +224,11 @@ class Launcher {
             self.command('-C', str(checkout), 'symbolic-ref', 'refs/remotes/origin/HEAD',
                          'refs/remotes/origin/main')
         self.head = self.command('-C', str(self.worker), 'rev-parse', 'HEAD').strip()
+        ci_tree = self.command('-C', str(self.worker), 'rev-parse', 'HEAD^{tree}').strip()
+        ci_merge = self.command('-C', str(self.worker), 'commit-tree', ci_tree,
+            '-p', accepted, '-p', self.head, '-m', 'Synthetic CI merge').strip()
+        self.command('-C', str(self.critic), 'fetch', '--no-tags', str(self.worker), ci_merge)
+        self.command('--git-dir', str(self.remote), 'fetch', '--no-tags', str(self.worker), ci_merge)
         # This is production-shaped retained controller evidence.  The real CLI
         # must discover and register it through HostDriver; the test never
         # injects a verifier or a provenance result.
@@ -245,6 +256,8 @@ class Launcher {
         shutil.copytree(ROOT / '.agentic/review-loop', self.runtime / '.agentic/review-loop')
         (self.runtime / '.agentic/scripts').mkdir()
         shutil.copyfile(ROOT / '.agentic/scripts/review_loop.py', self.runtime / '.agentic/scripts/review_loop.py')
+        (self.runtime / '.agentic/PROJECT_CONFIG.yaml').write_text(
+            json.dumps(governance), encoding='utf-8', newline='\n')
         manifest = {'format': 'awf-manifest-1', 'template_version': VERSION,
             'files': {p.relative_to(self.runtime).as_posix(): sha256(p.read_bytes()) for p in sorted(self.runtime.rglob('*')) if p.is_file()}}
         manifest_raw = json.dumps(manifest).encode()
@@ -259,6 +272,35 @@ class Launcher {
             required_checks=[{'name': 'test', 'app_id': 1, 'workflow_path': '.github/workflows/ci.yml', 'workflow_sha256': sha256(b'workflow\n')}])
         self.config['executables'] = {kind: {'path': str(self.launchers / ('fake-' + kind + '.exe')),
             'sha256': sha256((self.launchers / ('fake-' + kind + '.exe')).read_bytes())} for kind in ['git', 'gh', 'codex']}
+        context = fixture_ci_context(governance, dict(
+            repository_id=12, pr_number=7, head_sha=self.head,
+            target_base_sha=accepted, merge_base_sha=accepted,
+            head_tree_sha=ci_tree, integration_tree_sha=ci_tree, tested_merge_sha=ci_merge))
+        context['repository'] = str(self.critic)
+        for check in context['bundle']['ci']['checks']:
+            check.update(name='test', app_id=1, workflow_path='.github/workflows/ci.yml')
+        observed_at = now_text()
+        elapsed = timestamp(observed_at) - timestamp(context['now'])
+        def rebase_times(value):
+            if isinstance(value, dict):
+                for key, item in value.items():
+                    if key.endswith('_at') and isinstance(item, str):
+                        value[key] = (timestamp(item) + elapsed).strftime('%Y-%m-%dT%H:%M:%SZ')
+                    else:
+                        rebase_times(item)
+            elif isinstance(value, list):
+                for item in value:
+                    rebase_times(item)
+        for record in [context['bundle']['worker'], context['bundle']['ci'],
+                       *context['bundle']['runs']]:
+            rebase_times(record)
+        context['now'] = observed_at
+        admit(context)
+        ci_path = self.state / 'review-ci.json'
+        ci_raw = json.dumps(context, sort_keys=True).encode('utf-8')
+        ci_path.write_bytes(ci_raw)
+        self.config.update(review_ci_context_path=str(ci_path),
+                           review_ci_context_sha256=sha256(ci_raw))
         pin_synthetic_qualification(self.config, self.state, self.head)
         self.config_path = self.state / 'host.json'
         self.config_path.write_text(json.dumps(self.config), encoding='utf-8')

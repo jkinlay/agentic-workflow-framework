@@ -23,10 +23,11 @@ import test_adoption_status as status_fixture
 from shipped_defaults import shipped_routing
 from agentic import (ValidationError, authorization, intake_assignment,
                      integration_queue, policy, review_completion, streams)
-from agentic.canonical import canonical, load, sha256
+from agentic.canonical import canonical, load, sha256, candidate_id as ci_candidate_id
 from agentic.cli import main
 from agentic.contracts import Contracts
 from agentic.lifecycle import definition
+from test_authorization_awf98 import fixture_ci_context, ci_fixture_candidate
 from agentic.providers.github_status import render_status
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -985,7 +986,7 @@ class DistinctOwnerCompatibility(unittest.TestCase):
 
     def lifecycle_overcap(self, setting, root, signer=1001, *, empty=False, config=None):
         import test_review_tiers_195_overcap as fixture
-        from agentic.lifecycle import review_round_transition
+        from test_authorization_awf98 import review_round_transition
         fixture.Tier3OvercapGateTests.setUpClass()
         case = fixture.Tier3OvercapGateTests("runTest")
         case.setUp()
@@ -1426,12 +1427,14 @@ class AcceptedPolicyDecidesHiddenOptOut(unittest.TestCase):
     def test_lifecycle_owner_approvals_cannot_hide_the_opt_out(self):
         from agentic import authorization, gates, lifecycle
         for name, config in hidden_proposals(self.case.config):
-            candidate = {"head_sha": "a" * 40, "repository_id": config["github"]["repository_id"], "pr_number": 1}
+            candidate = ci_fixture_candidate(config, {"head_sha": "a" * 40,
+                "repository_id": config["github"]["repository_id"], "pr_number": 1})
+            current_candidate_id = ci_candidate_id(candidate)
             binding = {}
-            with patch("agentic.canonical.candidate_id", return_value="candidate"), \
+            with patch("agentic.canonical.candidate_id", return_value=current_candidate_id), \
                     patch("agentic.policy.policy_hash", return_value="0" * 64):
                 binding.update(project_id=config["project"]["id"], policy_hash="0" * 64,
-                    repository_id=config["github"]["repository_id"], candidate_id="candidate")
+                    repository_id=config["github"]["repository_id"], candidate_id=current_candidate_id)
                 context = {"config": config, "candidate": candidate, "head_sha": candidate["head_sha"],
                     "binding": binding, "assignment_record": {"ticket_key": "EX-1"},
                     "contracts": self.case.contracts, "now": provider.NOW, "review_verdict": {}}
@@ -1445,7 +1448,7 @@ class AcceptedPolicyDecidesHiddenOptOut(unittest.TestCase):
                             patch.object(gates, "verified_overcap_approvals", return_value=[]), \
                             patch.object(lifecycle, "validate_round"), \
                             patch.object(lifecycle, "review_decision", return_value={}):
-                        return lifecycle.review_round_transition(2, 1,
+                        return lifecycle.review_round_transition(2, 1, ci_context=fixture_ci_context(config, candidate),
                             accepted_policy_root=self.case.project, **options)
                 for options in ({"owner_cap_disposition": {}, "owner_cap_context": context},
                                 {"overcap_approval_context": approvals}):
@@ -1750,12 +1753,13 @@ class KnownRootRealGit(RealGitPolicyFixture):
                     gates.evaluate(self.hidden, definition(), {}, None, provider.NOW, repository=root)
         context = {"config": self.hidden, "candidate": {"repository_id": 101, "pr_number": 1}, "runs": {},
                    "trusted_posting_collectors": {}, "approvals": [{"actor_id": 1002}]}
+        context["candidate"] = ci_fixture_candidate(self.hidden, context["candidate"])
         with patch.object(gates, "verified_overcap_approvals", return_value=[]), \
                 patch.object(lifecycle, "validate_round"), \
                 patch.object(lifecycle, "review_decision", return_value={}):
-            lifecycle.review_round_transition(2, 1, accepted_policy_root="off", overcap_approval_context=context)
+            lifecycle.review_round_transition(2, 1, ci_context=fixture_ci_context(self.hidden, context["candidate"]), accepted_policy_root="off", overcap_approval_context=context)
             with self.assertRaisesRegex(ValidationError, DIGEST_CHANGED):
-                lifecycle.review_round_transition(2, 1, accepted_policy_root="on", overcap_approval_context=context)
+                lifecycle.review_round_transition(2, 1, ci_context=fixture_ci_context(self.hidden, context["candidate"]), accepted_policy_root="on", overcap_approval_context=context)
 
         from agentic.continuous_controller import ContinuousControllerStore
         store = ContinuousControllerStore(self.root / "controller.sqlite", ["B"],

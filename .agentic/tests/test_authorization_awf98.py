@@ -20,13 +20,68 @@ from agentic.gates import (  # noqa: E402
     review_verdict_json,
     verify_disposition_review_binding,
 )
-from agentic.lifecycle import definition, review_round_transition  # noqa: E402
+from agentic.lifecycle import definition
+from ci_review_fixture import observed_ci_context, review_round_with_ci
+from agentic.lifecycle import review_round_transition as lifecycle_review_round
+from agentic.gates import expected_binding  # noqa: E402
 from agentic.policy import policy_hash  # noqa: E402
 
 
 NOW = "2026-10-15T18:50:00Z"
 HEAD = "b" * 40
 SCHEMA = "review-cap-disposition"
+
+
+
+def ci_fixture_config(config):
+    """Supply missing CI identity/check setup without replacing tested policy."""
+    defaults = observed_ci_context()["config"]
+    for section in ("project", "github", "validation"):
+        target = config.setdefault(section, {})
+        for key, value in defaults[section].items():
+            target.setdefault(key, copy.deepcopy(value))
+    return config
+
+
+def ci_fixture_candidate(config, candidate=None):
+    current = observed_ci_context()["bundle"]["candidate"]
+    current.update(copy.deepcopy(candidate or {}))
+    for field, setting in (("host", "host"), ("repository", "repository"),
+                           ("repository_id", "repository_id"),
+                           ("target_base_branch", "base_branch"),
+                           ("merge_method", "merge_method")):
+        current[field] = config["github"][setting]
+    return current
+
+
+def fixture_ci_context(config, candidate=None, *, bundle=None):
+    """Rebind the shared green observation to the fixture's actual policy/tuple."""
+    ci_fixture_config(config)
+    context = observed_ci_context(ci_fixture_candidate(config, candidate))
+    context["config"] = copy.deepcopy(config)
+    if bundle is not None:
+        context["bundle"] = copy.deepcopy(bundle)
+    current = context["bundle"]
+    current["contract"].update(project_id=config["project"]["id"],
+        repository_id=config["github"]["repository_id"],
+        target_base_branch=current["candidate"]["target_base_branch"],
+        policy_hash=expected_binding(config, definition(), current)["policy_hash"])
+    binding = expected_binding(config, definition(), current)
+    for record in [current["worker"], current["ci"], *current["runs"]]:
+        record["binding"] = copy.deepcopy(binding)
+    return context
+
+
+def review_round_transition(*args, **kwargs):
+    authority = kwargs.get("owner_cap_context") or kwargs.get("overcap_approval_context")
+    context = kwargs.pop("ci_context", None)
+    if context is None and (authority is not None or kwargs.get("config") is not None):
+        config = authority["config"] if authority is not None else kwargs["config"]
+        candidate = authority["candidate"] if authority is not None else None
+        context = fixture_ci_context(config, candidate)
+    if context is None:
+        return review_round_with_ci(*args, **kwargs)
+    return lifecycle_review_round(*args, ci_context=context, **kwargs)
 
 
 class NoopContracts:
@@ -43,10 +98,12 @@ class OwnerDispositionTests(unittest.TestCase):
                        "github": {"repository_id": 123, "expected_actor_id": 2002},
                        "merge_gate": {"trusted_owner_ids": [1001]},
                        "validation": {"max_evidence_age_seconds": 1800}}
+        ci_fixture_config(self.config)
         self.candidate = {
             "repository_id": 123, "pr_number": 157,
             "target_base_sha": "a" * 40, "head_sha": HEAD,
         }
+        self.candidate = ci_fixture_candidate(self.config, self.candidate)
         self.snapshot = {
             "issue_id": "AWF-98",
             "acceptance_criteria": [],

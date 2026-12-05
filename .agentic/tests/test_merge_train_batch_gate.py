@@ -10,6 +10,7 @@ sys.path.insert(0, str(ROOT / ".agentic/lib"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from agentic import ValidationError, authorization, gates, merge_train
+from test_authorization_awf98 import fixture_ci_context
 from agentic.canonical import fingerprint
 from agentic.lifecycle import definition
 import test_gates_owner_review as owner_fixture
@@ -149,7 +150,7 @@ class BatchGateTests(unittest.TestCase):
             return authorization.batch_mark_ready(
                 request, "comment-101", self.generation, self.candidate, self.config,
                 observer_id="batch-observer", observer_registry=self.registry, now=NOW,
-                log_record=log, mark_ready=mutate)
+                log_record=log, mark_ready=mutate, ci_context=fixture_ci_context(self.config, self.candidate))
 
         for corrupt in (
             lambda r: r.update(actor_id=999999),

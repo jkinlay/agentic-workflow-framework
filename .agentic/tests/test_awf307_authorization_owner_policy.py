@@ -7,6 +7,7 @@ import test_reference as reference
 import test_authorization_awf98 as dispositions
 import test_ready_authorization as ready
 from agentic import ValidationError, authorization as auth, merge_train
+from test_authorization_awf98 import fixture_ci_context
 from agentic.canonical import canonical, fingerprint, sha256
 from agentic.policy import policy_hash
 from agentic.shared_owner_policy import accepted_owner_evidence, OWNER_EVIDENCE_FIELDS
@@ -136,7 +137,7 @@ class AuthorizationPolicyFixture(ProviderPolicyFixture):
         args = (self.batch_request, "comment-1", self.generation, self.candidate, self.config)
         kwargs = dict(observer_id="policy-observer", observer_registry=self.registry, now=NOW, **options)
         if self.consumer == "batch_mark_ready":
-            return auth.batch_mark_ready(*args, log_record=self.log,
+            return auth.batch_mark_ready(*args, ci_context=fixture_ci_context(self.config, self.candidate), log_record=self.log,
                 mark_ready=lambda conditions: self.events.append("MARK_READY"), **kwargs)
         return auth.verify_batch_authorization(*args, **kwargs)
 

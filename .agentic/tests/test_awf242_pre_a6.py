@@ -12,6 +12,8 @@ import source_only
 from settings_pr_fixtures import accepted_fixture_snapshot
 from agentic import ValidationError, operating as op
 from agentic.canonical import sha256
+from ci_review_fixture import observed_ci_context
+from agentic.providers.github_review_host import _review_ci_context_bytes
 from agentic.providers.github_review_host import HostDriver
 from agentic.review_loop import LoopStore, enroll, resume, tick
 import test_awf242_pre_a3 as fixtures
@@ -36,6 +38,16 @@ class ProductionPreA6Tests(unittest.TestCase):
     review = fixtures.ProductionPreA3Tests.review
     agent = fixtures.ProductionPreA3Tests.agent
     adapter = fixtures.ProductionPreA3Tests.adapter
+
+    def pin_review_ci(self, driver):
+        # This agent/recovery fixture omits external provider collection.
+        driver.state.mkdir(parents=True, exist_ok=True)
+        path = driver.state / 'review-ci.json'
+        raw = json.dumps(observed_ci_context(self.candidate)).encode('utf-8')
+        path.write_bytes(raw)
+        driver.c.update(review_ci_context_path=str(path), review_ci_context_sha256=sha256(raw))
+        driver.observe_review_ci = lambda candidate: json.loads(
+            _review_ci_context_bytes(driver.c, driver.state))
 
     def configured_adapter(self, enabled, *, thread=None):
         if not hasattr(self, 'adapter_config'):
@@ -155,6 +167,7 @@ class ProductionPreA6Tests(unittest.TestCase):
     def test_off_failure_resume_second_launch_and_bounded_retries(self):
         self.value['budgeting']['accounting_enabled'] = False
         driver = self.review()
+        self.pin_review_ci(driver)
         config = dict(driver.c, key='101:7', config_hash='f'*64,
             max_amendment_cycles=3, max_ci_wait_ticks=2, max_agent_runs=10)
         store = LoopStore(driver.state)

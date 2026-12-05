@@ -11,7 +11,9 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / ".agentic/lib"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from agentic.canonical import fingerprint  # noqa: E402
+from agentic.canonical import fingerprint
+from agentic.gates import expected_binding
+from ci_review_fixture import observed_ci_context  # noqa: E402
 from agentic.gates import (  # noqa: E402
     evaluate,
     owner_review_record_sha256,
@@ -180,6 +182,12 @@ class OwnerReviewGateTests(unittest.TestCase):
 
 
 class OwnerReviewPolicyTests(unittest.TestCase):
+    def setUp(self):
+        self.ci_context = observed_ci_context(repository_id=self.binding["repository_id"],
+            pr_number=self.binding["pr_number"], head_sha=self.binding["head_sha"],
+            target_base_sha=self.binding["base_sha"], merge_base_sha=self.binding["base_sha"])
+        self.ci_binding = expected_binding(self.ci_context["config"], definition(), self.ci_context["bundle"])
+
     binding = {
         "repository_id": 123,
         "pr_number": 7,
@@ -245,7 +253,8 @@ class OwnerReviewPolicyTests(unittest.TestCase):
             verdict="PASS",
             owner_review=owner,
             configured_owner_ids=[1001],
-            expected_candidate_binding=self.binding,
+            expected_candidate_binding=self.ci_binding,
+            ci_context=self.ci_context,
         )
 
         self.assertEqual("OWNER_REVIEW_REQUIRED", result["status"])

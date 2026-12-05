@@ -13,7 +13,8 @@ from agentic import ValidationError
 from agentic.canonical import canonical, fingerprint, sha256
 from agentic.gates import (evaluate,
                            overcap_approval_collector_receipt_sha256)
-from agentic.lifecycle import definition, review_round_transition
+from agentic.lifecycle import definition
+from test_authorization_awf98 import review_round_transition
 from agentic.review_policy import authorize_tier3_round
 from agentic.review_tiers import review_decision
 from test_review_policy import (Fixture, bind_production_posting_fixture,
