@@ -328,7 +328,8 @@ def wait_calls(source, module_path=None):
     synchronization objects, including objects passed in through parameters.
     Literal Python/shell programs reaching execution sinks, including locally
     resolved helper parameters, are parsed recursively. Dynamic generated
-    programs remain outside this literal-source inventory.
+    programs remain outside this literal-source inventory. Callable factories
+    resolve direct symbolic returns, not dynamically computed return values.
     """
     tree = parse_program(source)
     nodes = list(ast.walk(tree))
@@ -377,13 +378,21 @@ def wait_calls(source, module_path=None):
             paths = {parent + '.' + node.attr for parent in names(node.value)}
             return direct | paths | set().union(*(bindings.get(path, set()) for path in paths))
         if isinstance(node, ast.Call):
-            if (names(node.func) & {'importlib.import_module', '__import__'} and node.args
+            callees = names(node.func)
+            if (callees & {'importlib.import_module', '__import__'} and node.args
                     and isinstance(node.args[0], ast.Constant) and isinstance(node.args[0].value, str)):
                 return {node.args[0].value}
             if (isinstance(node.func, ast.Name) and node.func.id == 'getattr' and len(node.args) >= 2
                     and isinstance(node.args[1], ast.Constant) and isinstance(node.args[1].value, str)):
                 return names(ast.Attribute(value=node.args[0], attr=node.args[1].value))
-            return {name.removesuffix('.__new__') for name in names(node.func)}
+            result = {name.removesuffix('.__new__') for name in callees}
+            # Resolve a local factory's direct symbolic return. Computed
+            # returns stay outside this small, non-executing resolution.
+            for name in callees:
+                for returned in function_returns.get(name.split('.')[-1], ()):
+                    if symbol(returned) is not None:
+                        result |= names(returned)
+            return result
         if isinstance(node, ast.Subscript):
             if isinstance(node.slice, ast.Constant) and node.slice.value == '_SubprocessRunner':
                 return {'reference_runner._SubprocessRunner'}
@@ -615,6 +624,12 @@ def wait_calls(source, module_path=None):
                 enclosing = scopes[id(assignment)]
                 defaults = [setup for setup in default_timeouts
                             if scopes[id(setup)] == enclosing and before(setup, value)]
+                # Module initialization precedes test execution, even when
+                # its default setter appears below the function definition.
+                # A same-scope setter before construction takes precedence.
+                if not defaults and enclosing != '<module>':
+                    defaults = [setup for setup in default_timeouts
+                                if scopes[id(setup)] == '<module>']
                 if defaults:
                     setup = max(defaults, key=lambda call: (call.lineno, call.col_offset))
                     if positive_timeout(setup):
@@ -684,7 +699,7 @@ def wait_calls(source, module_path=None):
                     continue
                 emit(node, 'possible-threading.' + method)
 
-    # Detect clocks in the loop condition, including a condition variable
+    # Detect clocks in loop conditions and bodies, including a condition variable
     # assigned from a clock expression. Sleeps retain their own exact entries;
     # polling rows record the complete loop and its overall cost separately.
     clock_symbols = set()
@@ -713,6 +728,26 @@ def wait_calls(source, module_path=None):
             condition = node.test if isinstance(node, ast.While) else node.iter
             conditions = [node if isinstance(node, ast.While) else condition]
             conditions.extend(child.test for child in ast.walk(node) if isinstance(child, (ast.If, ast.Assert)))
+            # A for-loop can poll readiness, then assert its deadline in any
+            # body expression. Inspect that body when it has an exit belonging
+            # to this loop (not a nested loop or helper's exit). Finite samples
+            # and timing measurements without conditional exits are not polls.
+            for child in ast.walk(node):
+                if not isinstance(child, (ast.Break, ast.Return, ast.Raise)):
+                    continue
+                parent = parents.get(id(child))
+                while parent is not None and parent is not node:
+                    if isinstance(parent, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)):
+                        break
+                    if isinstance(child, ast.Break) and isinstance(parent, (ast.For, ast.AsyncFor, ast.While)):
+                        break
+                    parent = parents.get(id(parent))
+                if parent is node:
+                    conditions.append(node)
+                    break
+            if (isinstance(condition, ast.Call) and 'iter' in names(condition.func)
+                    and len(condition.args) == 2):
+                conditions.append(node)
             if any(direct_clock(child) or symbol(child) in clock_symbols
                    for test in conditions for child in ast.walk(test)):
                 emit(node, 'polling-loop')
