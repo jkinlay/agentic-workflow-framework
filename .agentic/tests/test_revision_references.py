@@ -570,5 +570,44 @@ class CredentialDiagnosticRegressions(unittest.TestCase):
                          render_bounded_diagnostic("ordinary refusal", code="DIAGNOSTIC_INVALID"))
 
 
+class Slice6eRegressions(unittest.TestCase):
+    def test_machine_token_boundaries_and_glued_minimum_lengths(self):
+        from agentic.child_process import contains_machine_log_credentials
+        formats = [("gh" + kind + "_", 36, "_") for kind in "pousr"]
+        formats += [("github_" + "pat_", 22, "_")]
+        formats += [("xox" + kind + "-", 20, "-") for kind in "bpas"]
+        for prefix, minimum, extra in formats:
+            for length in (1, minimum - 1, minimum):
+                token = prefix + "x" * length
+                for boundary in ("", "_", "-", ".", "/", ":", " ", "\n", "("):
+                    with self.subTest(prefix=prefix, length=length, boundary=boundary):
+                        self.assertTrue(contains_machine_log_credentials(boundary + token))
+                for glued in ("a", "Z", "7"):
+                    with self.subTest(prefix=prefix, length=length, glued=glued):
+                        self.assertEqual(length >= minimum,
+                                         contains_machine_log_credentials(glued + token))
+            self.assertTrue(contains_machine_log_credentials(prefix + extra))
+        for value in ("highs_and_lows", "weighs_x", "task-0123456789abcdef0123"):
+            self.assertFalse(contains_machine_log_credentials(value))
+
+    def test_deep_json_refused_before_version_dependent_parser_recursion(self):
+        from agentic import canonical as serialization
+        for text in ("[" * 1100 + "0" + "]" * 1100,
+                     '{"k":' * 1100 + "0" + "}" * 1100):
+            with self.subTest(kind=text[:1]), patch.object(
+                    serialization.json, "loads", side_effect=AssertionError("parser reached")):
+                with self.assertRaisesRegex(ValidationError, "nesting exceeds 64") as caught:
+                    serialization.loads(text)
+                self.assertIsNone(caught.exception.__context__)
+        # Empty containers at depth 64 remain valid; their children do not.
+        self.assertEqual([], serialization.loads("[]"))
+        serialization.loads("[" * 65 + "]" * 65)
+        for text in ("[" * 65 + "0" + "]" * 65, "[" * 66 + "]" * 66):
+            with self.assertRaisesRegex(ValidationError, "nesting exceeds 64"):
+                serialization.loads(text)
+        value = {"brackets": "[" * 1100 + "\\\"" + "]" * 1100}
+        self.assertEqual(value, serialization.loads(json.dumps(value)))
+
+
 if __name__ == "__main__":
     unittest.main()

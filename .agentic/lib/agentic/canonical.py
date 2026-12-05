@@ -58,6 +58,29 @@ def validate_value(value: Any, depth=0):
         raise ValidationError("Only JSON values with integer numbers are supported")
 
 
+def _check_json_nesting(text: str):
+    # Bound parser recursion independently of the Python JSON implementation.
+    # A root container is depth zero; 65 containers can end in an empty leaf.
+    depth = 0
+    quoted = escaped = False
+    for character in text:
+        if quoted:
+            if escaped:
+                escaped = False
+            elif character == "\\":
+                escaped = True
+            elif character == '"':
+                quoted = False
+        elif character == '"':
+            quoted = True
+        elif character in "[{":
+            depth += 1
+            if depth > 65:
+                raise ValidationError("Document nesting exceeds 64 levels")
+        elif character in "]}":
+            depth -= 1
+
+
 def loads(text: str):
     encoded = None
     try:
@@ -68,6 +91,7 @@ def loads(text: str):
         raise ValidationError("Invalid Unicode scalar value") from None
     if len(encoded) > MAX_DOCUMENT_BYTES:
         raise ValidationError("Document exceeds 8 MiB")
+    _check_json_nesting(text)
     try:
         value = json.loads(text, object_pairs_hook=_pairs)
     except ValidationError:

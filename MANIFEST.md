@@ -120,8 +120,8 @@ The machine manifest excludes itself and this human-readable file to avoid recur
 | `.agentic/lib/agentic/authorization.py` | `76b922984729c98353ec7f411bce92ae665723a46d8ef2ce024a7bbcffc78884` |
 | `.agentic/lib/agentic/budget_enrollment.py` | `2812e66849da2a18f694df06bb3d463eff1748bfa265d2a82b2dc0075781b532` |
 | `.agentic/lib/agentic/budgeting.py` | `51e763d37b459b353fbc4c3f1287dbb08a1156e31e26f673249ddc920a97ab39` |
-| `.agentic/lib/agentic/canonical.py` | `47484df2bdce466006bae82b1e80113a34ec0ebd565f959ddd72598cf07651ed` |
-| `.agentic/lib/agentic/child_process.py` | `53987cef90308efff2af6f325086bf16916462a7197c7aaec27c54bb9f1457e0` |
+| `.agentic/lib/agentic/canonical.py` | `ecd7f59890a9849a3d71aacdea03d30bbf6befeed4b97d76bbb399dec91305b7` |
+| `.agentic/lib/agentic/child_process.py` | `1494082f03604546296984c67b2ef763d69e43a23d5ec6140cb082295d692896` |
 | `.agentic/lib/agentic/cli.py` | `2536d88096d5969fd46cd7a9b416dcab5a5c53ab31b373eb48de677305120032` |
 | `.agentic/lib/agentic/closeout.py` | `a79180fec2fc5367c88d47c7db3cee9cbcb6aa32d7cdd8455ec63ab3467b6716` |
 | `.agentic/lib/agentic/codex_skill.py` | `e48178498d561215482d0c11b5da26d1b7d39912dd40eae96478d4e34a6d3ec9` |
@@ -709,7 +709,7 @@ The machine manifest excludes itself and this human-readable file to avoid recur
 | `.agentic/tests/test_review_tiers_195_gates.py` | `c8fcb55aa1a2ee54a1a2fdb9de32d8d2da711f478da2bc8448b8114aa8d06b6d` |
 | `.agentic/tests/test_review_tiers_195_overcap.py` | `a61714da852e0851211b107fa60da213db4e3cf6f2003c7acbdeb0f19aa337a9` |
 | `.agentic/tests/test_review_tiers_195_record.py` | `278dce62051453deedca690f8beace3cc25987f45e1a79021b591dde641913b0` |
-| `.agentic/tests/test_revision_references.py` | `0382429cab7f916744e3dc522d058a73b37f0bb3210e7d4052a89117d0fbf5ad` |
+| `.agentic/tests/test_revision_references.py` | `e58b818465ee4099ba02cb09f2ad9caa9f28e03989af530a585e6f610a8c7efe` |
 | `.agentic/tests/test_rollback_refusal_expectations.py` | `68128d90caa6ff132ae0b46492d5866e10b339106213a1fa232270a669aac5d8` |
 | `.agentic/tests/test_routine_publication.py` | `49a27d2afd91c4c5283ef9b55671bd74633fe4a5420505e0479fbcd19cb5fd3d` |
 | `.agentic/tests/test_routing_cli.py` | `b35ef80596be581f491856bda3fbd018cd2198c03ff083a8d11df380df2b2bae` |

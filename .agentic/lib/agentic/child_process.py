@@ -235,11 +235,16 @@ _RETENTION_CREDENTIAL_PATTERNS = _CREDENTIAL_PATTERNS + (
 
 
 _MACHINE_LOG_CREDENTIAL_PATTERNS = (
+    # Boundary-delimited tokens retain the original short-token refusal.
+    # Minimum lengths only disambiguate formats glued to preceding letters.
     re.compile(
-        r"(?:gh[pousr]_[A-Za-z0-9_-]{36,}|github_pat_[A-Za-z0-9_-]{22,})"
+        r"(?:(?<![A-Za-z0-9])(?:gh[pousr]_|github_pat_)[A-Za-z0-9_-]+|"
+        r"gh[pousr]_[A-Za-z0-9_-]{36,}|github_pat_[A-Za-z0-9_-]{22,})"
         r"(?![A-Za-z0-9_-])"),
     re.compile(r"(?<![A-Za-z0-9])sk-[A-Za-z0-9_-]{20,}(?![A-Za-z0-9_-])"),
-    re.compile(r"xox[bpas]-[A-Za-z0-9-]{20,}(?![A-Za-z0-9-])"),
+    re.compile(
+        r"(?:(?<![A-Za-z0-9])xox[bpas]-[A-Za-z0-9-]+|"
+        r"xox[bpas]-[A-Za-z0-9-]{20,})(?![A-Za-z0-9-])"),
     re.compile(
         r"(?i)\bauthorization\s*:\s*(?:bearer|token|basic)\s+"
         r"[a-z0-9._~+/=-]{16,}(?![a-z0-9._~+/=-])"),
