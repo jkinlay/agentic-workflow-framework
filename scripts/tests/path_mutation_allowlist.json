@@ -4266,5 +4266,16 @@
     "created_by_us": true,
     "disposition": "SAFE-UNDER-BOUNDARY",
     "justification": "Identity-bound rename_checked retires only the recorded fresh stage to an absent unused-stage UUID sibling under the installer lock and pinned parents; no recursive deletion; doc 38 non-cooperating-writer boundary remains."
+  },
+  {
+    "path": ".agentic/lib/agentic/runtime_reuse.py",
+    "context": "secure_runtime_permissions",
+    "line": 239,
+    "call": "os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=handle)",
+    "fingerprint": "2ffbce32cfca0062558caa377a4d1ba03185f8f1aad1b07ab56c38c7c7c24c4b",
+    "object": "read-only fresh runtime stage file",
+    "created_by_us": true,
+    "disposition": "NON-MUTATING",
+    "justification": "Opens a fresh stage file read-only with O_RDONLY, O_NOFOLLOW and O_NONBLOCK relative to its pinned parent descriptor; this open mutates nothing. The separate identity-checked fchmod removes only group/world write bits. Windows lacks the POSIX flags, so the guard cannot resolve this exact read-only expression."
   }
 ]
