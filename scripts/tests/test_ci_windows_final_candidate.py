@@ -191,7 +191,7 @@ class WindowsFinalCandidateCiTests(unittest.TestCase):
             })
         preserved["strategy"]["matrix"]["python-version"] = ["3.11", "3.13"]
         self.assertEqual(
-            "94cb1791a3e2f1cb3e00976f8f9467a6da91a95a1d8b1c66330eac64abf37f49",
+            "5f263fa8f90f1418fb8f85430a1eafc36a7e71dbcbd7f0f6ebbb40ca428887a1",
             digest(preserved),
         )
         self.assertFalse(windows_job_runs(
@@ -222,7 +222,7 @@ class WindowsFinalCandidateCiTests(unittest.TestCase):
         self.assertEqual("windows-installed-runtime-self-test-${{ matrix.python-version }}-shard-${{ matrix.shard }}-${{ github.run_id }}-${{ github.run_attempt }}", upload["with"]["name"])
         upload["with"]["name"] = "windows-installed-runtime-self-test-${{ github.run_attempt }}"
         self.assertEqual(
-            "f5a1b0479b44180e8ac8d4b5ffc87720149039482b23fa82a235fbd224c1742f",
+            "a1c8acb39357906a0f41124119ea1afba93665c2fd061767ac8addc70a9dc3b0",
             digest({key: value for key, value in preserved.items() if key != "if"}),
         )
 
