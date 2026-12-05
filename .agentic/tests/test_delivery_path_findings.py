@@ -20,6 +20,183 @@ from agentic.cli import local_semantics
 
 class DeliveryFindingTests(T.DeliveryTests):
     # Reuse fixtures, without running the inherited test inventory a second time.
+    def replacement_delivery_assignment(self, path, mode='recovered'):
+        from datetime import timedelta
+        from agentic.canonical import timestamp
+        from agentic.continuous_controller import jira_assignment_state, save_jira_assignment
+        from agentic.intake_assignment import assign_intake
+        store, config = self.unverified_lifecycle_fixture(path, mode)
+        issue = self.contract['ticket']
+        if path == 'design_procedure':
+            self.contract['responsible_reviewers'].append('replacement-reviewer')
+        else:
+            self.contract['acceptance_scope']['environment']['revision'] = '8'
+        intake = deepcopy(config)
+        intake['jira']['enabled'] = False
+        # The later retained assignment deliberately has an earlier wall clock.
+        # Ordering must come from the protected list, never created_at.
+        earlier = (timestamp(NOW) - timedelta(seconds=1)).isoformat().replace('+00:00', 'Z')
+        assignment = assign_intake(intake, {'key': issue, 'contract': self.contract,
+            'summary': 'Routine procedure', 'description': '', 'risk_flags': [],
+            'write_paths': self.contract['scope']['expected_paths']}, {}, None,
+            now=earlier, controller_actor_id='fixture-controller', store=store)
+        save_jira_assignment(store, config, assignment, {'read_back_status': 'VERIFIED'})
+        history = jira_assignment_state(store)['tier_assignment_history'][issue]
+        self.assertEqual(2, len(history))
+        self.assertNotEqual(history[0]['delivery'], history[1]['delivery'])
+        return store, config
+
+    def test_later_verified_intake_supersedes_unattempted_binding_with_terminal_guard(self):
+        from agentic.continuous_controller import production_jira_lifecycle
+        from test_continuous_controller import configured_jira_provider, jira_current
+        from unittest.mock import Mock
+        for path in ('design_procedure', 'operational_acceptance'):
+            self.setUp()
+            store, config = self.replacement_delivery_assignment(path)
+            issue = self.contract['ticket']
+            provider = configured_jira_provider(config)
+            write = Mock(side_effect=lambda record: {'operation_id': record['operation_id'],
+                'issue_id': issue, 'status': 'ATTEMPTED', 'observed_at': NOW, 'jira_provider': provider})
+            arguments = dict(config=config, contract={'owner_closure_required': False},
+                event='JIRA_RECONCILED', binding={'issue_id': issue}, issue_type='LEAF', state='MERGED',
+                producer_id=provider['controller_actor_id'], run_id='00000000-0000-4000-8000-000000000007',
+                now=NOW, evidence=[], transition_id='done-transition', merge_result_id='terminal-1',
+                observe_provider_identity=lambda: provider,
+                observe_issue_identity=lambda key: {'issue_key': key, 'observed_at': NOW},
+                observe_issue_policy=lambda key: {'issue_key': key, 'issue_type': 'LEAF',
+                    'observed_at': NOW, 'snapshot': self.snapshot},
+                read_current_status=lambda binding: jira_current(binding, 'In Review', NOW),
+                write_transition=write, read_transition=lambda record, operation: {'issue_id': issue,
+                    'status': 'Done', 'actor': provider['controller_actor_id'],
+                    'observed_at': NOW, 'jira_provider': provider})
+            with self.subTest(path=path):
+                with self.assertRaisesRegex(ValidationError, 'terminal_verified'):
+                    production_jira_lifecycle(store, **arguments,
+                        facts={'merge_confirmed': True, 'closeout_valid': True})
+                self.assertFalse(write.called)
+                result = production_jira_lifecycle(store, **arguments,
+                    facts={'terminal_verified': True, 'closeout_valid': True})
+                self.assertEqual('SUCCEEDED', result['record']['status'])
+                self.assertEqual(1, write.call_count)
+
+    def test_unattempted_binding_without_later_verified_intake_still_refuses(self):
+        from agentic.continuous_controller import _batch_closure_contract
+        for path in ('design_procedure', 'operational_acceptance'):
+            self.setUp()
+            store, config = self.unverified_lifecycle_fixture(path, 'recovered')
+            with self.subTest(path=path), self.assertRaisesRegex(ValidationError,
+                    're-run intake assignment, or BLOCK with read_assignment'):
+                _batch_closure_contract(store, config, {'issue_id': self.contract['ticket']})
+
+    def test_unknown_binding_is_not_superseded_by_verified_intake(self):
+        from agentic.continuous_controller import _batch_closure_contract
+        for path in ('design_procedure', 'operational_acceptance'):
+            self.setUp()
+            store, config = self.replacement_delivery_assignment(path, 'UNKNOWN')
+            with self.subTest(path=path), self.assertRaisesRegex(ValidationError, 'UNVERIFIED'):
+                _batch_closure_contract(store, config, {'issue_id': self.contract['ticket']})
+
+    def test_unattempted_binding_after_verified_intake_still_refuses(self):
+        from agentic.canonical import canonical
+        from agentic.continuous_controller import _batch_closure_contract, jira_assignment_state
+        for path in ('design_procedure', 'operational_acceptance'):
+            self.setUp()
+            store, config = self.replacement_delivery_assignment(path)
+            state = jira_assignment_state(store)
+            state['tier_assignment_history'][self.contract['ticket']].reverse()
+            with store.transaction() as db:
+                db.execute('INSERT OR REPLACE INTO controller_meta VALUES(?,?)',
+                    ('intake_assignment_state', canonical(state).decode()))
+            with self.subTest(path=path), self.assertRaisesRegex(ValidationError, 'UNVERIFIED'):
+                _batch_closure_contract(store, config, {'issue_id': self.contract['ticket']})
+
+    def test_corrupt_or_conflicting_history_cannot_be_superseded(self):
+        from agentic.canonical import canonical
+        from agentic.continuous_controller import _batch_closure_contract, jira_assignment_state
+        from agentic.intake_assignment import _seal
+        for mode in ('digest', 'ticket', 'duplicate', 'verified', 'partial'):
+            self.setUp()
+            store, config = self.replacement_delivery_assignment('design_procedure')
+            state = jira_assignment_state(store)
+            history = state['tier_assignment_history'][self.contract['ticket']]
+            if mode == 'digest':
+                history[0]['delivery']['contract_hash'] = '0' * 64
+            elif mode == 'duplicate':
+                history.insert(0, deepcopy(history[0]))
+            else:
+                if mode == 'ticket':
+                    history[0]['ticket_key'] = 'EX-999'
+                elif mode == 'verified':
+                    history[0]['jira']['read_back_status'] = 'VERIFIED'
+                else:
+                    history[0]['jira_receipts'].append({'read_back_status': 'UNKNOWN',
+                        'mutation_attempted': True, 'write_stage': 'comment'})
+                history[0] = _seal(history[0])
+            with store.transaction() as db:
+                db.execute('INSERT OR REPLACE INTO controller_meta VALUES(?,?)',
+                    ('intake_assignment_state', canonical(state).decode()))
+            with self.subTest(mode=mode), self.assertRaises(ValidationError):
+                _batch_closure_contract(store, config, {'issue_id': self.contract['ticket']})
+
+    def test_owner_unverified_intake_refusal_names_assignment_recovery_only(self):
+        from agentic.continuous_controller import _observe_owner_jira_closeout
+        from test_continuous_controller import configured_jira_provider
+        from unittest.mock import Mock
+        store, config = self.unverified_lifecycle_fixture('design_procedure', 'recovered')
+        read = Mock()
+        result = _observe_owner_jira_closeout(store, config,
+            binding={'issue_id': self.contract['ticket']}, provider=configured_jira_provider(config),
+            producer_id='fixture-controller', run_id='00000000-0000-4000-8000-000000000007',
+            now=NOW, evidence=[], transition_id='done-transition', merge_result_id='terminal-1',
+            facts={'terminal_verified': True, 'closeout_valid': True}, read_current_status=read,
+            contract={'owner_closure_required': True}, policy={})
+        self.assertEqual('HELD', result['status'])
+        self.assertTrue(result['reason'].startswith('UNVERIFIED:'))
+        self.assertIn('re-run intake assignment, or BLOCK with read_assignment', result['reason'])
+        self.assertNotIn('owner closes in Jira', result['reason'])
+        self.assertFalse(read.called)
+
+    def test_malformed_history_without_current_assignment_cannot_fall_back_to_software(self):
+        from agentic.canonical import canonical
+        from agentic.continuous_controller import _batch_closure_contract, jira_assignment_state
+        for mode in ('container', 'record', 'missing_delivery', 'wrong_ticket'):
+            self.setUp()
+            store, config = self.unverified_lifecycle_fixture('design_procedure', 'recovered')
+            issue = self.contract['ticket']
+            state = jira_assignment_state(store)
+            history = state['tier_assignment_history'][issue]
+            if mode == 'container':
+                state['tier_assignment_history'][issue] = {'corrupt': history[0]}
+            elif mode == 'record':
+                history[0] = None
+            elif mode == 'missing_delivery':
+                history[0].pop('delivery')
+            else:
+                history[0]['ticket_key'] = 'EX-999'
+            with store.transaction() as db:
+                db.execute('INSERT OR REPLACE INTO controller_meta VALUES(?,?)',
+                    ('intake_assignment_state', canonical(state).decode()))
+            with self.subTest(mode=mode), self.assertRaises(ValidationError):
+                _batch_closure_contract(store, config, {'issue_id': issue}, legacy_software=True)
+
+    def test_sealed_malformed_abandoned_delivery_cannot_be_superseded(self):
+        from agentic.canonical import canonical
+        from agentic.continuous_controller import _batch_closure_contract, jira_assignment_state
+        from agentic.intake_assignment import _seal
+        for delivery in (None, {'delivery_path': 'design_procedure', 'contract_hash': 'invalid'}):
+            self.setUp()
+            store, config = self.replacement_delivery_assignment('design_procedure')
+            state = jira_assignment_state(store)
+            issue = self.contract['ticket']
+            history = state['tier_assignment_history'][issue]
+            history[0]['delivery'] = delivery
+            history[0] = _seal(history[0])
+            with store.transaction() as db:
+                db.execute('INSERT OR REPLACE INTO controller_meta VALUES(?,?)',
+                    ('intake_assignment_state', canonical(state).decode()))
+            with self.subTest(delivery=delivery), self.assertRaises(ValidationError):
+                _batch_closure_contract(store, config, {'issue_id': issue})
+
     def unverified_delivery_assignment(self, store, config, path, mode):
         from agentic.continuous_controller import (jira_assignment_state,
             recover_jira_assignment, save_jira_assignment)

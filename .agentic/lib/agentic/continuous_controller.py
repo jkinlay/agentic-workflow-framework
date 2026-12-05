@@ -2208,26 +2208,55 @@ def _batch_closure_contract(store, config, binding, supplied=None, *, legacy_sof
 	state = jira_assignment_state(store)
 	current = state.get('tier_assignments', {}).get(issue)
 	history = state.get('tier_assignment_history', {}).get(issue, [])
+	reason = ('UNVERIFIED: accepted intake needs a verified current delivery assignment; '
+		're-run intake assignment, or BLOCK with read_assignment')
+	if closure:
+		from .intake_assignment import verify_assignment_record
+		# Validate storage before discovering bindings: malformed history must
+		# never disappear into the legacy software fallback when current is absent.
+		_require(isinstance(history, list), reason)
+		for record in ([current] if current is not None else []) + history:
+			verify_assignment_record(record)
+			_require(record.get('ticket_key') == issue, reason)
+			if 'delivery' in record:
+				intake_delivery({'_awf_runtime': {'intake_assignments': {issue: record}}}, issue)
 	retained_delivery = [record for record in [current, *history]
 		if isinstance(record, dict) and 'delivery' in record]
 	if closure and retained_delivery:
-		# A receipt in history is still an intake binding, even when recovery
-		# cleared its stop without making the assignment current. Never let an
-		# absent or stale current copy turn that binding into software delivery.
-		reason = 'UNVERIFIED: accepted intake needs a verified current delivery assignment'
 		_require(isinstance(current, dict) and 'delivery' in current and
 			isinstance(current.get('jira'), dict) and current['jira'].get('read_back_status') == 'VERIFIED', reason)
-		_require(all(record['delivery'] == current['delivery'] for record in retained_delivery), reason)
-		_require(all(record == current for record in history
-			if record.get('assignment_id') == current.get('assignment_id')), reason)
+		# save_jira_assignment appends new IDs and replaces receipts in place.
+		# Only the retained sequence can establish supersession, not wall time.
+		_require(isinstance(history, list) and history and history[-1] == current, reason)
+		seen = set()
+		for record in history:
+			_require(record['assignment_id'] not in seen, reason)
+			previous = record.get('previous_assignment_id')
+			_require(previous is None or previous in seen, reason)
+			seen.add(record['assignment_id'])
+			receipt = record.get('jira')
+			_require(isinstance(receipt, dict) and receipt.get('writes_stopped') is not True, reason)
+			if receipt.get('read_back_status') == 'NOT_ATTEMPTED':
+				# Recovery may abandon a failed first read, never a partial write.
+				# The verified current copy must occur strictly later in history.
+				prior_receipts = record.get('jira_receipts', [])
+				_require(record['assignment_id'] != current['assignment_id'] and
+					receipt.get('mutation_attempted', False) is False and
+					receipt.get('write_stage', 'read_before') == 'read_before' and
+					isinstance(prior_receipts, list) and all(isinstance(prior, dict) and
+						(prior.get('read_back_status') in {'DISABLED', 'NOT_ATTEMPTED'} or
+						 prior.get('mutation_attempted') is False and prior.get('write_stage') == 'read_before')
+						for prior in prior_receipts), reason)
+				continue
+			_require(receipt.get('read_back_status') == 'VERIFIED' and
+				('delivery' not in record or record['delivery'] == current['delivery']), reason)
 	if issue in state.get('tier_assignments', {}):
 		from .intake_assignment import load_runtime_assignments
 		working = dict(config)
 		working.pop('_awf_runtime', None)
 		load_runtime_assignments(working, state, ticket_key=issue)
 		retained = intake_delivery(working, issue)
-		_require(not closure or not retained_delivery or retained is not None,
-			'UNVERIFIED: accepted intake needs a verified current delivery assignment')
+		_require(not closure or not retained_delivery or retained is not None, reason)
 		_require(accepted is None or accepted == retained, 'Batch accepted intake delivery changed')
 		config, accepted = working, retained
 	# Ordinary software lifecycle calls predate intake delivery bindings. Keep
@@ -2724,7 +2753,10 @@ def _observe_owner_jira_closeout(store, config, *, binding, provider, producer_i
 					transition_id=transition_id, merge_result_id=merge_result_id,
 					read_current_status=read_current_status)
 	except Exception as exc:
-		return {'planned': False, 'status': 'HELD', 'reason': reason + '; ' + str(exc), 'writes_stopped': False, 'execution_authority': False}
+		message = str(exc)
+		if not message.startswith('UNVERIFIED: accepted intake needs a verified current delivery assignment'):
+			message = reason + '; ' + message
+		return {'planned': False, 'status': 'HELD', 'reason': message, 'writes_stopped': False, 'execution_authority': False}
 
 
 def _retain_owner_jira_closeout(store, config, *, binding, provider, producer_id, run_id, now,

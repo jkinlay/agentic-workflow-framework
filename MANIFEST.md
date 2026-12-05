@@ -127,7 +127,7 @@ The machine manifest excludes itself and this human-readable file to avoid recur
 | `.agentic/lib/agentic/codex_skill.py` | `e48178498d561215482d0c11b5da26d1b7d39912dd40eae96478d4e34a6d3ec9` |
 | `.agentic/lib/agentic/configuration.py` | `d7fcad045d74dd50deb62495c7c4dd7a0ceedbf6779982ee241140b06aa3472f` |
 | `.agentic/lib/agentic/continuation.py` | `4a723d42d4a83d9d9c2784b6196dad0c79c68ddf638893daed6da543d0c8e3db` |
-| `.agentic/lib/agentic/continuous_controller.py` | `df48d897b534ad579d6cdfc21dbf4b0f0d685e04731c36a1ac467d0c89e403c4` |
+| `.agentic/lib/agentic/continuous_controller.py` | `a9a3d256e72198682fc818fe15f8cbebf503c40f778a1382ec532d745b39020a` |
 | `.agentic/lib/agentic/contracts.py` | `9ba00d3ebc7694c4e94251a54a4224623b0789a8a1d676dc7f54036de24a972a` |
 | `.agentic/lib/agentic/controller_state.py` | `71cf3884ba8a309b049d37c203c5ce3c84b8d14d4ba6078b8b898c0f03eb4b50` |
 | `.agentic/lib/agentic/delivery.py` | `289e332a8e63db62f86c318371fbc77eec597f5a6cfda3f945a1aa697cb1c903` |
@@ -602,7 +602,7 @@ The machine manifest excludes itself and this human-readable file to avoid recur
 | `.agentic/tests/test_continuous_controller_planning.py` | `eee557af7eda09f72c62e652cc2d8b98171d09aeb0be706afd77e2b0dcc06daf` |
 | `.agentic/tests/test_controller_state_sidecars.py` | `a43b48d4468b89970ce9fe706c6d4cc8d445c0172c757ad6f4fb500e25020ca0` |
 | `.agentic/tests/test_controller_switches_195.py` | `de8fddd23abfa45c1d9e5e81d58c3a643f0d0c3719db92ffb736163e8cfbd800` |
-| `.agentic/tests/test_delivery_path_findings.py` | `e96428690be992e7f2749758d95e076f6132790b3a94fd808249470d128c45e8` |
+| `.agentic/tests/test_delivery_path_findings.py` | `2590fb8acd61abc91bfa0ffd8843a4bb44e67bea0ced33167375e8295b7841a3` |
 | `.agentic/tests/test_delivery_paths.py` | `d81948ce4e0f681d895da26cdd0acfa3a5c2fd5ac3a1bed893108e541c2868da` |
 | `.agentic/tests/test_external_resources.py` | `fd70b11e804bb3a07c4f8adab48e0a9674bea5ac83718925ff6181530c8f371e` |
 | `.agentic/tests/test_external_resources_cli.py` | `73aca73427ab8e45e856a124850a66e1c59e023ebe1093ab9a2148e02c1a522c` |
@@ -763,7 +763,7 @@ The machine manifest excludes itself and this human-readable file to avoid recur
 | `.agentic/upgrade/blobs/da8c1e0121daddc22579b061661c9c08ff0745a905ee0f1381492af6b9b77900` | `da8c1e0121daddc22579b061661c9c08ff0745a905ee0f1381492af6b9b77900` |
 | `.agentic/upgrade/known-versions-1.9.7.json` | `4d07fad2ec7b8d5212520a61520ff73eb0a6e0bec48a41ad5174c89819322d62` |
 | `.agentic/upgrade/known-versions.json` | `c23e52241fb3517103af8fb0cc1e97c330ebf9967d52073dff89cbf0277871b8` |
-| `.agentic/validation/five-slot-adversarial-regressions.json` | `38f38889713c37b0f9d0c0443d2586ff2bdcae9d4f6a3638554fce307fd30edd` |
+| `.agentic/validation/five-slot-adversarial-regressions.json` | `c56aed6fae397bba3c7d6637d9192cf32dd33a947ec51a68f248545c859b9cc5` |
 | `.agentic/validation/pr26-owner-accepted-finding-provenance.json` | `b9254e379df2a3bbe408fd5cd9d8a6148b660a9c3df93d97c0f1baeaf33cb6f9` |
 | `.agentic/validation/reference-tests.json` | `a47a1b470324b265f69f96299594b83ea7374e7a767039443c7b5b78bb0c7ada` |
 | `.agentic/workflow-version.yaml` | `2fc7aaae4da5627bd781ec1210e968dbaa93f4a11f3550c764cbc6cac4f41255` |

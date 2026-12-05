@@ -1873,6 +1873,78 @@
       "regression_id": "AWF322-S6-F01-OWNER",
       "source_finding_id": "AWF322-PR331-F01-RETAINED-INTAKE-OWNER",
       "test_id": "DeliveryFindingTests.test_unverified_intake_blocks_owner_closure_observation"
+    },
+    {
+      "category": "receipt-replay",
+      "evidence_path": ".agentic/tests/test_delivery_path_findings.py",
+      "name": "Later verified intake supersedes only earlier unattempted bindings with terminal guards",
+      "permanent": true,
+      "regression_id": "AWF322-S7-SUPERSEDE",
+      "source_finding_id": "AWF322-PR331-S6-SECOND-LOOK-MAJOR",
+      "test_id": "DeliveryFindingTests.test_later_verified_intake_supersedes_unattempted_binding_with_terminal_guard"
+    },
+    {
+      "category": "receipt-replay",
+      "evidence_path": ".agentic/tests/test_delivery_path_findings.py",
+      "name": "Unattempted binding without a later verified intake refuses",
+      "permanent": true,
+      "regression_id": "AWF322-S7-UNATTEMPTED",
+      "source_finding_id": null,
+      "test_id": "DeliveryFindingTests.test_unattempted_binding_without_later_verified_intake_still_refuses"
+    },
+    {
+      "category": "receipt-replay",
+      "evidence_path": ".agentic/tests/test_delivery_path_findings.py",
+      "name": "Unknown binding survives later verified intake",
+      "permanent": true,
+      "regression_id": "AWF322-S7-UNKNOWN",
+      "source_finding_id": null,
+      "test_id": "DeliveryFindingTests.test_unknown_binding_is_not_superseded_by_verified_intake"
+    },
+    {
+      "category": "receipt-replay",
+      "evidence_path": ".agentic/tests/test_delivery_path_findings.py",
+      "name": "Unattempted binding after verified intake refuses",
+      "permanent": true,
+      "regression_id": "AWF322-S7-ORDER",
+      "source_finding_id": null,
+      "test_id": "DeliveryFindingTests.test_unattempted_binding_after_verified_intake_still_refuses"
+    },
+    {
+      "category": "receipt-replay",
+      "evidence_path": ".agentic/tests/test_delivery_path_findings.py",
+      "name": "Corrupt conflicting duplicate or partial history cannot be superseded",
+      "permanent": true,
+      "regression_id": "AWF322-S7-CORRUPTION",
+      "source_finding_id": null,
+      "test_id": "DeliveryFindingTests.test_corrupt_or_conflicting_history_cannot_be_superseded"
+    },
+    {
+      "category": "receipt-replay",
+      "evidence_path": ".agentic/tests/test_delivery_path_findings.py",
+      "name": "Owner intake refusal names assignment recovery without Jira closure advice",
+      "permanent": true,
+      "regression_id": "AWF322-S7-REMEDY",
+      "source_finding_id": "AWF322-PR331-S6-SECOND-LOOK-MINOR",
+      "test_id": "DeliveryFindingTests.test_owner_unverified_intake_refusal_names_assignment_recovery_only"
+    },
+    {
+      "category": "receipt-replay",
+      "evidence_path": ".agentic/tests/test_delivery_path_findings.py",
+      "name": "Malformed history without current intake cannot fall back to software",
+      "permanent": true,
+      "regression_id": "AWF322-S7-STORAGE",
+      "source_finding_id": null,
+      "test_id": "DeliveryFindingTests.test_malformed_history_without_current_assignment_cannot_fall_back_to_software"
+    },
+    {
+      "category": "receipt-replay",
+      "evidence_path": ".agentic/tests/test_delivery_path_findings.py",
+      "name": "Malformed sealed abandoned delivery cannot be superseded",
+      "permanent": true,
+      "regression_id": "AWF322-S7-DELIVERY-SHAPE",
+      "source_finding_id": null,
+      "test_id": "DeliveryFindingTests.test_sealed_malformed_abandoned_delivery_cannot_be_superseded"
     }
   ]
 }
