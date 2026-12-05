@@ -677,7 +677,7 @@ The machine manifest excludes itself and this human-readable file to avoid recur
 | `.agentic/tests/test_reporting_e5_regressions.py` | `86dfe4e00d3c37b3067e23a69394b4f789425cdd82c61639e2e1ef749304eb8c` |
 | `.agentic/tests/test_reporting_e6_regressions.py` | `722554fa356bc0aaaaeb3decd7a551f97cad4eb9140a66743fe013ec4785dc9a` |
 | `.agentic/tests/test_reporting_e7_regressions.py` | `81e08a51d74dc275ff6dbb543b34f31755ad7c71a78e0a25942faa7273f14c16` |
-| `.agentic/tests/test_reporting_e8_regressions.py` | `3a981e9cf77c169a94649c44a31f53ea7f570614d82740832393f667364824db` |
+| `.agentic/tests/test_reporting_e8_regressions.py` | `95df9a678102ce0ecd39f49d48d8d661ca4d41e1e92af8614ab9d1f789a337a6` |
 | `.agentic/tests/test_reporting_e9_regressions.py` | `3dac46024a366c071abb8de29b072f276ea98ab49761b130a1f9a784dc2ac090` |
 | `.agentic/tests/test_reporting_fixtures.py` | `b2b2683ef7172a2885b9978d419d5a19baccecfb6d33804664163b5ee74b6558` |
 | `.agentic/tests/test_reporting_owner_admission.py` | `81a1aa76c570226a3375a2b3c65ece02768aa7e7635679ac2eb96a83f39951bd` |
