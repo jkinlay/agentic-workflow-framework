@@ -213,6 +213,47 @@ def _posix_inventory(tree):
     return sorted(files), frozenset(directories), modes, alias
 
 
+
+def secure_runtime_permissions(stage):
+    """Remove group/world write bits from a fresh, exclusively owned stage.
+
+    Validate the entire no-follow inventory before any mutation. Pinned directory
+    descriptors and authenticated single-link file descriptors confine chmod to
+    this stage; the sole lib64 -> lib alias is never followed or modified.
+    Existing runtimes are only compared, never repaired for reuse.
+    """
+    if os.name != 'posix':
+        return
+    with Tree(stage) as tree:
+        files, directories, modes, alias = _posix_inventory(tree)
+        for relative in sorted(directories):
+            if modes[relative] & 0o022:
+                descriptor = tree._pin_absolute(tree.root / relative)
+                tree.check_parents()
+                os.fchmod(descriptor, modes[relative] & ~0o022)
+        for relative in files:
+            if not modes[relative] & 0o022:
+                continue
+            expected = tree.entry_identity(relative)
+            _parent, handle, name = tree.parent(relative)
+            descriptor = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=handle)
+            try:
+                info = os.fstat(descriptor)
+                identity = (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_nlink)
+                if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or
+                        identity != expected or stat.S_IMODE(info.st_mode) != modes[relative]):
+                    raise ValidationError('RUNTIME_STAGE_PERMISSIONS: file changed: ' + relative)
+                tree.check_entry(relative, expected)
+                os.fchmod(descriptor, modes[relative] & ~0o022)
+                tree.check_entry(relative, expected)
+            finally:
+                os.close(descriptor)
+        secured = {relative: mode & ~0o022 for relative, mode in modes.items()}
+        if _posix_inventory(tree) != (files, directories, secured, alias):
+            raise ValidationError('RUNTIME_STAGE_PERMISSIONS: inventory changed during normalization')
+        tree.check_parents()
+
+
 def compare_runtime(runtime, stage):
     """Return None for equality, otherwise a replacement reason; execute nothing.
 

@@ -92,6 +92,8 @@ class PosixActivationTests(unittest.TestCase):
             if not (stage / 'lib64').is_symlink():
                 self.skipTest('Host venv builder does not create lib64 alias')
             self.assertEqual('lib', os.readlink(stage / 'lib64'))
+            from agentic.runtime_reuse import secure_runtime_permissions
+            secure_runtime_permissions(stage)
             shutil.copytree(stage, final, symlinks=True)
             # The copy still names the stage; regenerate only activation lines.
             for relative in posix_scripts(stage):
@@ -197,6 +199,39 @@ class PosixActivationTests(unittest.TestCase):
                 (final / relative).write_bytes(original)
 
 
+class WindowsActivationFormatTests(unittest.TestCase):
+    def test_cpython_windows_formats_relocate_exactly_and_preserve_powershell(self):
+        import venv
+        from test_runtime_activation_templates import literal
+        from agentic.runtime_reuse import relocate_activation
+        powershell = (Path(venv.__file__).parent / 'scripts/common/Activate.ps1').read_bytes()
+        self.assertNotIn(b'__VENV_', powershell)
+        self.assertIn(b'$VenvDir = $VenvExecDir.Parent.FullName', powershell)
+        self.assertIn(b'$env:VIRTUAL_ENV = $VenvDir', powershell)
+        # Batch formats include early unquoted and later quoted patch releases.
+        for version, form in ((11, 'unquoted'), (12, 'legacy-quoted'),
+                              (13, 'unquoted'), (13, 'modern-quoted')):
+            with self.subTest(version=version, form=form), tempfile.TemporaryDirectory() as raw:
+                stage = Path(raw) / ('.venv.staging-' + 'a' * 32)
+                final = stage.with_name('.venv')
+                (stage / 'Scripts').mkdir(parents=True)
+                def batch(root):
+                    lines = ['VIRTUAL_ENV=' + str(root), 'PROMPT=(' + root.name + ') %PROMPT%',
+                             'VIRTUAL_ENV_PROMPT=' + (root.name if form == 'modern-quoted' else '(' + root.name + ') ')]
+                    return ('@echo off\r\n' + '\r\n'.join(
+                        'set "' + line + '"' if form == 'modern-quoted' or form == 'legacy-quoted' and index != 1
+                        else 'set ' + line for index, line in enumerate(lines)) + '\r\nrem retained\r\n').encode()
+                (stage / 'Scripts/activate.bat').write_bytes(batch(stage))
+                (stage / 'Scripts/activate').write_bytes(literal(version, 'activate', stage))
+                (stage / 'Scripts/Activate.ps1').write_bytes(powershell)
+                relocate_activation(stage, final)
+                self.assertEqual(batch(final), (stage / 'Scripts/activate.bat').read_bytes())
+                self.assertEqual(literal(version, 'activate', final), (stage / 'Scripts/activate').read_bytes())
+                self.assertEqual(powershell, (stage / 'Scripts/Activate.ps1').read_bytes())
+                for script in (stage / 'Scripts').iterdir():
+                    self.assertNotIn(stage.name.encode(), script.read_bytes())
+
+
 class FinalActivationTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -242,7 +277,11 @@ class FinalActivationTests(unittest.TestCase):
                 raw = (final / relative).read_text(encoding='utf-8')
                 self.assertNotIn('.venv.staging-', raw)
                 if relative.endswith('.bat'):
-                    self.assertIn('set "VIRTUAL_ENV=' + str(final) + '"', raw)
+                    import venv
+                    template = Path(venv.__file__).parent / 'scripts/nt/activate.bat'
+                    assignment = next(line for line in template.read_text(encoding='utf-8').splitlines()
+                                      if line.startswith(('set VIRTUAL_ENV=', 'set "VIRTUAL_ENV=')))
+                    self.assertIn(assignment.replace('__VENV_DIR__', str(final)), raw.splitlines())
                     self.assertTrue(any(line in raw.splitlines() for line in
                                         ('set "PROMPT=(.venv) %PROMPT%"', 'set PROMPT=(.venv) %PROMPT%')))
                 else:

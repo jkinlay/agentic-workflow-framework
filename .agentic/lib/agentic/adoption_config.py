@@ -738,6 +738,10 @@ def _ensure_installed_runtime(destination, wheelhouse=None, *, prepared_wheelhou
         site_packages = _runtime_site_packages(stage_interpreter, root, stage)
         site_packages.mkdir(parents=True, exist_ok=True)
         expected_files = _extract_locked_wheels(artifacts, site_packages)
+        from .runtime_reuse import secure_runtime_permissions
+        tree.check_entry(stage_relative, stage_identity, directory=True)
+        secure_runtime_permissions(stage)
+        tree.check_entry(stage_relative, stage_identity, directory=True)
         _validate_runtime(stage_interpreter, root, stage, expected_versions, expected_files)
         if runtime_only and had_previous:
             from .runtime_reuse import compare_runtime

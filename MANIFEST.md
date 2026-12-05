@@ -115,7 +115,7 @@ The machine manifest excludes itself and this human-readable file to avoid recur
 | `.agentic/launch-surfaces.json` | `10a85af93c9b5e224b30e37232cc6e30e265e10e54dd46f74db739293ce86e8b` |
 | `.agentic/lib/agentic/__init__.py` | `88b32f93f1bb5d80292b4996f85a8bd2c4b6f56defc8673bef0306876395034e` |
 | `.agentic/lib/agentic/activation.py` | `ebb73dee3a03be049b46cb11787c77ace16965e938bb2fc371e07851ad00deb7` |
-| `.agentic/lib/agentic/adoption_config.py` | `a33fe3ebbc43a2105f01043388855e3c81799ceb72356f3916e2f187ba876bd9` |
+| `.agentic/lib/agentic/adoption_config.py` | `ae8d658770850f5aa7f1a1723cb92cf59c30ecdd5be885e25d3e3af8c9469295` |
 | `.agentic/lib/agentic/adoption_status.py` | `31c682fc4062a57e5d9392ba11a2dcf5431ea8a90b1195efe1be3f4b02ae4118` |
 | `.agentic/lib/agentic/authorization.py` | `e5e5a6854b5847a64832bceac4115572505875cf58109632485faa045e6e35a4` |
 | `.agentic/lib/agentic/budget_enrollment.py` | `2812e66849da2a18f694df06bb3d463eff1748bfa265d2a82b2dc0075781b532` |
@@ -223,7 +223,7 @@ The machine manifest excludes itself and this human-readable file to avoid recur
 | `.agentic/lib/agentic/rules_activation.py` | `2d46d32f2f5ad06675cae83911e7a5413024872259ed07efbf1b0f0dad36bb19` |
 | `.agentic/lib/agentic/runtime_commands.py` | `224c60bc6c9e0ff7f70534f87b1e8065e464254360666642102568d3dd1c77da` |
 | `.agentic/lib/agentic/runtime_provision.py` | `d671a65d49a906bf36d734487d86ea72c21d6e86943e34c04d45c18472225ddb` |
-| `.agentic/lib/agentic/runtime_reuse.py` | `f24d220040469ee882bb2bdf49b41b821c21b469d93dd1c5c912cbaf730dd408` |
+| `.agentic/lib/agentic/runtime_reuse.py` | `b49f4a7e02a1a001a051eb787447bd08a2b76d79cda9070087a69fe902d62172` |
 | `.agentic/lib/agentic/runtime_tags.py` | `f8119f049548c026ea11718a17bf75779ee416905a3732628ee07ee40fc6d1ed` |
 | `.agentic/lib/agentic/safeio.py` | `8782ac7be60f17d80d5f070389d2b4cc13e1b7d8c1df177e946ea14e5d157292` |
 | `.agentic/lib/agentic/self_test_shards.py` | `87c3976c4ff0619a169960dc600ae3de2c7ad2c3d48cef527afba88e6b51bd3b` |
@@ -714,9 +714,10 @@ The machine manifest excludes itself and this human-readable file to avoid recur
 | `.agentic/tests/test_routing_cli.py` | `b35ef80596be581f491856bda3fbd018cd2198c03ff083a8d11df380df2b2bae` |
 | `.agentic/tests/test_routing_integration.py` | `1a4da8c5c10c9208181562518f8659b6d50b61f057c6e97c99c886506a05e4d6` |
 | `.agentic/tests/test_rules_activation.py` | `faa7faebc82aacf103aff9a6171b656b3f471263931cc562eb1a1987457ef28f` |
-| `.agentic/tests/test_runtime_activation_paths.py` | `9c5f6b258cd838e5fe087837065a8ea01170c219704540bb68b0e6456ca5f31c` |
+| `.agentic/tests/test_runtime_activation_paths.py` | `d8585127dc03ffcc2b208fb3a43c8bda440639eed44b5b408a64ca0c72921a9e` |
 | `.agentic/tests/test_runtime_activation_templates.py` | `2c3f4a8aa09e1403a97a6d0feef9e4888ad6254a6405fe350863205694291495` |
 | `.agentic/tests/test_runtime_commands_quoting.py` | `981ce53034a290f64c81407e400ba349fd04dfcac558f8cd373f20b92113cffb` |
+| `.agentic/tests/test_runtime_stage_permissions.py` | `4949c4f50314bc25b7b0ead2704ef3a06b7d56a5b5e3f529cb990be031e35ec3` |
 | `.agentic/tests/test_runtime_static_reuse.py` | `e98abba481bed645b9fb08f437e9898a5e6152cc46e1b1148dfbf9b0579344c4` |
 | `.agentic/tests/test_safeio_canonical_load.py` | `929e54fb98da77c36b261a4b244c18907143bc71e92cbfd6c0072fd2b85bcc0e` |
 | `.agentic/tests/test_safeio_channels.py` | `df344cd57d5996235048a298de461fdde8f2d20335775fced7002a3638c0e107` |
