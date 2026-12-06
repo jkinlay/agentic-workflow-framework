@@ -254,9 +254,8 @@ class GluedProseTests(unittest.TestCase):
                     self.assertEqual([], hygiene.glued_prose(body))
 
     def test_unicode_token_edges_and_nested_markdown_cannot_hide_glue(self):
-        categories = {'Pe', 'Pf', 'Pi', 'Ps', 'Po'}
         edges = [chr(value) for value in range(sys.maxunicode + 1)
-                 if unicodedata.category(chr(value)) in categories]
+                 if unicodedata.category(chr(value)).startswith("P")]
         self.assertTrue({'\uff09', '\u3009'} <= set(edges))
         chain = 'owner-reviewer-critic-gate-owner'
         for edge in [*edges, '*', '_', '~', '**', '__', '~~', '**_~']:
@@ -300,11 +299,12 @@ class GluedProseTests(unittest.TestCase):
 
     def test_every_single_and_double_unicode_edge_combination(self):
         from itertools import chain, product
-        categories = {'Pe', 'Pf', 'Pi', 'Ps', 'Po', 'Pd'}
         edges = [chr(value) for value in range(sys.maxunicode + 1)
-                 if unicodedata.category(chr(value)) in categories]
+                 if unicodedata.category(chr(value)).startswith("P")]
         edges.extend(['\u2212', '*', '_', '~'])
         self.assertTrue({'\u2014', '\u2013', '\uff0d', '\u2212'} <= set(edges))
+        self.assertEqual({'Pc', 'Pd', 'Ps', 'Pe', 'Pi', 'Pf', 'Po'},
+                         {unicodedata.category(edge) for edge in edges if edge != '\u2212' and edge != '~'})
         core = 'owner-reviewer-critic-gate-owner'
         expected = [(1, 'GLUED_HYPHEN_PROSE')]
         controls = ('3\u20135 2024\uff0d2026 owner \u2212 reviewer',
@@ -323,6 +323,29 @@ class GluedProseTests(unittest.TestCase):
             control = controls[sum(map(ord, edge)) % len(controls)]
             self.assertEqual([], hygiene.glued_prose(edge + control + edge),
                              ascii(edge + control + edge))
+
+    def test_round_four_connector_edges_fail_release_check(self):
+        root = self.release_root()
+        core = 'owner-reviewer-critic-gate-owner'
+        connectors = [chr(value) for value in range(sys.maxunicode + 1)
+                      if unicodedata.category(chr(value)) == 'Pc']
+        self.assertTrue({'\u203f', '\uff3f'} <= set(connectors))
+        for connector in connectors:
+            for body in (core + '.' + connector, core + connector + '.',
+                         connector + '.' + core + '.' + connector):
+                with self.subTest(body=ascii(body)):
+                    (root / 'README.md').write_text('# Guide\n' + body, encoding='utf-8')
+                    with self.assertRaisesRegex(ValidationError, r'README.md:2: GLUED_HYPHEN_PROSE'):
+                        hygiene.check_release(root)
+            # A connector between word characters remains internal.
+            internal = 'owner' + connector + 'reviewer'
+            self.assertEqual(internal, hygiene.prose_token_core(
+                hygiene.re.match(r'\S+', internal)))
+        for identifier in ('owner_review_id,critic_id',
+                           'owner_reviewer_critic_gate_owner',
+                           'owner-reviewer_critic-gate-owner'):
+            self.assertEqual([], hygiene.glued_prose(identifier))
+
 
 if __name__ == '__main__':
     unittest.main()

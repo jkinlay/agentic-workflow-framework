@@ -69,18 +69,18 @@ PROSE_TECHNICAL = re.compile(
 )
 # Normalize only the classification view; source bytes and word counts stay intact.
 PROSE_COMMAS = {',', '\uff0c', '\ufe50', '\u3001', '\u060c'}
-TOKEN_EDGE_CATEGORIES = {'Pe', 'Pf', 'Pi', 'Ps', 'Po', 'Pd'}
 
 
 def prose_token_core(match, *, mask_options=False):
-    """Blank punctuation/formatting edges while preserving source offsets."""
+    """Trim all Unicode punctuation/formatting edges, preserving offsets."""
     token = match.group()
     start, end = 0, len(token)
 
     def edge(character):
-        return (unicodedata.category(character) in TOKEN_EDGE_CATEGORIES
+        return (unicodedata.category(character).startswith("P")
                 or character in '*_~\u2212')
 
+    # Consume mixed edges until stable; internal punctuation stays untouched.
     while start < end and edge(token[start]):
         if mask_options:
             option = re.match(PROSE_OPTION, token[start:])
