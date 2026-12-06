@@ -64,8 +64,20 @@ class TestOnlyReviewHost:
                 f"{candidate['pr_number']}"
             ),
             "body": terminal["posting_observation"]["body_bytes"],
-            "base": {"repo": {"id": candidate["repository_id"]}},
+            "head": {"sha": candidate["head_sha"]},
+            "base": {"repo": {
+                "id": candidate["repository_id"],
+                "full_name": candidate["repository"],
+            }},
+            "body_html": "\n".join(
+                f'<a id="user-content-review-verdict-{verdict["round"]}-'
+                f'{verdict["record_id"]}"></a>'
+                for verdict in bundle["review_verdicts"]
+            ),
         }
+
+    def rendered_pull_request(self, candidate):
+        return self.api(f"pulls/{candidate['pr_number']}")
 
     def api(self, suffix):
         return copy.deepcopy(self.responses[suffix])

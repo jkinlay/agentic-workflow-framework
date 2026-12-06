@@ -49,6 +49,9 @@ class GitHubTransportDouble:
     def __init__(self):
         self.responses = {}
 
+    def rendered_pull_request(self, candidate):
+        return self.api(f"pulls/{candidate['pr_number']}")
+
     def api(self, suffix):
         return copy.deepcopy(self.responses[suffix])
 
@@ -116,10 +119,15 @@ class CollectorOvercapApprovalTests(Fixture):
             "number": candidate["pr_number"],
             "html_url": prefix,
             "body": pr_body,
+            "body_html": pr_body.replace('id="review-verdict-',
+                                         'id="user-content-review-verdict-'),
             "head": {"sha": candidate["head_sha"]},
             "base": {
                 "sha": candidate["target_base_sha"],
-                "repo": {"id": candidate["repository_id"]},
+                "repo": {
+                    "id": candidate["repository_id"],
+                    "full_name": candidate["repository"],
+                },
             },
         }
 
