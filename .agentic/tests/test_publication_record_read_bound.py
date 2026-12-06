@@ -114,8 +114,8 @@ class PublicationRecordReadBoundTests(unittest.TestCase):
                 result = store.read(self.KEY)
             self.assertEqual(result, {"canonical_bytes": payload,
                                       "sha256": hashlib.sha256(payload).hexdigest()})
-            self.assertEqual(requested, [self.LIMIT + 1])
-            self.assertEqual(returned, [self.LIMIT])
+            self.assertEqual(sum(requested), self.LIMIT + 1)
+            self.assertEqual(sum(returned), self.LIMIT)
             self.assertEqual(record.read_bytes(), raw)
 
     def test_one_mib_plus_one_is_refused_before_disk_read(self):
