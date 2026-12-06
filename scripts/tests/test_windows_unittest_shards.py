@@ -63,14 +63,19 @@ class ShardTests(unittest.TestCase):
                     records.append(record)
         return records
 
-    def test_unit_shards_are_twelve_and_cover_new_indices(self):
-        self.assertEqual(tuple(range(12)), runner.SHARDS)
+    def test_unit_shards_are_fourteen_and_cover_new_indices(self):
+        self.assertEqual(tuple(range(14)), runner.SHARDS)
         for suite in ROOTS:
             for index in range(100):
-                self.write(suite, f'test_twelve_{index:03}.py', PASSING)
+                self.write(suite, f'test_fourteen_{index:03}.py', PASSING)
+        for path in runner.HEAVY_MODULE_SHARDS:
+            suite, name = path.rsplit('/', 1)
+            self.write(suite, name, PASSING)
         allocation = self.allocation()
         for suite in ROOTS:
             self.assertTrue(all(allocation[suite][index] for index in (9, 10, 11)))
+        self.assertTrue(all(any(allocation[suite][index] for suite in ROOTS)
+                            for index in (12, 13)))
         runner.guard(self.root, allocation)
 
     def test_allocation_is_path_hashed_per_suite_and_order_independent(self):
@@ -116,15 +121,15 @@ class ShardTests(unittest.TestCase):
         expected = {
             '.agentic/tests/test_awf238_migration_identity.py': 7,
             '.agentic/tests/test_awf238_same_version_identity.py': 9,
-            '.agentic/tests/test_awf243_review_regressions.py': 1,
+            '.agentic/tests/test_awf243_review_regressions.py': 8,
             '.agentic/tests/test_awf307_combined_visibility.py': 10,
             '.agentic/tests/test_awf307_excluded_refusal_proofs.py': 4,
             '.agentic/tests/test_awf307_jira_owner_policy.py': 10,
             '.agentic/tests/test_awf307_jira_whole_repository.py': 3,
             '.agentic/tests/test_awf307_queue_owner_policy.py': 2,
-            '.agentic/tests/test_bootstrap_configuration.py': 9,
+            '.agentic/tests/test_bootstrap_configuration.py': 0,
             '.agentic/tests/test_continuous_controller_planning.py': 3,
-            '.agentic/tests/test_reporting_e10_regressions.py': 3,
+            '.agentic/tests/test_reporting_e10_regressions.py': 11,
             '.agentic/tests/test_reporting_e11_regressions.py': 3,
             '.agentic/tests/test_reporting_e16_regressions.py': 5,
             '.agentic/tests/test_reporting_e17_regressions.py': 6,
@@ -138,12 +143,13 @@ class ShardTests(unittest.TestCase):
         allocation = self.allocation()
         for path, shard in expected.items():
             suite = path.rsplit("/", 1)[0]
-            expected_shards = ([8, 9] if path == 'scripts/tests/test_installed_adopter_configuration.py'
+            expected_shards = ([9, 12] if path == 'scripts/tests/test_installed_adopter_configuration.py'
+                               else [10, 13] if path == '.agentic/tests/test_awf307_jira_owner_policy.py'
                                else [shard])
             self.assertEqual(expected_shards, [index for index, paths in allocation[suite].items()
                                        if path in paths], path)
         path = 'scripts/tests/test_installed_adopter_configuration.py'
-        self.assertEqual((9, 8), runner.WINDOWS_CASE_SPLITS[path][0])
+        self.assertEqual((9, 12), runner.WINDOWS_CASE_SPLITS[path][0])
         real = Path(__file__).resolve().parents[2] / path
         tree = ast.parse(real.read_text(encoding='utf-8'))
         names = [item.name for node in tree.body if isinstance(node, ast.ClassDef)
@@ -152,7 +158,7 @@ class ShardTests(unittest.TestCase):
         fake = type('InstalledAdopterConfigurationTests', (unittest.TestCase,),
                     {name: (lambda self: None) for name in names})
         halves = []
-        for shard in (9, 8):
+        for shard in (9, 12):
             tests = unittest.defaultTestLoader.loadTestsFromTestCase(fake)
             halves.append([case._testMethodName for case in runner.split_cases(path, tests, shard)])
         self.assertEqual(['test_installed_tests_pass_with_non_default_adopter_configuration'], halves[0])
@@ -160,6 +166,99 @@ class ShardTests(unittest.TestCase):
         self.assertEqual(set(), set(halves[0]) & set(halves[1]))
         self.assertCountEqual(names, halves[0] + halves[1])
         runner.guard(self.root, allocation)
+
+    def real_split_cases(self, path):
+        # Use isolated real discovery, as the runner does, to preserve inherited
+        # cases and avoid collisions with this process's synthetic modules.
+        completed = subprocess.run(
+            [sys.executable, '-B', '-c', """
+import importlib.util, json, sys
+from pathlib import Path
+from unittest import mock
+root = Path.cwd()
+spec = importlib.util.spec_from_file_location('runner', root / 'scripts/run_windows_unittests.py')
+runner = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(runner)
+path = sys.argv[1]
+suite = path.rsplit('/', 1)[0]
+records = {}
+for shard in (None, *runner.WINDOWS_CASE_SPLITS[path][0]):
+    loader = runner.SelectedLoader(root, [path], shard)
+    with mock.patch.dict(runner.WINDOWS_CASE_SPLITS, clear=shard is None):
+        tests = loader.discover(str(root / suite), top_level_dir=str(root / suite))
+    records[str(shard)] = dict(
+        names=[f'{type(case).__qualname__}.{case._testMethodName}'
+               for case in runner.flatten(tests)],
+        errors=loader.errors, discovered=loader.discovered,
+        split_cases=loader.split_cases)
+print(json.dumps(records))
+""", path], cwd=SCRIPT.parents[1], capture_output=True, text=True, check=False)
+        self.assertEqual(0, completed.returncode, completed.stdout + completed.stderr)
+        records = json.loads(completed.stdout)
+        for record in records.values():
+            self.assertEqual([], record['errors'])
+            self.assertEqual([path], record['discovered'])
+        return records
+
+    def test_real_jira_policy_halves_cover_every_test_exactly_once(self):
+        path = '.agentic/tests/test_awf307_jira_owner_policy.py'
+        records = self.real_split_cases(path)
+        names = records['None']['names']
+        self.assertEqual(len(names), len(set(names)))
+        self.assertEqual(74, len(names))
+        self.assertEqual(39, len({name.rsplit('.', 1)[1] for name in names}))
+        shards, first_half = runner.WINDOWS_CASE_SPLITS[path]
+        self.assertEqual((10, 13), shards)
+        self.assertEqual(set(sorted(names)[:37]), first_half)
+        halves = [records[str(shard)]['names'] for shard in shards]
+        self.assertEqual([37, 37], [len(half) for half in halves])
+        self.assertTrue(halves[0] and halves[1])
+        self.assertEqual(set(), set(halves[0]) & set(halves[1]))
+        self.assertCountEqual(names, halves[0] + halves[1])
+        for shard, half in zip(shards, halves):
+            self.assertEqual({path: len(half)}, records[str(shard)]['split_cases'])
+        self.assertNotIn(path, runner.SPLIT_MODULES)
+
+    def test_inherited_method_names_are_distinct_split_cases(self):
+        class Base(unittest.TestCase):
+            def test_shared(self):
+                pass
+
+        class Derived(Base):
+            pass
+
+        cases = [Base('test_shared'), Derived('test_shared')]
+        names = [f'{type(case).__qualname__}.{case._testMethodName}' for case in cases]
+        path = runner.JIRA_OWNER_POLICY
+        with mock.patch.dict(runner.WINDOWS_CASE_SPLITS,
+                             {path: ((10, 13), frozenset({names[0]}))}):
+            halves = [list(runner.split_cases(path, unittest.TestSuite(cases), shard))
+                      for shard in (10, 13)]
+        self.assertEqual([[cases[0]], [cases[1]]], halves)
+        self.assertCountEqual(cases, halves[0] + halves[1])
+
+    def test_duplicate_qualified_split_identity_is_refused(self):
+        class Example(unittest.TestCase):
+            def test_same(self):
+                pass
+
+        cases = [Example('test_same'), Example('test_same')]
+        for shard in (10, 13):
+            with self.subTest(shard=shard), self.assertRaisesRegex(
+                    ValueError, 'split test names are not unique'):
+                runner.split_cases(runner.JIRA_OWNER_POLICY, unittest.TestSuite(cases), shard)
+
+    def test_real_legacy_split_case_assignments_are_unchanged(self):
+        for path in (runner.UPGRADE_MATRIX, runner.INSTALLED_ADOPTER_CONFIGURATION):
+            with self.subTest(path=path):
+                records = self.real_split_cases(path)
+                shards, first_half = runner.WINDOWS_CASE_SPLITS[path]
+                for shard in shards:
+                    expected = [name for name in records['None']['names']
+                                if (name.rsplit('.', 1)[1] in first_half) == (shard == shards[0])]
+                    self.assertTrue(expected)
+                    self.assertEqual(expected, records[str(shard)]['names'])
+                    self.assertEqual({path: len(expected)}, records[str(shard)]['split_cases'])
 
     def test_production_jira_count_regression_keeps_measured_whole_module_pin(self):
         path = self.write(ROOTS[0], 'test_awf307_jira_production_counts.py', PASSING)
@@ -339,7 +438,7 @@ class ShardTests(unittest.TestCase):
                 runner.guard(self.root, allocation)
 
     def test_guard_rejects_invalid_or_absent_shard_indices(self):
-        for invalid in (-1, 12, '0', True):
+        for invalid in (-1, 14, '0', True):
             allocation = self.allocation()
             allocation[ROOTS[0]] = {key: value for key, value in allocation[ROOTS[0]].items() if key != invalid}
             allocation[ROOTS[0]][invalid] = []
@@ -414,7 +513,7 @@ class ShardTests(unittest.TestCase):
         self.assertEqual(len(selected), len(set(selected)))
 
     def test_invalid_cli_shard_fails(self):
-        for shard in (-1, 12):
+        for shard in (-1, 14):
             completed = self.invoke(shard, '--list')
             self.assertNotEqual(0, completed.returncode)
             self.assertIn('invalid choice', completed.stderr)
