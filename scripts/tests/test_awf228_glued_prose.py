@@ -3,6 +3,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+import unicodedata
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'scripts'))
@@ -220,6 +221,68 @@ class GluedProseTests(unittest.TestCase):
                 neighbor.parent.mkdir(exist_ok=True)
                 neighbor.write_text('Use-template-1.6.0\n', encoding='utf-8')
                 with self.assertRaisesRegex(ValidationError, 'current-guide.md: stale operational'):
+                    hygiene.check_release(root)
+
+
+
+    def test_all_dash_punctuation_and_comma_forms_are_classified(self):
+        # Generate the dash class from Unicode, including compatibility forms.
+        dashes = [chr(value) for value in range(sys.maxunicode + 1)
+                  if unicodedata.category(chr(value)) == 'Pd']
+        self.assertTrue({'\uff0d', '\ufe63'} <= set(dashes))
+        chain = ('owner', 'reviewer', 'critic', 'gate', 'owner')
+        for separator in [*dashes, '\u2212']:
+            for body in (separator.join(chain),
+                         'owner-reviewer' + separator + 'critic-gate-owner'):
+                with self.subTest(separator=ascii(separator), body=ascii(body)):
+                    self.assertEqual([(1, 'GLUED_HYPHEN_PROSE')],
+                                     hygiene.glued_prose(body + '.'))
+            for body in (f'3{separator}5 2024{separator}2026',
+                         f'owner {separator} reviewer {separator} critic {separator} gate {separator} owner',
+                         separator.join(chain[:4]),
+                         separator.join(chain) + '.md',
+                         '`' + separator.join(chain) + '.`'):
+                with self.subTest(control=ascii(body)):
+                    self.assertEqual([], hygiene.glued_prose(body))
+        for separator in (',', '\uff0c', '\ufe50', '\u3001', '\u060c'):
+            for body in (f'owner{separator}reviewer', f'caf\u00e9{separator}reviewer'):
+                with self.subTest(comma=ascii(body)):
+                    self.assertEqual([(1, 'GLUED_COMMA_PROSE')], hygiene.glued_prose(body))
+            for body in (f'owner{separator} reviewer', f'1{separator}234',
+                         f'owner{separator}reviewer.csv', f'`owner{separator}reviewer`'):
+                with self.subTest(control=ascii(body)):
+                    self.assertEqual([], hygiene.glued_prose(body))
+
+    def test_unicode_token_edges_and_nested_markdown_cannot_hide_glue(self):
+        categories = {'Pe', 'Pf', 'Pi', 'Ps', 'Po'}
+        edges = [chr(value) for value in range(sys.maxunicode + 1)
+                 if unicodedata.category(chr(value)) in categories]
+        self.assertTrue({'\uff09', '\u3009'} <= set(edges))
+        chain = 'owner-reviewer-critic-gate-owner'
+        for edge in [*edges, '*', '_', '~', '**', '__', '~~', '**_~']:
+            for core, code in ((chain, 'GLUED_HYPHEN_PROSE'),
+                               ('owner,reviewer', 'GLUED_COMMA_PROSE')):
+                for body in (core + '.' + edge, edge + core + '.' + edge,
+                             '.' + edge + core + edge + '.'):
+                    with self.subTest(edge=ascii(edge), body=ascii(body)):
+                        self.assertEqual([(3, code)], hygiene.glued_prose('Guide\n\n' + body))
+            for core in (chain + '.md', 'owner,reviewer.csv', 'v1.9.6-rc1',
+                         'https://example.invalid/' + chain,
+                         'owner_review_id,critic_id', 'ownerReviewer,criticGate',
+                         '`' + chain + '.`', '``owner,reviewer``',
+                         '--' + chain):
+                body = edge + core + '.' + edge
+                with self.subTest(technical=ascii(body)):
+                    self.assertEqual([], hygiene.glued_prose(body))
+
+    def test_reported_round_two_bypasses_fail_release_check(self):
+        root = self.release_root()
+        chain = 'owner-reviewer-critic-gate-owner'
+        for body in (chain + '.\uff09', chain + '.\u3009', '**' + chain + '.**',
+                     '\uff0d'.join(chain.split('-')), '\ufe63'.join(chain.split('-'))):
+            with self.subTest(body=ascii(body)):
+                (root / 'README.md').write_text('# Guide\n' + body, encoding='utf-8')
+                with self.assertRaisesRegex(ValidationError, r'README.md:2: GLUED_HYPHEN_PROSE'):
                     hygiene.check_release(root)
 
 

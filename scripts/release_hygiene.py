@@ -3,6 +3,7 @@ from pathlib import Path
 import os
 import re
 import sys
+import unicodedata
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.dont_write_bytecode = True
@@ -49,11 +50,14 @@ def count_words(body):
 # Prose checks apply to Markdown/text, independently of word budgets and
 # historical-version exemptions. Mask explicit technical syntax, retaining
 # offsets/newlines so every finding identifies the original file and line.
-PROSE_TECHNICAL = re.compile(
+PROSE_CODE = (
     r"^[ \t]{0,3}(?P<backticks>`{3,})[^\n]*\n.*?(?:^[ \t]{0,3}(?P=backticks)`*[ \t]*(?:\n|$)|\Z)"
     r"|^[ \t]{0,3}(?P<tildes>~{3,})[^\n]*\n.*?(?:^[ \t]{0,3}(?P=tildes)~*[ \t]*(?:\n|$)|\Z)"
     r"|(?P<ticks>`+)(?:(?!(?P=ticks)).)*?(?P=ticks)"
-    r"|(?<=\]\()[^\s)]+"
+)
+PROSE_TECHNICAL = re.compile(
+    PROSE_CODE
+    + r"|(?<=\]\()[^\s)]+"
     r"|\b[a-zA-Z][a-zA-Z0-9+.-]*://[^\s`<>]+"
     r"|(?<!\w)--[A-Za-z][A-Za-z0-9_-]*(?:=[^\s`<>]+)?"
     r"|(?<![\w/])(?:[A-Za-z0-9_@,.-]+/)*[A-Za-z0-9_@,-]+\.[A-Za-z][A-Za-z0-9.]*\b"
@@ -63,11 +67,26 @@ PROSE_TECHNICAL = re.compile(
     re.S | re.M,
 )
 # Normalize only the classification view; source bytes and word counts stay intact.
-PROSE_SEPARATORS = str.maketrans({
-    '\u2010': '-', '\u2011': '-', '\u2012': '-', '\u2013': '-', '\u2212': '-',
-    '\uff0c': ',',
-})
-TERMINAL_PUNCTUATION = re.compile(r"""[.,;:!?)\]}'"\u2019\u201d\u00bb\u203a]+(?=\s|$)""")
+PROSE_COMMAS = {',', '\uff0c', '\ufe50', '\u3001', '\u060c'}
+TOKEN_EDGE_CATEGORIES = {'Pe', 'Pf', 'Pi', 'Ps', 'Po'}
+
+
+def prose_token_core(match):
+    """Blank punctuation/formatting edges while preserving source offsets."""
+    token = match.group()
+    start, end = 0, len(token)
+
+    def edge(character):
+        return (unicodedata.category(character) in TOKEN_EDGE_CATEGORIES
+                or character in '*_~')
+
+    while start < end and edge(token[start]):
+        start += 1
+    while end > start and edge(token[end - 1]):
+        end -= 1
+    return ' ' * start + token[start:end] + ' ' * (len(token) - end)
+
+
 GLUED_COMMA = re.compile(r"(?<=[^\W\d_]),(?=[^\W\d_])")
 # Deliberately conservative, syntactic 'dictionary-style' rule: an entire
 # chain of >=5 ASCII lowercase words, EACH >=3 letters. No dictionary lookup
@@ -81,10 +100,14 @@ GLUED_HYPHEN = re.compile(r"(?<![\w./-])[a-z]{3,}(?:-[a-z]{3,}){4,}(?![\w./-])")
 
 def glued_prose(body):
     """Return (original line, code) for comma glue and long plain-word chains."""
-    # Remove sentence endings before classifying technical atoms, so a full stop
-    # cannot exempt a word chain. Internal filename/version dots remain intact.
-    prose = TERMINAL_PUNCTUATION.sub(
-        lambda m: ' ' * len(m.group()), body.translate(PROSE_SEPARATORS))
+    # Preserve explicit code scopes before stripping token edges: fences and
+    # spans can cross whitespace. All other technical exemptions see the core.
+    prose = re.sub(PROSE_CODE, lambda m: re.sub(r'[^\n]', ' ', m.group()),
+                   body, flags=re.S | re.M)
+    prose = ''.join('-' if unicodedata.category(character) == 'Pd' or character in '-\u2212'
+                    else ',' if character in PROSE_COMMAS else character
+                    for character in prose)
+    prose = re.sub(r'\S+', prose_token_core, prose)
     prose = PROSE_TECHNICAL.sub(lambda m: re.sub(r'[^\n]', ' ', m.group()), prose)
     findings = set()
     for pattern, code in ((GLUED_COMMA, 'GLUED_COMMA_PROSE'),
