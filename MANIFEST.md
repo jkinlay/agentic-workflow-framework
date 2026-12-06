@@ -529,7 +529,7 @@ The machine manifest excludes itself and this human-readable file to avoid recur
 | `.agentic/tests/test_awf266_sites.py` | `5317d18d0c5a9827a34833e0bb33577f906c4c5a485b3c56a98f5b5d2322cba2` |
 | `.agentic/tests/test_awf266_xattr.py` | `7ed8d4a9466a82eeb87705bf2b4d6de46700320a9fc00e437ad1a4585fb6c479` |
 | `.agentic/tests/test_awf275_reftable_gate.py` | `967a0ca1317bdde3077acbb442e076e179130b7feac80a4e604f1bc1a40adb40` |
-| `.agentic/tests/test_awf282_linked_root.py` | `a31ae8fbde8b63a4a83976a3a24b8b927398c71d6407caf5195a864f00773e68` |
+| `.agentic/tests/test_awf282_linked_root.py` | `3630e8ff9f2c6b7bacc461be325241a422dccc5097945909149041c664543bff` |
 | `.agentic/tests/test_awf282_received_root.py` | `ee6fa336b844dfc2fa577adb4fccfbd22bb354a2b14878f1796f57c6ca11550d` |
 | `.agentic/tests/test_awf282_root_identity.py` | `ef8c731f702aebc6fcc9ff468bffe432db1d985b6795dfa2b5c5fc6976e98086` |
 | `.agentic/tests/test_awf307_authorization_owner_policy.py` | `caf440a5a1af7189b621b53b214b3d606d505afa610dd6a2527ee5cfc9bd7153` |

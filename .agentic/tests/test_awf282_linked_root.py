@@ -8,6 +8,7 @@ the root it receives; callers cannot supply a second root to redirect I/O.
 Descendant links remain refused. Acceptance 3 permits recording both paths.
 """
 from contextlib import redirect_stdout
+import errno
 import io
 import json
 import os
@@ -215,10 +216,18 @@ class InstalledLinkedRootTests(unittest.TestCase):
         self.assertEqual(2, done.returncode, done.stdout + done.stderr)
         self.assertEqual('', done.stdout)
         value = json.loads(done.stderr)
-        self.assertEqual('REJECTED', value['status'])
-        self.assertIn('DIAGNOSTIC_INVALID: Refusing link, reparse point, or wrong file type',
-                      value['reason'])
+        if os.name != 'nt' and value['status'] == 'ACCESS_UNAVAILABLE':
+            # O_DIRECTORY | O_NOFOLLOW can report a linked directory as ENOTDIR.
+            self.assertIn(value['diagnostic']['os_error_code'], (errno.ENOTDIR, errno.ELOOP))
+            self.assertIn(internal.name, value['reason'])
+            self.assertIn(internal.name, value['diagnostic']['path'])
+        else:
+            self.assertEqual('REJECTED', value['status'])
+            self.assertIn('DIAGNOSTIC_INVALID: Refusing link, reparse point, or wrong file type',
+                          value['reason'])
         self.assertIs(value['execution_authority'], False)
+        self.assertNotIn((outside / 'PROJECT_CONFIG.yaml').read_text(encoding='utf-8'),
+                         done.stdout + done.stderr)
 
     @unittest.skipUnless(os.name == 'nt', 'Windows junction regression')
     def test_windows_junction_parent(self):
