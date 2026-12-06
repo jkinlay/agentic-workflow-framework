@@ -154,8 +154,8 @@ The machine manifest excludes itself and this human-readable file to avoid recur
 | `.agentic/lib/agentic/lifecycle.py` | `c82407d494f3b2796371990cee327ccc510e1cd486bd3f736a039621f4622ed6` |
 | `.agentic/lib/agentic/merge_train.py` | `a7e75d70303d8586c010d1cc464d70b0f1c2d8f28fdafc06d0bb2c32d65e2c70` |
 | `.agentic/lib/agentic/model_routing.py` | `573a873c070dd7d1bff4e9a77ee0f401d57c35a36201c10112dcc9b28e6d10c4` |
-| `.agentic/lib/agentic/operating.py` | `f57ab8a50f7c99cb879873321737fb8087d5c492e060e078aa5beb95efc46afd` |
-| `.agentic/lib/agentic/operating_calendar.py` | `94309dbda57cdd5c6523f0ed1ffb11041efc6dc681fee7d0a7588d73a83cbc82` |
+| `.agentic/lib/agentic/operating.py` | `aac61c7db65865431ee8d184f2c1665dfb31a22a79a220bad66c4092ad7ab08a` |
+| `.agentic/lib/agentic/operating_calendar.py` | `983032da844c28296ed1625c8d66f498e907678312798ea1a14b6682127178a4` |
 | `.agentic/lib/agentic/operating_status.py` | `a70229f955af3859a3986f4d98f38b69c0b4b3ac7cce64cb1a347a450bc14666` |
 | `.agentic/lib/agentic/output.py` | `f893651d8839f18db71e8f75cde9dcc6a8e3a16b38eeb05669d9e9e102c3800b` |
 | `.agentic/lib/agentic/owner_publication.py` | `9979b8b9b984e52a33ecd263fde7e303db58b2001920fbfd6439dd7feabdae4c` |
@@ -523,6 +523,7 @@ The machine manifest excludes itself and this human-readable file to avoid recur
 | `.agentic/tests/test_awf244_settings.py` | `5e544b2135be10ec7852596edb058442c7ef42da93049c3963c401a273c690cb` |
 | `.agentic/tests/test_awf244_settings_pr.py` | `f420d137766e242ca33938a49f4346964595f27a6ac37c1ceed2e8cd9d3f5204` |
 | `.agentic/tests/test_awf244_window_regressions.py` | `31931718426668f3cc3cbe2067d6e153b7277316337df9eca0a8f6450364f990` |
+| `.agentic/tests/test_awf254_refusal_explanations.py` | `a3876a562c5cb9b6a49d24a303cc1f38a6dad5140391966f4d8ed153cb2548a2` |
 | `.agentic/tests/test_awf266_boundary.py` | `a0424e97986c62b91d188b66d85421c39c4724d327fa013d13206d62a5f5edbc` |
 | `.agentic/tests/test_awf266_posix.py` | `55dc735f5fdb8c13c8291501a21d79677b25e9ce4871aeef23408668cb6aa7a6` |
 | `.agentic/tests/test_awf266_runtime.py` | `e2bc0d13ca21be766c590256f3d16a144bce0c6df1343f2fd7c4822d0ef5da12` |

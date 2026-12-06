@@ -14,6 +14,9 @@ from . import ValidationError
 from .canonical import fingerprint, timestamp
 
 
+REVIEW_ORDER_REASON = "Review presentation time must precede cutoff time"
+
+
 _DEFAULTS = {
     "timezone": "Europe/London",
     "work_mode": "continuous",
@@ -78,7 +81,7 @@ def validate_calendar(value):
     _clock(review["cutoff_time"], "review_batching.cutoff_time")
     _clock(result["eod"]["time"], "eod.time")
     _require(review["presentation_time"] < review["cutoff_time"],
-             "Review presentation time must precede cutoff time")
+             REVIEW_ORDER_REASON)
     return result
 
 

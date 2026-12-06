@@ -29,7 +29,7 @@ from .installer import INSTALLED, verify_installed
 from .safeio import Tree, relative_parts
 from .budgeting import resolve_settings
 from .protected_settings import audit_matches as _protected_audit_matches, unprotected_hash, load_operating_yaml as load_yaml
-from .operating_calendar import effective_calendar, SETTING_PATHS
+from .operating_calendar import effective_calendar, SETTING_PATHS, REVIEW_ORDER_REASON
 from .reporting.settings import effective_reporting
 
 CONFIG = "OPERATING_CONFIG.yaml"
@@ -321,9 +321,18 @@ def _schema(name, value, *, stream_ceiling=MAX_LANES):
              "required": "required field missing", "minimum": "out of range", "maximum": "out of range",
              "minLength": "out of range", "maxLength": "out of range", "minItems": "out of range",
              "maxItems": "out of range", "minProperties": "out of range", "maxProperties": "out of range"}
-    return [refusal(safe_path(e.absolute_path),
-                    "wrong type" if e.validator == 'const' and type(e.instance) is not type(e.validator_value)
-                    else kinds.get(e.validator, "not allowed")) for e in errors[:30]]
+    def safe_reason(error):
+        if error.validator == 'required' and isinstance(error.instance, dict):
+            # Read names from literal schema properties, never validator messages
+            # or instance-selected map identities. Retain the parent field path.
+            missing = sorted(name for name in error.schema.get('properties', {})
+                             if name in error.validator_value and name not in error.instance)
+            return "required field missing" + (": " + ", ".join(missing) if missing else "")
+        if error.validator == 'const' and type(error.instance) is not type(error.validator_value):
+            return "wrong type"
+        return kinds.get(error.validator, "not allowed")
+
+    return [refusal(safe_path(e.absolute_path), safe_reason(e)) for e in errors[:30]]
 
 
 @dataclass(frozen=True)
@@ -401,8 +410,11 @@ def validate_operating(value, governance):
         if 'operating_calendar' in value:
             try:
                 effective_calendar(value)
-            except ValidationError:
-                fail(_calendar_problem_path(value['operating_calendar']), "not allowed")
+            except ValidationError as exc:
+                # Only this fixed calendar-owned explanation is public. Unknown
+                # failures (including lookalike messages) retain the no-echo fallback.
+                reason = REVIEW_ORDER_REASON if str(exc) == REVIEW_ORDER_REASON else "not allowed"
+                fail(_calendar_problem_path(value['operating_calendar']), reason)
         if 'budgeting' in value:
             from .budgeting import validate_settings
             try:
