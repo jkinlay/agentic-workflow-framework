@@ -267,12 +267,18 @@ def prepare_child(root, target, evidence, shard, env, cancelled, interpreter):
 def component_pool(root, args):
     """Source self_test CLI wiring; component checks never qualify release."""
     import json
-    from release_review import review_arguments
     from release_self_test import run_self_test, ShardFailure
+    # Preserve absent values so review_source gives the sequential CLI refusal.
+    review_values = (('--expected-manifest-sha256', args.expected_manifest_sha256),
+                     ('--reviews', args.reviews),
+                     ('--expected-reviews-sha256', args.expected_reviews_sha256),
+                     ('--review-required-paths', args.review_required_paths),
+                     ('--expected-review-required-paths-sha256', args.expected_review_required_paths_sha256))
+    review_args = [item for flag, value in review_values if value is not None
+                   for item in (flag, str(value))]
     try:
         result = run_self_test(root, args.report, timeout=600, jobs=args.self_test_jobs,
-                               review_args=['--expected-manifest-sha256', args.expected_manifest_sha256 or '',
-                                            *review_arguments(args)], component_only=True)
+                               review_args=review_args, component_only=True)
     except ShardFailure:
         return 1
     print(json.dumps(result, indent=2, sort_keys=True))
