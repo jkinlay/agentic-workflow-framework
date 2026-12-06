@@ -3617,8 +3617,8 @@
     "fingerprint": "6bd602f983736d26fcb870f6d4cfe791d682b3755df796b790d9c93cf0dc48c4",
     "object": "explicit call-site inventory",
     "created_by_us": "see justification",
-    "disposition": "NON-MUTATING",
-    "justification": "String/bytes or dataclass replacement at this exact expression; no pathname mutation."
+    "disposition": "OUT-OF-SCOPE",
+    "justification": "Overwrites the disposable dirty checkout fixture with CRLF bytes to test builder rejection; target is copied from the release payload under the validation run directory, outside installation/runtime recovery mutation routes."
   },
   {
     "path": "scripts/validate_git_checkout.py",
