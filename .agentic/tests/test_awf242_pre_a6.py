@@ -45,7 +45,7 @@ class ProductionPreA6Tests(unittest.TestCase):
         path = driver.state / 'review-ci.json'
         raw = json.dumps(observed_ci_context(self.candidate)).encode('utf-8')
         path.write_bytes(raw)
-        driver.c.update(review_ci_context_path=str(path), review_ci_context_sha256=sha256(raw))
+        driver.c.update(review_ci_context_path=str(path))
         driver.observe_review_ci = lambda candidate: json.loads(
             _review_ci_context_bytes(driver.c, driver.state))
 

@@ -232,7 +232,7 @@ def load_config(path, runtime_root, *, require_qualification=True):
                 'first_draft',
                 'reasoning_effort', 'approved_model_effort_pairs', 'codex_config_overrides',
                 'trusted_owner_ids', 'provenance', 'budget_ledger_path', 'budget_stream',
-                'review_ci_context_path', 'review_ci_context_sha256'}
+                'review_ci_context_path'}
     if 'budget_stream' in config:
         require(config['budget_stream'] in tuple('ABCDEFGHIJKL'), 'budget_stream must be an observed stream A through L')
     if 'budget_ledger_path' in config:
@@ -321,7 +321,7 @@ def load_config(path, runtime_root, *, require_qualification=True):
         roots.append(Path(config[key]).resolve(strict=True))
     require(all(not a.is_relative_to(b) and not b.is_relative_to(a) for i,a in enumerate(roots) for b in roots[i+1:]), 'Runtime, state and two checkouts must be physically separate directories')
     require(is_within(path, roots[1]), 'Host configuration must be in the external state directory')
-    if {'review_ci_context_path', 'review_ci_context_sha256'} & config.keys():
+    if 'review_ci_context_path' in config:
         _review_ci_context_bytes(config, roots[1])
     contract = Path(config['contract_path']).resolve(strict=True)
     require(is_within(contract, roots[1]) and sha256(contract.read_bytes()) == config['contract_sha256'], 'Contract must be pinned in external state')
@@ -381,19 +381,22 @@ class _HostCommandFailure(ValidationError):
 
 
 def _review_ci_context_bytes(config, state):
-    """Read pinned final-gate input from host state, never a candidate checkout."""
+    """Read fresh host-owned evidence; enrollment pins its location and policy.
+
+    The changing evidence bytes are validated against live provider identities
+    by observe_review_ci, rather than included in the frozen host configuration.
+    """
     path = config.get('review_ci_context_path')
-    digest = config.get('review_ci_context_sha256')
-    require(isinstance(path, str) and Path(path).is_absolute()
-            and isinstance(digest, str) and re.fullmatch('[0-9a-f]{64}', digest),
-            'CI_CONTEXT_UNAVAILABLE: configure review_ci_context_path and review_ci_context_sha256 '
+    require(isinstance(path, str) and Path(path).is_absolute(),
+            'CI_CONTEXT_UNAVAILABLE: configure review_ci_context_path '
             'for retained final-gate CI evidence in external host state')
     relative = relative_within(Path(path), Path(state))
-    require(relative is not None, 'CI context must be in external host state')
-    with Tree(state) as tree:
-        raw = tree.read(relative.as_posix(), maximum=8 * 1024 * 1024)
-    require(sha256(raw) == digest, 'CI context differs from its reviewed byte pin')
-    return raw
+    require(relative is not None, 'CI_CONTEXT_UNAVAILABLE: CI context must be in external host state')
+    try:
+        with Tree(state) as tree:
+            return tree.read(relative.as_posix(), maximum=8 * 1024 * 1024)
+    except (OSError, ValidationError) as exc:
+        raise ValidationError(f'CI_CONTEXT_UNAVAILABLE: cannot read retained CI context: {exc}') from exc
 
 
 class HostDriver:
@@ -2284,13 +2287,14 @@ class HostDriver:
     def observe_review_ci(self, candidate):
         """Recheck retained final-gate CI through bounded read-only provider calls.
 
-        Count parity and producer attestations come from the same pinned context
-        consumed by the final gate. Live IDs, attempts, conclusions and the Git
+        Count parity and producer attestations come from fresh host-owned context
+        under the enrolled location and installed policy. Live IDs, attempts, conclusions and the Git
         tuple must still match; legacy PASS strings never supply this evidence.
         The loop calls this before its state writes and run accounting.
         """
-        from ..canonical import now_text, load_yaml
+        from ..canonical import fresh, now_text, load_yaml
         from ..ci_review import CIAppIdentityUnavailable, status
+        from ..gates import local_ci_parity
         try:
             raw = _review_ci_context_bytes(self.c, self.state)
             context = loads(raw.decode('utf-8'))
@@ -2299,7 +2303,12 @@ class HostDriver:
             require(context['config'] == governance, 'CI context policy differs from installed governance')
             context['now'] = now_text()
             context['repository'] = str(self.critic)
-            status(context)
+            result = status(context)
+            parity, _ = local_ci_parity(governance, context['bundle']['contract'],
+                                        context['bundle']['worker'], context['bundle']['ci'])
+            require(parity and not result['history_problems']
+                    and context['bundle']['ci']['retrieval_complete'],
+                    'CI context lacks complete, history-bound test-count parity')
             observed = context['bundle']['candidate']
             require((observed['repository_id'], observed['repository'], observed['pr_number'],
                      observed['head_sha'], observed['target_base_sha'], observed['target_base_branch'])
@@ -2324,11 +2333,18 @@ class HostDriver:
                         == (str(check['id']), run['run_attempt'], conclusion),
                         'CI live check identity, attempt or conclusion differs from retained evidence')
                 policy_check = next(entry for entry in required if entry['name'] == name)
+                require((item['name'], item['app_id'], item['workflow_path'],
+                         item['tested_commit_sha'], item['tested_tree_sha'])
+                        == (name, policy_check['app_id'], policy_check['workflow_path'],
+                            observed['tested_merge_sha'], observed['integration_tree_sha']),
+                        'CI check differs from enrolled identity or tested merge/tree')
                 require(('workflow_blob_sha' in policy_check
                          or item['workflow_sha'] == policy_check['workflow_sha'])
                         and item['event'] == run['event'],
                         'CI workflow pin or live event differs from retained evidence')
                 if check['status'] == 'completed':
+                    fresh(item['completed_at'], context['now'],
+                          governance['validation']['max_evidence_age_seconds'])
                     require(item['completed_at'] == check['completed_at'], 'CI completion time differs')
             pr = self._provider_read(f'pulls/{candidate["pr"]}', operation_budget=budget)
             require(observed['tested_merge_sha'] is not None
@@ -2346,8 +2362,8 @@ class HostDriver:
             return context
         except CIAppIdentityUnavailable:
             raise
-        except (OSError, UnicodeError, KeyError, TypeError, ValueError) as exc:
-            raise ValidationError(f'CI observation refused: {exc}') from exc
+        except (ValidationError, OSError, UnicodeError, KeyError, TypeError, ValueError) as exc:
+            raise ValidationError(f'CI_CONTEXT_REFUSED: CI observation refused: {exc}') from exc
 
     def ci(self, candidate):
         return self._observe_ci_checks(candidate)[0]

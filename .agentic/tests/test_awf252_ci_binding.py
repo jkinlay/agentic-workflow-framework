@@ -131,7 +131,7 @@ class HostObservationTests(unittest.TestCase):
         path.write_bytes(raw)
         driver.c.update(repository=candidate['repository'], repository_id=candidate['repository_id'],
                         pr=candidate['pr_number'], review_ci_context_path=str(path),
-                        review_ci_context_sha256=sha256(raw), required_checks=[dict(
+                        required_checks=[dict(
                             name=check['name'], app_id=check['app_id'],
                             workflow_path=check['workflow_path'], workflow_sha256=sha256(b'workflow\n'))])
         driver.snapshot = lambda: deepcopy(current)

@@ -314,8 +314,7 @@ class Launcher {
         ci_path = self.state / 'review-ci.json'
         ci_raw = json.dumps(context, sort_keys=True).encode('utf-8')
         ci_path.write_bytes(ci_raw)
-        self.config.update(review_ci_context_path=str(ci_path),
-                           review_ci_context_sha256=sha256(ci_raw))
+        self.config.update(review_ci_context_path=str(ci_path))
 
     def refresh_review_ci(self):
         context = json.loads(Path(self.config['review_ci_context_path']).read_text(encoding='utf-8'))
@@ -332,8 +331,6 @@ class Launcher {
                          target_base_sha=base, merge_base_sha=base,
                          head_tree_sha=tree, integration_tree_sha=tree, tested_merge_sha=merge)
         self.pin_review_ci(fixture_ci_context(context['config'], candidate))
-        pin_synthetic_qualification(self.config, self.state, head)
-        self.config_path.write_text(json.dumps(self.config), encoding='utf-8')
 
     def command(self, *args):
         result = subprocess.run([self.real_git, *args], capture_output=True, text=True, encoding='utf-8', timeout=30)
