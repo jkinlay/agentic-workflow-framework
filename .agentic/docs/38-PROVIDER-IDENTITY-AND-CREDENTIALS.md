@@ -11,40 +11,36 @@ introduced through caller additions. `execution.child_env_strip_extra` adds
 reviewed environment-variable names to that exclusion set. Empty names,
 whitespace, invalid environment-name characters and case-insensitive duplicates
 are rejected. The extra list cannot remove `GH_TOKEN` or `GITHUB_TOKEN`, which
-the trusted GitHub host adapter needs. Ordinary process settings remain intact.
+the trusted GitHub host adapter needs. Preserve ordinary process settings.
 
-The scheduled-tick and review-loop entry points scrub their process environment before loading
+Scheduled-tick/review-loop entry points scrub process environments before loading
 application modules. The PowerShell registration wrapper constructs the same
-sanitized child environment rather than changing the parent shell. Its
-configuration is read as data; no credential value is written to diagnostics.
+sanitized child environment rather than changing the parent shell. Read
+configuration as data; never write credential values to diagnostics.
 
 ### Isolated controller Codex home
 
 The reference continuous-controller adapter requires an absolute, dedicated
 `codex.isolated_home` disjoint from worktrees, run records and the outbox. For
 every writer, critic and read-only probe it replaces any ambient `CODEX_HOME`
-with that path and also uses `--ignore-user-config`. The user's desktop-app
-`config.toml`, plugins, MCP servers and notify hooks therefore cannot enter the
-effective launch configuration. Per-name disable overrides are forbidden: when
-a user entry disappears, such an override can create an incomplete MCP server
-and an `invalid transport` failure.
+with that path and also uses `--ignore-user-config`. User desktop-app
+`config.toml`/plugins/MCP servers/notify hooks cannot enter effective launch configuration. Per-name disable overrides are forbidden: disappearing user entries can leave
+incomplete MCP servers/`invalid transport` failures.
 
 Provision auth in place by temporarily setting `CODEX_HOME` to the dedicated
 directory and running `codex login`; do not copy the user's auth file. The
-adapter requires a nonempty regular `auth.json`, but never reads its value into
-argv, prompts, run records, logs or evidence. The adapter creates a private,
-exact `config.toml` containing only AWF approval, network and Windows-sandbox
-settings; model, reasoning effort and CLI sandbox mode remain explicit per
+adapter requires nonempty regular `auth.json`; never reads its value into
+argv/prompts/run records/logs/evidence. Adapter creates private,
+exact `config.toml`: only AWF approval/network/Windows-sandbox settings; model, reasoning effort and CLI sandbox mode remain explicit per
 launch. A different pre-existing config fails closed. Use mode `0700` for the
 home and `0600` for `auth.json` and `config.toml` on POSIX. On Windows, disable
 inherited ACLs and grant full control only to the controller operator and Local
 System. Keep the complete home outside evidence and backup collection roots.
 
 `.agentic/launch-surfaces.json` inventories production non-Python launchers and
-any explicitly reviewed Python exceptions. The static launch validator scans
-production ASTs, follows supported import aliases, requires the shared
-environment helper, and rejects shell execution and unsupported `os`/`pty`
-launches. It also rejects missing, unregistered or stale launcher inventory
+any explicitly reviewed Python exceptions. Static launch validator scans
+production ASTs/follows supported import aliases/requires shared environment
+helper/rejects shell execution/unsupported `os`/`pty` launches. It also rejects missing, unregistered or stale launcher inventory
 entries. This static gate does not execute the discovered launchers.
 
 ## GitHub identity
@@ -55,8 +51,8 @@ Accepted `github.repository_id` pins the numeric repository. Configure
 the actor ID/login, authentication profile, numeric repository ID/name,
 readability, Git protocol and observation time. Wrong actor/profile/repository
 fails with `IDENTITY_MISMATCH`; an unbound expectation reports
-`IDENTITY_UNBOUND`. Read denial reports `ACCESS_DENIED`. The result names
-expected and observed identities without including token values.
+`IDENTITY_UNBOUND`. Read denial reports `ACCESS_DENIED`. Result names
+expected/observed identities without token values.
 
 `merge_gate.shared_owner_automation_actor_id`: [bindings/refusals](SHARED-OWNER-PATHS.md)
 warn `SHARED_OWNER_AUTOMATION_ACCOUNT`; prefer separate accounts.
@@ -107,3 +103,7 @@ desktop, plugin or user-MCP path means the host bypassed the adapter. Do not
 stop or signal a process the controller did not start, or add per-name
 overrides. Re-provision the dedicated home, confirm auth and permissions, then
 run an owner-approved disposable probe.
+
+## Retained probes and temporary artifacts
+
+Every retention path declares location/contents/quantity bound/private permissions/status visibility/safe owner-removal procedure. Copy only necessary metadata; exclude credential homes from collection. Bound accumulation, preserving owner data/recovery evidence; retention limits grant no deletion authority. New refusal gates identify preserved required flows/prove them end to end.

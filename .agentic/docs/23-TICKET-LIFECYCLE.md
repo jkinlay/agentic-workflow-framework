@@ -1,15 +1,17 @@
 # Ticket lifecycle
 
-This renders [workflow.yaml](../workflow.yaml); [lifecycle.py](../lib/agentic/lifecycle.py) is authoritative. These AWF states have no external side effects; Jira writes are mirrored below.
+Renders [workflow.yaml](../workflow.yaml); [lifecycle.py](../lib/agentic/lifecycle.py) governs. States have no external side effects; Jira mirroring follows.
 
 
 ## Routine work
 
+Each formal round requires completed successful hosted CI for the exact candidate under accepted CI policy; inspect aggregate scope, selected attempts/digests. Pending/missing/failed checks prohibit readiness. Owner handoff requires current final gate/completed review barrier; readiness never authorizes merge.
+
 COMPLETE publishes a draft PR. Git-blocked BLOCKED records include `commit_route: PUBLISHER`, `tested_tree`, `changes` and excluded `ignored_untracked`; the publisher makes no edits and requires matching `HEAD^{tree}`. No route means `WORKER`. Mark-ready needs an explicit owner/manager authorization record for PR/head: a pre-issued request/expiry plus authenticated immutable provider observation binding accepted configuration and trusted time. Offline checks, CI or validation retain refusal/draft. Log authorization before mutation. Changes require re-review. Owner-ready needs critic/specialists/final-gate; it never authorizes merge.
 
-Before publication, require a [publication scan](31-PUBLICATION-SAFETY.md) exit 0 and matching PASS receipt for exact base/head/final body. Rescan amendments, body edits and comments. `diff --check` is whitespace-only.
+Publication requires [publication scan](31-PUBLICATION-SAFETY.md) exit 0/matching PASS receipt for exact base/head/final body. Rescan amendments/body edits/comments. `diff --check` is whitespace-only.
 
-Routine publication requires accepted repository/ref bindings, branch pattern and fresh APPLIED rules. Classification is presentation only: retain scope, permissions, non-force refs and secret/adapter prerequisites. Report missing action and owner.
+Routine publication requires accepted repository/ref bindings, branch pattern/fresh APPLIED rules. Classification only presents: retain scope/permissions/non-force refs/secret/adapter prerequisites. Report missing action/owner.
 
 | From | Event → To | Required evidence |
 | --- | --- | --- |
@@ -30,8 +32,8 @@ Routine publication requires accepted repository/ref bindings, branch pattern an
 | FINAL_REVIEW | FINAL_GATE_PASSED → READY_FOR_OWNER_AUTHORIZATION | Derived gate and requirements current; embedded atomic all-reviewer completion admission validated. |
 | READY_FOR_OWNER_AUTHORIZATION | OWNER_AUTHORIZED → OWNER_AUTHORIZED | Verified authorization, unused request, current gate. |
 | OWNER_AUTHORIZED | MERGE_STARTED → MERGING | Certified executor, atomic candidate protocol, consumed permit, current gate. |
-| MERGING | MERGE_OBSERVED → MERGED | Confirmed merge and matched candidate. |
-| MERGE_UNKNOWN | MERGE_OBSERVED → MERGED | Confirmed merge and matched candidate. |
+| MERGING | MERGE_OBSERVED → MERGED | Confirmed merge/matched candidate. |
+| MERGE_UNKNOWN | MERGE_OBSERVED → MERGED | Confirmed merge/matched candidate. |
 | MERGE_UNKNOWN | NO_MERGE_CONFIRMED → FINAL_REVIEW | Confirmed no merge, current external state, revoked old permit. |
 | MERGED | JIRA_UNAVAILABLE → MERGED_PENDING_JIRA | Confirmed merge. |
 | MERGED | OWNER_CLOSURE_REQUIRED → MERGED_PENDING_OWNER_CLOSURE | Confirmed merge; contract `owner_closure_required`. |
@@ -49,12 +51,12 @@ runtime-registered provider collector; configuration cannot register one.
 
 ## Jira boundary
 
-Only the controller writes Jira: WORKER_STARTED=`in_progress`; PR_READY=`in_review`; owner changes=`in_progress`; post-merge JIRA_RECONCILED=`done` with PR/head/merge. BLOCK/PARK never write; owner-closure tickets wait. Never transition Epics. `jira.lifecycle_writes` can disable mappings. Already-target is a no-op; disabled Jira forbids writes.
+Controller alone writes Jira: WORKER_STARTED=`in_progress`; PR_READY=`in_review`; owner changes=`in_progress`; post-merge JIRA_RECONCILED=`done` with PR/head/merge. BLOCK/PARK never write; owner-closure tickets wait. Never transition Epics. `jira.lifecycle_writes` can disable mappings. Already-target is a no-op; disabled Jira forbids writes.
 
-Read back every write. A mismatch or unknown stops that ticket's writes: report suspected external automation and never reissue. Comments are `digest_sha256`-bound `evidence_comment`s, never transitions. The shipped adapter performs no Jira writes.
+Read back every write. Mismatch/unknown stops ticket writes: report suspected external automation; never reissue. `digest_sha256`-bound `evidence_comment`s never transition. The shipped adapter never writes Jira.
 
 ## Control and recovery
 
-Unspecified events reject. Requirements/policy changes invalidate evidence and block, as does unavailable CI. Candidate changes invalidate review; failed CI, reopened threads, dismissed reviews or OWNER_CHANGES_REQUESTED return to CHANGES_REQUESTED. Revoked authorization invalidates its evidence. Terminal invalidations only audit. POST_MERGE_FINDING records the finding and successor (`corrects`) without changing merged state.
+Unspecified events reject. Requirements/policy changes invalidate evidence/block; unavailable CI blocks. Candidate changes invalidate review; failed CI, reopened threads, dismissed reviews or OWNER_CHANGES_REQUESTED return to CHANGES_REQUESTED. Revoked authorization invalidates its evidence. Terminal invalidations only audit. POST_MERGE_FINDING records the finding and successor (`corrects`) without changing merged state.
 
 BLOCK/FAIL record evidence; RECOVER needs resolved blocker, current external state, verified resume guards and revoked old permit, into a listed `resume_states` value. Cancellation/closure/supersession needs source/owner disposition, current state and revoked tasks. During MERGING/MERGE_UNKNOWN, disruptive events record uncertainty and reconcile before retry. Confirmed manual merges require matched candidate/authorization. Confirmed reverts reopen merged work; merged work cannot simply be cancelled. See [native coordination](24-STREAM-STARTUP.md) and [scheduled recovery](22-AUTOMATED-REVIEW-LOOP.md).

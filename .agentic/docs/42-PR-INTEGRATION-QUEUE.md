@@ -1,8 +1,8 @@
 # Reviewed epic PR integration queue
 
-The optional epic queue tests interaction without changing owner review or
-merge sources. Task branches remain merge sources; `awf/int/<epic>` is
-disposable evidence. Serial mode is the default.
+Optional epic queue tests interaction, preserving owner review/merge sources.
+Task branches remain merge sources; `awf/int/<epic>` is disposable evidence.
+Serial mode defaults.
 
 ## Authority and state
 
@@ -20,8 +20,7 @@ still refuses pending entries. Activation and App binding are refreshed before
 admission and readiness; stored evidence is not perpetual authority. Epic mode
 permits merge commits only.
 
-The steward has no model route or tokens, cannot edit task branches, and never
-pushes or merges the target. Provider work stays behind adapters. Its SQLite
+Steward has no model route/tokens, cannot edit task branches, never pushes/merges target. Provider work stays behind adapters. Its SQLite
 ledger lives outside worktrees; a write transaction holds the admission lock.
 Schemas and templates remain a generator-turn follow-up.
 
@@ -61,6 +60,10 @@ caller-authored green summary never qualifies.
 
 ## Ordering and readiness
 
+### Integration checklist
+
+At lane split/base movement record pairwise path overlap/later lane's integration owner. Trial-integrate interacting candidates in intended landing order (squash only where permitted); validate affected CI shapes. Preserve target protections unless explicitly authorized replacement changes them; test removed interfaces remain absent. Trials never replace final candidate review.
+
 Dependencies stay first and cannot be skipped while needed. Review-failure and
 amendment removal require a registered lifecycle/review observation bound to
 the exact PR/head and reason. After the authenticated mode record's stall
@@ -94,5 +97,5 @@ Empty-queue closure records integration-branch deletion without authority.
 ## Reference entry point
 
 Use `.agentic/scripts/integration_queue.py --help`; keep `--state` outside the
-checkout. Mutations require in-process authenticated adapters. The CLI grants
-no Git, CI, review, Jira or merge authority.
+checkout. Mutations require in-process authenticated adapters. CLI grants
+no Git/CI/review/Jira/merge authority.

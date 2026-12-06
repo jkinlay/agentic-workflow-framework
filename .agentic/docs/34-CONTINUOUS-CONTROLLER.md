@@ -56,24 +56,24 @@ capacity.
 Trusted-owner `AWF-OVERLAP-ALLOWANCE 1`: exact pairs, 24 hours; Date/ETag binds repository/PRs/heads/files/branches and case-sensitive NFC paths. Re-observe ownership/UTC per provider read.
 
 Require terminal dispatch proof/head-bound three-way merge, never blob inequality.
-True conflicts need bounded union/expected-head mutation onto branch two
-and sorted, hash-matched, at-most-512-KiB critic diffs.
-`EXECUTED` binds fresh post-read UTC, provider Date/ETag heads and matching
-inventory; `UNKNOWN` reads only its retained `COMPLETED` receipt.
+True conflicts require bounded union/expected-head mutation onto branch two;
+sorted/hash-matched/at-most-512-KiB critic diffs. `EXECUTED` binds fresh post-read
+UTC/provider Date/ETag heads/matching inventory; `UNKNOWN` reads only its retained
+`COMPLETED` receipt.
 
-Disabled Jira forbids observations. Counts require protected reconciliation/identity/scope/status/pagination evidence. Owner-closure tickets wait: **owner closes in Jira**. Re-run `jira-lifecycle JIRA_RECONCILED`: `read_current_status` validates complete history/latest Done/non-controller actor/provider time; shared owner/controller accounts stay held by default; the [accepted-policy exception](SHARED-JIRA-OWNER-POLICY.md) proves only an account and excludes only instrumented controller operations. Retain actor/time; recheck history. Status alone cannot close holds; controllers never write Done. `reconcile_merged_ticket` is inert. Require [review barrier](33-REVIEW-COMPLETION-BARRIER.md).
+Disabled Jira forbids observations. Counts require protected reconciliation/identity/scope/status/pagination evidence. Owner-closure: **owner closes in Jira**. Re-run `jira-lifecycle JIRA_RECONCILED`: `read_current_status` validates complete history/latest Done/non-controller actor/provider time. Shared owner/controller accounts default held; [accepted-policy exception](SHARED-JIRA-OWNER-POLICY.md) proves account only/excludes only instrumented controller operations. Retain actor/time/recheck history. Status alone cannot close holds; controllers never write Done. `reconcile_merged_ticket` stays inert. Require [review barrier](33-REVIEW-COMPLETION-BARRIER.md).
 
-Unknown/failed attempts stop tickets; batch failures stop batches. Abandoned closeouts name ticket/operation. Assignment shares admission/locking/protected `store`; `intake_assignment_state` retains receipts/stops/identity. `jira-lifecycle BLOCK` binds `read_assignment(record)` to original ID/digest/issue/provider/labels/controller comment/fresh time. Synchronize intake. Exclusive `recover_jira_operations` uses `read_transition` operation/actor/provider/target evidence. Never replay/infer from status. Batch recovery accepts actor-bound evidence without write receipts. Preserve success/conflict evidence.
+Unknown/failed attempts stop tickets; batch failures stop batches. Abandoned closeouts name ticket/operation. Assignment shares admission/locking/protected `store`; `intake_assignment_state` retains receipts/stops/identity. `jira-lifecycle BLOCK` binds `read_assignment(record)` to original ID/digest/issue/provider/labels/controller comment/fresh time. Synchronize intake. Exclusive `recover_jira_operations` uses `read_transition` operation/actor/provider/target evidence. Never replay/infer from status. Batch recovery accepts actor-bound evidence without write receipts; preserve success/conflict evidence.
 
 `jira-not-attempted:<operation_id>` proves batch pre-write failures; unattempted/deferred claims resume. Malformed observations require mutation-free BLOCK. Legacy FAILED/no-receipt rows require uniquely copied predecessor readback (including JSON null), otherwise independent receipts.
 
 `jira-identity:<operation_id>` pins provider/project/repository/issue. Stop writers; run `.agentic/scripts/continuous_controller.py --state DB --stream A --worktree-root WORKTREE --project-config CONFIG jira-identity-adopt --expected-project-id PROJECT_ID --expected-repository-id REPOSITORY_ID --operator OPERATOR --now TIME`.
-Match IDs; preserve rows/receipts/hashes. ADOPTED_LEGACY_SUCCEEDED: operator/time/configuration digest, OPERATOR_SUPPLIED_NOT_OBSERVED; authority unproven. Adopt healthy rows; report skipped UNKNOWN/FAILED/IN_FLIGHT/PENDING/HELD by ticket/operation/reason/digest/next-command; retain stops. Name corrupt rows. `observe_jira_operation_identity(record)` reads historical envelopes only.
+Match IDs/preserve rows/receipts/hashes. ADOPTED_LEGACY_SUCCEEDED: operator/time/configuration digest, OPERATOR_SUPPLIED_NOT_OBSERVED; authority unproven. Adopt healthy rows; report skipped UNKNOWN/FAILED/IN_FLIGHT/PENDING/HELD: ticket/operation/reason/digest/next-command; retain stops/name corrupt rows. `observe_jira_operation_identity(record)` reads historical envelopes only.
 
-Without envelopes, stop writers; globals: `jira-operation-resolve --issue KEY --operation-id UUID --expected-intent-sha256 DIGEST --expected-project-id PROJECT_ID --expected-repository-id REPOSITORY_ID --operator OPERATOR --now TIME --disposition ABANDON_NO_REPLAY --reason REASON --provenance REFERENCE`.
-Also retires pinless PENDING/HELD. Retain rows/receipts/operator/time/reason/reference/digest as OPERATOR_SUPPLIED_NOT_OBSERVED; mark HELD. Never replay/claim success. Later events admit reviewed configuration edits by invariant identity; retain historical digests. Abandoned Done attempts count only via independently observed non-controller closure. Never auto-clear. Missing `--stream` refuses clearly.
+Without envelopes stop writers; globals: `jira-operation-resolve --issue KEY --operation-id UUID --expected-intent-sha256 DIGEST --expected-project-id PROJECT_ID --expected-repository-id REPOSITORY_ID --operator OPERATOR --now TIME --disposition ABANDON_NO_REPLAY --reason REASON --provenance REFERENCE`.
+Also retires pinless PENDING/HELD. Retain rows/receipts/operator/time/reason/reference/digest as OPERATOR_SUPPLIED_NOT_OBSERVED; mark HELD. Never replay/claim success. Later events admit reviewed configuration edits by invariant identity/preserve historical digests. Abandoned Done attempts count only through independently observed non-controller closure. Never auto-clear; missing `--stream` refuses clearly.
 
-Lock/recheck claims through completion; refuse live owners. Persist pre-write identity/status/updated/history. Require exactly one new final actor/from/target transition; hide none later. Numeric Jira order proves novelty; host tolerance: 300 seconds; equal timestamps refuse. Historical fallback requires pre-upgrade attempt inventory. AWF-175 owns changelog pagination/completeness.
+Lock/recheck claims through completion/refuse live owners. Persist pre-write identity/status/updated/history. Require exactly one new final actor/from/target transition; hide none later. Numeric Jira order proves novelty; host tolerance: 300 seconds/equal timestamps refuse. Historical fallback requires pre-upgrade attempt inventory. AWF-175 owns changelog pagination/completeness.
 Jira accepts milliseconds/colonless offsets; records stay strict. At 100 entries refuse before POST; reserve one readback entry: 99+1 succeeds. Over-limit refusals: AWF-175; post-POST growth beyond 100 stays UNKNOWN. Pre-POST timeouts/lock OSError return retryable NOT_ATTEMPTED/PENDING. First-read 500 reports `writes_stopped: true` but retry succeeds; re-read 500 gives SCOPE_REFUSED/durable FAILED: run `jira-lifecycle BLOCK` before retry.
 
 ## Reference adapter (AWF-32)
@@ -146,5 +146,9 @@ the reference adapter lacks owner-publication and batch operations.
 `CONTROLLER_AUTOMATION_DISABLED` before publication observation/dispatch.
 Invalid switches refuse before recovery/provider calls. Preserve reviewed `controller`; disabling cancels unstarted work. Never relaunch uncertain launches.
 
-Install/upgrade: five switches false, including `auto_transition_jira`. Project governance enables dispatch; upgrades preserve unmigrated values.
-Switches grant no publication/review/merge authority or adapter qualification.
+Install/upgrade: five switches false, including `auto_transition_jira`. Project governance enables dispatch/upgrades preserve unmigrated values.
+Switches grant no publication/review/merge authority/adapter qualification.
+
+## CI capacity and attempts
+
+Record each hosted-job duration/limit; warn above 75%. Calibrate local predictions against hosted measurements; preserve limits. Infrastructure reruns require named evidence/retained attempts.
