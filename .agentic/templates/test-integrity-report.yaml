@@ -20,6 +20,21 @@
       "delta": null,
       "before_definitions": 0,
       "after_definitions": 0
+    },
+    "unchanged": {
+      "limitations": [],
+      "unsupported": []
+    },
+    "truncation": {
+      "byte_limit": 65536,
+      "note": "UNFILLED",
+      "omitted": {
+        "entries": 0,
+        "limitations": 0,
+        "unsupported": 0,
+        "unchanged_limitations": 0,
+        "unchanged_unsupported": 0
+      }
     }
   }
 }

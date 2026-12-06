@@ -1581,6 +1581,15 @@ def catalog(*, include_ticket_plan=True):
             "before_definitions": integer(), "after_definitions": integer(),
         }),
     })
+    # Optional additions preserve validation of historical format-1 reports.
+    schemas["test-integrity-report"]["properties"].update({
+        "unchanged": obj({name: arr(obj({"reason": text(),
+            "revision": enum("merge_base", "head"), "count": integer(1)}))
+            for name in ("limitations", "unsupported")}),
+        "truncation": obj({"byte_limit": const(65536), "note": text(),
+            "omitted": obj({name: integer() for name in ("entries", "limitations",
+                "unsupported", "unchanged_limitations", "unchanged_unsupported")})}),
+    })
     schemas.update(reference_schemas())
     schemas.update(status_report_schemas())
     schemas.update(usage_schemas())

@@ -2,7 +2,12 @@
 
 Standalone only: nothing here admits/refuses a review or changes governance.
 A completed empty report is explicit; absence of a report means not run. PARTIAL
-means coverage limitations, never a pass. require_head voids stale-head reuse.
+means changed-source coverage limitations, never a pass. Unchanged-source
+limitations are summarized without locations and still make exact collection
+unknown. COMPLETED is analysis completion, not a collection or review verdict.
+Reports retain sorted prefixes within 64 KiB of ASCII pretty JSON (including
+CRLF and the final newline); omitted counts preserve the full analysis totals
+and never clear changed-source PARTIAL status. require_head voids stale-head reuse.
 
 Python defaults: test*.py / *_test.py; top-level test functions, Test* pytest
 classes and unittest TestCase methods (including locally resolvable subclasses).
@@ -28,6 +33,7 @@ from __future__ import annotations
 import ast
 from collections import Counter
 import io
+import json
 from pathlib import Path, PurePosixPath
 import re
 import shutil
@@ -44,6 +50,7 @@ MAX_FILE_BYTES = 1024 * 1024
 MAX_SOURCE_BYTES = 24 * 1024 * 1024
 MAX_AST_NODES = 200000
 MAX_SECONDS = 60
+MAX_REPORT_BYTES = 65536
 OID = re.compile(r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")
 MARKERS = {"pytest.mark.skip", "pytest.mark.skipif", "pytest.mark.xfail",
            "pytest.skip", "pytest.xfail", "pytest.importorskip",
@@ -512,6 +519,57 @@ def _analyze(path, source, revision, limitations, unsupported, *, inspect_aliase
     return tests, markers
 
 
+def _bound_report(report):
+    """Keep sorted prefixes within the ASCII pretty-JSON byte bound, even on Windows.
+
+    Include the final newline and CRLF expansion; LF serialization also fits.
+    Omission counts preserve the full analysis, status and empty flag. Prefer
+    located findings and unchanged summary counts over changed-source detail.
+    """
+    omitted = {key: 0 for key in ("entries", "limitations", "unsupported",
+                                "unchanged_limitations", "unchanged_unsupported")}
+    report["truncation"] = dict(byte_limit=MAX_REPORT_BYTES, omitted=omitted,
+        note="Sorted prefixes retained; nonzero omitted counts denote deterministic truncation.")
+
+    def fits():
+        body = json.dumps(report, ensure_ascii=True, sort_keys=True, indent=2)
+        return len(body.encode("ascii")) + body.count("\n") + 2 <= MAX_REPORT_BYTES
+
+    for container, key, counter, summary in (
+            (report, "unsupported", "unsupported", False),
+            (report, "limitations", "limitations", False),
+            (report["unchanged"], "unsupported", "unchanged_unsupported", True),
+            (report["unchanged"], "limitations", "unchanged_limitations", True),
+            (report, "entries", "entries", False)):
+        if fits():
+            return report
+        rows = container[key]
+        weights = [0]
+        for row in rows:
+            weights.append(weights[-1] + (row["count"] if summary else 1))
+
+        def keep(count):
+            container[key] = rows[:count]
+            omitted[counter] = weights[-1] - weights[count]
+
+        keep(0)
+        if not fits():
+            continue
+        low, high = 0, len(rows)
+        while low < high:
+            middle = (low + high + 1) // 2
+            keep(middle)
+            if fits():
+                low = middle
+            else:
+                high = middle - 1
+        keep(low)
+        return report
+    if not fits():
+        raise ValidationError("TEST_INTEGRITY_REPORT_LIMIT")
+    return report
+
+
 def compare_snapshots(before, after, *, base_sha, head_sha, merge_base_sha, renames=()):
     """Analyze repository-relative path -> bytes/text snapshots, without executing them.
 
@@ -521,6 +579,14 @@ def compare_snapshots(before, after, *, base_sha, head_sha, merge_base_sha, rena
     """
     for value in (base_sha, head_sha, merge_base_sha):
         _oid(value)
+    # Compare content bytes on both sides, including mixed text/bytes callers.
+    # Apply one shared changed-path decision to both analyses. Added/deleted
+    # files necessarily have limitations only on the side where they exist.
+    before = {path: source.encode("utf-8") if isinstance(source, str) else source
+              for path, source in before.items()}
+    after = {path: source.encode("utf-8") if isinstance(source, str) else source
+             for path, source in after.items()}
+    unchanged = {path for path in before.keys() & after.keys() if before[path] == after[path]}
     started = time.monotonic()
     limitations, unsupported, entries = [], [], []
     parsed, counts = [], []
@@ -544,7 +610,7 @@ def compare_snapshots(before, after, *, base_sha, head_sha, merge_base_sha, rena
             if _test_path(path) or parts.name == "conftest.py":
                 tests[path], markers[path] = _analyze(
                     path, source, revision, limitations, unsupported,
-                    inspect_aliases=before.get(path) != after.get(path))
+                    inspect_aliases=path not in unchanged)
             body = raw.decode("utf-8", errors="replace")
             if parts.name in {"pytest.ini", "pyproject.toml", "setup.cfg", "tox.ini", "conftest.py"} and (
                     "pytest" in body or parts.name in {"pytest.ini", "conftest.py"}):
@@ -601,19 +667,29 @@ def compare_snapshots(before, after, *, base_sha, head_sha, merge_base_sha, rena
         return [dict(values) for values in sorted({tuple(sorted(item.items())) for item in items})]
     limitations = unique_sorted(limitations)
     unsupported = unique_sorted(unsupported)
-    partial = bool(limitations or unsupported)
     known = [not any(row["revision"] == revision for row in limitations + unsupported)
              for revision in ("merge_base", "head")]
-    return dict(format="awf-test-integrity-report-1", status="PARTIAL" if partial else "COMPLETED",
+    def scoped(rows):
+        summary = Counter((row["reason"], row["revision"])
+                          for row in rows if row["path"] in unchanged)
+        return ([row for row in rows if row["path"] not in unchanged],
+                [dict(reason=reason, revision=revision, count=count)
+                 for (reason, revision), count in sorted(summary.items())])
+
+    limitations, unchanged_limitations = scoped(limitations)
+    unsupported, unchanged_unsupported = scoped(unsupported)
+    partial = bool(limitations or unsupported)
+    return _bound_report(dict(format="awf-test-integrity-report-1", status="PARTIAL" if partial else "COMPLETED",
                 base_sha=base_sha, head_sha=head_sha, merge_base_sha=merge_base_sha,
                 empty=not entries and not partial,
                 entries=sorted(entries, key=lambda row: (row["path"], row["line"], row["kind"], row["symbol"])),
                 unsupported=unsupported, limitations=limitations,
+                unchanged=dict(limitations=unchanged_limitations, unsupported=unchanged_unsupported),
                 collection=dict(method=METHOD, before=counts[0] if known[0] else None,
                                 after=counts[1] if known[1] else None,
                                 delta=counts[1] - counts[0] if all(known) else None,
                                 before_definitions=counts[0], after_definitions=counts[1]),
-                execution_authority=False)
+                execution_authority=False))
 
 
 def require_head(report, expected_head):
