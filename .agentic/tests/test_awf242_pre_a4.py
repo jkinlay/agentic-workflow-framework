@@ -72,9 +72,8 @@ class ProductionPreA4Tests(unittest.TestCase):
         payload = _dispatch_payload('off')
         adapters['dispatch_ticket'](payload)
         record = json.loads((runner._budget_record_dir / 'off.json').read_text())
-        deadline = time.monotonic() + 10
-        while not runner.observe(record, timeout=10).get('terminal') and time.monotonic() < deadline:
-            time.sleep(0.02)
+        # The existing observer waits for the owned child's durable terminal proof.
+        runner.observe(record, timeout=10)
         self.assertTrue(adapters['observe_dispatch'](dict(payload, reconcile_nonce='off-reconcile', reconcile_at=NOW))['terminal'])
         self.assertEqual(unusable.read_text(), 'Fixture obstruction')
 

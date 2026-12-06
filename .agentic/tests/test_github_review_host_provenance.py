@@ -263,7 +263,7 @@ class ProviderProvenanceTests(unittest.TestCase):
                 config_sha256=self.owner_fixture.config_sha256, accepted_policy_root=self.owner_fixture.root)
 
     def test_host_api_output_is_stream_bounded_before_decode(self):
-        sentinel = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(30)'])
+        sentinel = subprocess.Popen([sys.executable, '-c', 'import threading; threading.Event().wait()'])
         try:
             with self.assertRaisesRegex(ValidationError, 'STDERR_LIMIT'):
                 run_bounded([sys.executable, '-c',
@@ -275,9 +275,9 @@ class ProviderProvenanceTests(unittest.TestCase):
             sentinel.wait(timeout=10)
 
     def test_stream_overflow_kills_sleeping_producer_before_timeout(self):
-        program = ('import sys,time; '
+        program = ('import sys,threading; '
                    'sys.stdout.buffer.write(b"x" * (1024 * 1024)); '
-                   'sys.stdout.buffer.flush(); time.sleep(30)')
+                   'sys.stdout.buffer.flush(); threading.Event().wait()')
         started = time.monotonic()
         with self.assertRaisesRegex(ValidationError, 'STDOUT_LIMIT'):
             run_bounded([sys.executable, '-c', program],
@@ -373,11 +373,11 @@ class ProviderProvenanceTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             result = Path(directory) / 'result.json'
             sentinel = subprocess.Popen(
-                [sys.executable, '-c', 'import time; time.sleep(30)'])
+                [sys.executable, '-c', 'import threading; threading.Event().wait()'])
             try:
-                program = ('from pathlib import Path; import time; '
+                program = ('from pathlib import Path; import threading; '
                            'Path("result.json").write_bytes(b"x" * 4097); '
-                           'time.sleep(30)')
+                           'threading.Event().wait()')
                 with self.assertRaisesRegex(ValidationError,
                                             'RESULT_FILE_LIMIT'):
                     run_bounded([sys.executable, '-c', program],
@@ -394,9 +394,9 @@ class ProviderProvenanceTests(unittest.TestCase):
             driver = self.configured_command_driver(directory, 'codex')
             driver._qualification_probe = True
             result = Path(directory) / 'result.json'
-            program = ('from pathlib import Path; import sys,time; '
+            program = ('from pathlib import Path; import sys,threading; '
                        'Path(sys.argv[-1]).write_bytes(b"x" * (1024 * 1024 + 1)); '
-                       'time.sleep(3)')
+                       'threading.Event().wait()')
             started = time.monotonic()
 
             with patch.object(github_review_host, 'enforce_pinned_awf_skill'), \

@@ -381,9 +381,9 @@ class PreRunTests(unittest.TestCase):
                               dict(type='turn.started'),
                               dict(type='turn.completed', usage=dict(input_tokens=70, output_tokens=30))]
                     raw = b'\n'.join(json.dumps(e).encode() for e in events) + b'\n' + tail
-                    program = ('import sys,time; sys.stdout.buffer.write(' + repr(raw) +
+                    program = ('import sys,threading; sys.stdout.buffer.write(' + repr(raw) +
                         '); sys.stdout.buffer.flush(); ' +
-                        ('time.sleep(30)' if cancelled else 'raise SystemExit(3)'))
+                        ('threading.Event().wait()' if cancelled else 'raise SystemExit(3)'))
                     launched = runner.launch([sys.executable, '-B', '-c', program, *args],
                         cwd=self.worker, env=dict(os.environ), timeout=1 if cancelled else 10,
                         stdin='synthetic', handoff_path=str(path.with_suffix('.handoff.json')),

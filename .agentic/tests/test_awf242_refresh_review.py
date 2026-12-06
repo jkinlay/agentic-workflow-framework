@@ -2,12 +2,13 @@
 from contextlib import contextmanager
 import json
 import os
+import queue
 from pathlib import Path
 import runpy
 import shutil
 import subprocess
 import sys
-import time
+import threading
 import unittest
 from unittest.mock import patch
 
@@ -83,15 +84,22 @@ class RefreshReviewTests(unittest.TestCase):
         self.assertEqual({'ls-remote', 'fetch', 'update-ref', 'symbolic-ref'}, seen)
 
     def wait_file(self, path, process):
-        deadline = time.monotonic() + 30
-        while not path.exists() and process.poll() is None and time.monotonic() < deadline:
-            time.sleep(.02)
+        # Signal follows ready.touch(); EOF also wakes a failed child.
+        # Keep the original 30-second bound without filesystem polling.
+        messages = queue.Queue()
+        reader = threading.Thread(target=lambda: messages.put(process.stdout.readline()), daemon=True)
+        reader.start()
+        self.addCleanup(reader.join)  # Caller reaps the child before cleanup.
+        try:
+            messages.get(timeout=30)
+        except queue.Empty:
+            pass
         self.assertTrue(path.exists(), 'child did not reach ownership barrier')
 
     def test_two_real_refreshers_discover_only_after_ownership_and_keep_newer_on(self):
         ready, resume = self.base / 'ready', self.base / 'resume'
         program = '''
-import json, sys, time
+import json, os, queue, sys, threading
 from pathlib import Path
 from contextlib import contextmanager
 sys.path.insert(0, sys.argv[1])
@@ -101,10 +109,18 @@ original = ps._refresh_lock
 @contextmanager
 def barrier(path):
     ready.touch()
-    deadline = time.monotonic() + 30
-    while not resume.exists():
-        if time.monotonic() > deadline: raise TimeoutError('barrier')
-        time.sleep(.02)
+    if not resume.exists():
+        messages = queue.Queue()
+        # Native read leaves no buffered-stdin lock when the deadline expires.
+        reader = threading.Thread(target=lambda: messages.put(os.read(sys.stdin.fileno(), 7)), daemon=True)
+        reader.start()
+        print('ready', flush=True)
+        try:
+            if messages.get(timeout=30) != b'resume\\n' or not resume.exists():
+                raise TimeoutError('barrier')
+        except queue.Empty:
+            raise TimeoutError('barrier')
+        reader.join()
     with original(path) as reclaimed: yield reclaimed
 ps._refresh_lock = barrier
 print(json.dumps(ps.refresh_default_policy(root)))
@@ -112,7 +128,7 @@ print(json.dumps(ps.refresh_default_policy(root)))
         library = str(Path(op.__file__).resolve().parents[1])
         first = subprocess.Popen([sys.executable, '-B', '-c', program, library,
             str(self.root), str(ready), str(resume)], env=isolated_git_env(),
-            stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         try:
             self.wait_file(ready, first)
             old = self.git('rev-parse', 'origin/main')
@@ -126,7 +142,7 @@ print(json.dumps(ps.refresh_default_policy(root)))
             self.assertEqual('FETCHED', json.loads(second.stdout)['status'])
             self.assertTrue(self.show()[1]['configuration']['budgeting']['enforcement_enabled'])
             resume.touch()
-            output, error = first.communicate(timeout=60)
+            output, error = first.communicate(input=b'resume\n', timeout=60)
             self.assertEqual(0, first.returncode, error)
             self.assertEqual('FETCHED', json.loads(output)['status'])
             self.assertEqual('refs/remotes/origin/trunk', self.git('symbolic-ref', 'refs/remotes/origin/HEAD'))

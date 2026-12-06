@@ -134,10 +134,14 @@ class ProductionPreA5Tests(unittest.TestCase):
         payload = _dispatch_payload('off-failure')
         with self.assertRaisesRegex(ValidationError, 'non-zero exit'):
             adapters['dispatch_ticket'](payload)
-            deadline = time.monotonic() + 10
-            while time.monotonic() < deadline:
-                adapters['observe_dispatch'](payload)
-                time.sleep(0.02)
+            record = json.loads((runner._budget_record_dir / (payload['dispatch_id'] + '.json')).read_text())
+            try:
+                # The observer adds two seconds of grace; retain the ten-second bound.
+                runner.observe(record, timeout=8)
+            except fixtures.ADAPTER['_TerminalRunFailure']:
+                # Let the adapter retain the failure before checking its exception.
+                pass
+            adapters['observe_dispatch'](payload)
         record = json.loads((runner._budget_record_dir / 'off-failure.json').read_text())
         self.assertEqual(record['status'], 'FAILED')
         self.assertTrue(record['terminal_failure']['terminal'])
@@ -206,10 +210,14 @@ class ProductionPreA5Tests(unittest.TestCase):
         with self.assertRaisesRegex(ValidationError, 'non-zero exit'):
             adapters['dispatch_ticket'](payload)
             # A real terminal proof, without a budget admission, must be reaped.
-            deadline = time.monotonic() + 10
-            while time.monotonic() < deadline:
-                adapters['observe_dispatch'](payload)
-                time.sleep(0.02)
+            record = json.loads((runner._budget_record_dir / (payload['dispatch_id'] + '.json')).read_text())
+            try:
+                # The observer adds two seconds of grace; retain the ten-second bound.
+                runner.observe(record, timeout=8)
+            except fixtures.ADAPTER['_TerminalRunFailure']:
+                # Let the adapter retain the failure before checking its exception.
+                pass
+            adapters['observe_dispatch'](payload)
         runner.exit_code = 0
         adapters = fixtures.ADAPTER['build_adapters'](dict(config, _runner=runner, _clock=FakeClock()))
         head, tree = [fixtures.subprocess.check_output(['git', '-C', str(repository),
