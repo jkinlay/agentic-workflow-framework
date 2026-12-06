@@ -13,6 +13,9 @@ from agentic.jira_lifecycle import TierAssignmentOutcomeError
 from agentic.continuous_controller import ContinuousControllerStore, production_jira_lifecycle, post_merge_jira_progress
 
 
+CLI_OBSERVER_TIMEOUT_SECONDS = 120
+
+
 def adopt_history(store, config):
     from agentic.continuous_controller import adopt_legacy_jira_identity
     return adopt_legacy_jira_identity(store, config,
@@ -2467,12 +2470,16 @@ class PreNineCliRegressions(unittest.TestCase):
             canonical(dict(record=self.closeout, merge_result_id=self.record['merge_result_id'], merge_observed_at=self.now)))
 
     def merge(self):
-        return self.run_cli(['merge-observed', '--lifecycle-state', 'MERGING',
-            '--lifecycle-facts', str(self.dump('merge-facts.json', {'merge_confirmed': True, 'candidate_matched': True})),
-            '--repository-root', str(self.repository), '--jira-progress', str(self.dump('progress.json',
-                dict(jira_enabled=True, merged_ticket=KEY, scope='project = EX', observed_at=self.now,
-                    jira_binding={'cloud_id': 'cloud-1', 'project_id': 'project-1', 'actor_id': 'controller'},
-                    count_gate={'closeout_record': self.closeout})))])
+        # Allow scheduler headroom for counting checks while still failing hangs.
+        # test_integration_queue.py test_awf76_observers_are_bounded_and_non_reentrant
+        # proves the observer bound with a small injected timeout.
+        with patch('agentic.integration_queue.OBSERVER_TIMEOUT_SECONDS', CLI_OBSERVER_TIMEOUT_SECONDS):
+            return self.run_cli(['merge-observed', '--lifecycle-state', 'MERGING',
+                '--lifecycle-facts', str(self.dump('merge-facts.json', {'merge_confirmed': True, 'candidate_matched': True})),
+                '--repository-root', str(self.repository), '--jira-progress', str(self.dump('progress.json',
+                    dict(jira_enabled=True, merged_ticket=KEY, scope='project = EX', observed_at=self.now,
+                        jira_binding={'cloud_id': 'cloud-1', 'project_id': 'project-1', 'actor_id': 'controller'},
+                        count_gate={'closeout_record': self.closeout})))])
 
     def reconcile(self):
         # Use the real merge-observed CLI and its registered Jira observer; isolate
