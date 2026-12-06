@@ -139,7 +139,7 @@ The machine manifest excludes itself and this human-readable file to avoid recur
 | `.agentic/lib/agentic/handoff.py` | `20625dafc30fc9cbbc17d9c15cf9c1b84eceb14a2778a624c3d23f1d61da2f1c` |
 | `.agentic/lib/agentic/heavy_validation.py` | `2218cbce295c73a7682d8a0760067ffcaff48712a1f06fce273d655ca07f7efe` |
 | `.agentic/lib/agentic/heavy_validation_child.py` | `1098a432539cd38f290f4491f3bd5b9196ee4c54d1be0871bd0550d4477a3d69` |
-| `.agentic/lib/agentic/heavy_validation_controller.py` | `e89fa18a530a879f1047cfe360c2f4ec32b23970528b14f0e5a2e209b325e2de` |
+| `.agentic/lib/agentic/heavy_validation_controller.py` | `b7c88d66883417243dbb413e19ad492000ea1c9a503696a770bc40f76ef82df5` |
 | `.agentic/lib/agentic/host_preflight.py` | `fc46a1da91a760c6a6ef4f37e447a01056963a0f95ead1516733e2ec09d2cb72` |
 | `.agentic/lib/agentic/installer.py` | `fc8ee472c3f69e62023e92e7f38c9ab4f5d67bb4bbd61dea7968f062647edd20` |
 | `.agentic/lib/agentic/intake_assignment.py` | `6ddd657cfa5423a94448092f899cd2fe3c62af58a43b025d3e624e1ddd4751d6` |
@@ -473,7 +473,7 @@ The machine manifest excludes itself and this human-readable file to avoid recur
 | `.agentic/tests/test_awf134_recovery_lifecycle.py` | `31aa6618b393e44fba1ac08871e24f8e8a9ba0475d6e885a9662e662b5925985` |
 | `.agentic/tests/test_awf140_marker_validation.py` | `0bf5131678c191b2fc2313db23105656aac8f73e86bb57d8ee034d1f238aea61` |
 | `.agentic/tests/test_awf154_large_file_allowances.py` | `048efba4b4dd7c3509084be2c1066270257c9a7d95104ed2512d40e200097657` |
-| `.agentic/tests/test_awf164_ownership_lock_race.py` | `d8bf6a79d9b9efa82bc05a56da0709aa2fdecf50c27e9a48b6b80a52450379a0` |
+| `.agentic/tests/test_awf164_ownership_lock_race.py` | `4ef7cdb20d45eda2a7fc744e71d5aa4b323a46e25552f7917821c6eaaba5b49b` |
 | `.agentic/tests/test_awf238_cleanup_stopgap.py` | `411dfd6ee44f8347c098d3ae916542479ed03eb7aa6fb2d3484395537b9dd1dc` |
 | `.agentic/tests/test_awf238_legacy_receipt.py` | `af3ff8d97463cad05f084d5d650abe17adbe22a8ed967c09d885bc33821c2f5c` |
 | `.agentic/tests/test_awf238_migration_identity.py` | `5afdd9ea0c49298ba729a20d7a836c8901f6c791e573cfc4aa455856d63b4de2` |

@@ -13,6 +13,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'lib'))
 from agentic import continuous_controller as controller
+from agentic.heavy_validation_controller import FileLeaseBroker
 
 NOW = '2026-10-02T10:00:00Z'
 ISSUE = 'EX-42'
@@ -129,6 +130,88 @@ def _contender(path, kind, lifecycle, channel):
         channel.close()
 
 
+def _broker(path):
+    return FileLeaseBroker(path, 'ownership-race', {
+        'max_workers': 1, 'max_heavy_jobs': 1, 'max_gpu_jobs': 0,
+        'resources': {}, 'engines': {}})
+
+
+def _broker_holder(path, channel):
+    def hold(state):
+        channel.send({'holding': True})
+        channel.recv()
+        state['next_fence'] += 1
+        return state['next_fence']
+
+    try:
+        result = _broker(path)._transaction(hold)
+        channel.send({'result': result})
+    finally:
+        channel.close()
+
+
+def _broker_contender(path, channel):
+    """Retain a real empty-file snapshot until another process owns byte zero."""
+    broker = _broker(path)
+    real_stat, real_lock = os.fstat, FileLeaseBroker._lock
+    paused = False
+    calls = []
+
+    def pause():
+        nonlocal paused
+        if not paused:
+            paused = True
+            channel.send({'paused': True})
+            channel.recv()
+
+    def stat(fd):
+        result = real_stat(fd)
+        if result.st_size == 0:
+            pause()
+        return result
+
+    def lock(stream):
+        pause()
+        # A real nonblocking probe proves the other process owns the lock.
+        # The production blocking acquisition must then complete after release.
+        if os.name == 'nt':
+            import msvcrt
+            stream.seek(0)
+            try:
+                msvcrt.locking(stream.fileno(), msvcrt.LK_NBLCK, 1)
+            except OSError:
+                pass
+            else:
+                msvcrt.locking(stream.fileno(), msvcrt.LK_UNLCK, 1)
+                raise AssertionError('holder did not own byte zero')
+        else:
+            import fcntl
+            try:
+                fcntl.flock(stream.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                pass
+            else:
+                fcntl.flock(stream.fileno(), fcntl.LOCK_UN)
+                raise AssertionError('holder did not own the lock')
+        channel.send({'contended': True, 'calls': list(calls)})
+        real_lock(stream)
+
+    def operation(state):
+        calls.append('operation')
+        return state['next_fence']
+
+    try:
+        with patch.object(os, 'fstat', stat), patch.object(
+                FileLeaseBroker, '_lock', staticmethod(lock)):
+            result = broker._transaction(operation)
+        channel.send({'result': result, 'calls': calls})
+    except Exception as exc:
+        channel.send({'error': type(exc).__name__, 'errno': getattr(exc, 'errno', None),
+                      'detail': str(exc), 'calls': calls})
+    finally:
+        channel.close()
+
+
 class OwnershipInitializationRaceTests(unittest.TestCase):
     def receive(self, channel):
         self.assertTrue(channel.poll(BOUND), 'child did not reach the process barrier')
@@ -210,6 +293,57 @@ class OwnershipInitializationRaceTests(unittest.TestCase):
                 self.assertEqual(['write', 'readback'], calls)
             else:
                 self.assertEqual({'owned': False}, outcome['result'])
+
+    def broker_race(self, *, killed):
+        with tempfile.TemporaryDirectory(prefix='awf164-broker-') as temporary, ExitStack() as children:
+            path = Path(temporary).resolve() / 'broker.json'
+            contender, contender_channel = self.start_child(children, _broker_contender, str(path))
+            self.assertEqual({'paused': True}, self.receive(contender_channel))
+            lock_path = _broker(path).lock_path
+            self.assertEqual(b'', lock_path.read_bytes())
+            before = lock_path.stat()
+            holder, holder_channel = self.start_child(children, _broker_holder, str(path))
+            self.assertEqual({'holding': True}, self.receive(holder_channel))
+            contender_channel.send('resume')
+            waiting = self.receive(contender_channel)
+            # Release and join the holder before asserting the defect, also on RED.
+            if killed:
+                holder.kill()
+            else:
+                holder_channel.send('release')
+                self.assertEqual({'result': 2}, self.receive(holder_channel))
+            holder.join(BOUND)
+            self.assertFalse(holder.is_alive())
+            if killed:
+                self.assertNotEqual(0, holder.exitcode)
+            else:
+                self.assertEqual(0, holder.exitcode)
+            outcome = self.receive(contender_channel) if waiting.get('contended') else waiting
+            contender.join(BOUND)
+            self.assertEqual(0, contender.exitcode)
+            self.assertEqual({'contended': True, 'calls': []}, waiting)
+            self.assertEqual({'result': 1 if killed else 2, 'calls': ['operation']}, outcome)
+            self.assertEqual(b'', lock_path.read_bytes())
+            self.assertTrue(os.path.samestat(before, lock_path.stat()))
+            self.assertEqual(1 if killed else 2,
+                             _broker(path)._transaction(lambda state: state['next_fence']))
+
+    def test_broker_first_use_waits_for_normal_release(self):
+        self.broker_race(killed=False)
+
+    def test_broker_first_use_waits_for_killed_holder(self):
+        self.broker_race(killed=True)
+
+    def test_broker_empty_and_existing_lock_bytes_are_preserved(self):
+        with tempfile.TemporaryDirectory(prefix='awf164-broker-') as temporary:
+            broker = _broker(Path(temporary).resolve() / 'broker.json')
+            for content in (b'', b'existing lock bytes'):
+                with self.subTest(content=content):
+                    broker.lock_path.write_bytes(content)
+                    before = broker.lock_path.stat()
+                    self.assertEqual(1, broker._transaction(lambda state: state['next_fence']))
+                    self.assertEqual(content, broker.lock_path.read_bytes())
+                    self.assertTrue(os.path.samestat(before, broker.lock_path.stat()))
 
     def test_first_use_contention_and_normal_exit(self):
         for kind in ('issue', 'claim', 'batch'):

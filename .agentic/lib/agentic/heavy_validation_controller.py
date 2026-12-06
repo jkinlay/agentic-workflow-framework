@@ -629,10 +629,8 @@ class FileLeaseBroker:
         _regular_file_exists(self.lock_path, "Broker lock")
         descriptor = os.open(self.lock_path, os.O_RDWR | os.O_CREAT, 0o600)
         with os.fdopen(descriptor, "r+b", buffering=0) as stream:
-            if os.fstat(stream.fileno()).st_size == 0:
-                stream.write(b"\0")
-                stream.flush()
-                os.fsync(stream.fileno())
+            # Native byte-range locks can cover byte zero of an empty file.
+            # Initialization writes before acquisition race with its current owner.
             self._lock(stream)
             try:
                 state_exists = _regular_file_exists(self.path, "Broker state")
