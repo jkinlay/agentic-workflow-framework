@@ -95,7 +95,14 @@ class RootBoundaryTests(unittest.TestCase):
 
     def test_doctor_retains_main_spelling_and_canonical_identity(self):
         from agentic.runtime_commands import command_catalog, installed_paths, powershell_quote
-        selected = Path('selected-parent') / '..' / 'project'
+        import tempfile
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        base = Path(folder.name).resolve()
+        canonical = base / 'project'
+        canonical.mkdir()
+        selected = base / 'selected-parent'
+        InstalledLinkedRootTests().directory_link(selected, canonical)
         absolute = selected.absolute()
         canonical = selected.resolve()
         with patch('agentic.runtime_commands.installed_paths', wraps=installed_paths) as paths, patch(

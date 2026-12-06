@@ -58,7 +58,10 @@ class ReceivedRootTests(unittest.TestCase):
         self.assertNotIn('canonical_repository', gate.call_args.kwargs)
 
     def test_doctor_derives_main_spelling_from_received_root(self):
-        selected = self.selected_root()
+        from test_awf282_linked_root import InstalledLinkedRootTests
+        plain = self.selected_root().resolve()
+        selected = plain.parent / 'linked project'
+        InstalledLinkedRootTests().directory_link(selected, plain)
         report = runtime_commands.command_catalog(selected)
         self.assertEqual(str(selected.resolve()), report['root'])
         self.assertEqual(str(selected.resolve()), report['canonical_root'])

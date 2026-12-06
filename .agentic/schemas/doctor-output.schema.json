@@ -16,7 +16,7 @@
     "canonical_root": {
       "type": "string",
       "minLength": 1,
-      "description": "Emitted only when the user-named root differs from its canonical path; plain-root awf-doctor-1 reports remain byte-identical to legacy producers."
+      "description": "Emitted only when the user-named root traverses a symlink or junction; plain-root awf-doctor-1 reports remain byte-identical to legacy producers."
     },
     "warnings": {
       "type": "array",

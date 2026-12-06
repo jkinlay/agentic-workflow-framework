@@ -2,6 +2,7 @@
 from contextlib import redirect_stderr, redirect_stdout
 import io
 import json
+import os
 from pathlib import Path
 import sys
 import tempfile
@@ -90,6 +91,37 @@ class RootIdentityTests(unittest.TestCase):
                 with self.assertRaisesRegex(cli.ValidationError, 'UNSAFE_PATH: received root identity changed'):
                     runtime_commands.command_catalog(selected)
                 io_marker.assert_not_called()
+
+    def assert_plain_catalog_bytes(self, selected):
+        canonical = selected.resolve()
+        expected = runtime_commands.command_catalog(canonical)
+        actual = runtime_commands.command_catalog(selected)
+        self.assertNotIn('canonical_root', actual)
+        self.assertEqual(json.dumps(expected, indent=2, ensure_ascii=False),
+                         json.dumps(actual, indent=2, ensure_ascii=False))
+        self.assertEqual(runtime_commands.render_doctor(expected),
+                         runtime_commands.render_doctor(actual))
+
+    def test_plain_dotdot_catalog_bytes_match_canonical(self):
+        root = Path(__file__).resolve().parents[2]
+        self.assert_plain_catalog_bytes(root / '.agentic' / '..')
+
+    def test_plain_relative_catalog_bytes_match_canonical(self):
+        root = Path(__file__).resolve().parents[2]
+        self.assert_plain_catalog_bytes(Path(os.path.relpath(root)))
+
+    @unittest.skipUnless(os.name == 'nt', 'genuine Windows 8.3 spelling requires Windows')
+    def test_plain_short_name_catalog_bytes_match_canonical(self):
+        import ctypes
+        with tempfile.TemporaryDirectory(prefix='plain project ') as folder:
+            root = Path(folder).resolve()
+            buffer = ctypes.create_unicode_buffer(32768)
+            self.assertGreater(ctypes.windll.kernel32.GetShortPathNameW(
+                str(root), buffer, len(buffer)), 0)
+            selected = Path(buffer.value)
+            self.assertIn('~', str(selected))
+            self.assertTrue(selected.samefile(root))
+            self.assert_plain_catalog_bytes(selected)
 
     def test_plain_doctor_omits_extension_for_closed_legacy_schema(self):
         root = Path(__file__).resolve().parents[2]

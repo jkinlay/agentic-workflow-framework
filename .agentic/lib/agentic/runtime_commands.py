@@ -117,6 +117,20 @@ def runtime_backup_warnings(root):
     return warnings
 
 
+def _root_traverses_link(root):
+    """Observe links in the named path, without confusing lexical aliases."""
+    for component in (root, *root.parents):
+        try:
+            metadata = component.lstat()
+        except (FileNotFoundError, NotADirectoryError):
+            continue
+        if (stat.S_ISLNK(metadata.st_mode) or
+                getattr(metadata, 'st_reparse_tag', None) ==
+                getattr(stat, 'IO_REPARSE_TAG_MOUNT_POINT', 0xA0000003)):
+            return True
+    return False
+
+
 def command_catalog(root, *, platform=None):
     selected_root = Path(root).absolute()
     root, interpreter, entry_point = installed_paths(root, platform=platform)
@@ -156,7 +170,7 @@ def command_catalog(root, *, platform=None):
         "format": "awf-doctor-1",
         "template_version": VERSION,
         "root": str(root),
-        **({"canonical_root": str(root)} if selected_root != root else {}),
+        **({"canonical_root": str(root)} if _root_traverses_link(selected_root) else {}),
         "runtime": {
             "interpreter": str(interpreter),
             "entry_point": str(entry_point),

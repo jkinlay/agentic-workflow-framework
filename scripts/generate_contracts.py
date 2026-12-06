@@ -1134,7 +1134,7 @@ def catalog(*, include_ticket_plan=True):
     # Runtime diagnostics are optional for older producers, but draft forms
     # expose every property, including the healthy runtime's empty values.
     schemas["doctor-output"]["properties"] = {
-        "canonical_root": {**text(), "description": "Emitted only when the user-named root differs from its canonical path; plain-root awf-doctor-1 reports remain byte-identical to legacy producers."},
+        "canonical_root": {**text(), "description": "Emitted only when the user-named root traverses a symlink or junction; plain-root awf-doctor-1 reports remain byte-identical to legacy producers."},
         "warnings": {"type": "array", "items": text()},
         "next_action": {"type": ["string", "null"], "minLength": 1},
         **schemas["doctor-output"]["properties"],
