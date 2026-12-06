@@ -131,6 +131,8 @@ class HostObservationTests(unittest.TestCase):
         path.write_bytes(raw)
         driver.c.update(repository=candidate['repository'], repository_id=candidate['repository_id'],
                         pr=candidate['pr_number'], review_ci_context_path=str(path),
+                        review_ci_producers={role: [self.bundle[name]['producer_id']]
+                                             for role, name in (('collector', 'ci'), ('worker', 'worker'))},
                         required_checks=[dict(
                             name=check['name'], app_id=check['app_id'],
                             workflow_path=check['workflow_path'], workflow_sha256=sha256(b'workflow\n'))])
@@ -138,7 +140,10 @@ class HostObservationTests(unittest.TestCase):
         driver.git = lambda *args, **kwargs: b'workflow\n'
         live = dict(id=11, name=check['name'], app={'id': check['app_id']},
                     head_sha=current['head'], status='completed', conclusion='success',
-                    completed_at=NOW, details_url=f'https://github.com/{candidate["repository"]}/actions/runs/10')
+                    completed_at=NOW, details_url=f'https://github.com/{candidate["repository"]}/actions/runs/10',
+                    output={'text': canonical(dict(version=1,
+                        tested_commit_sha=candidate['tested_merge_sha'],
+                        tests_executed=check['tests_executed'])).decode('utf-8')})
         run = dict(head_sha=current['head'], path=check['workflow_path'],
                    repository={'id': candidate['repository_id']}, event='pull_request',
                    run_attempt=1)

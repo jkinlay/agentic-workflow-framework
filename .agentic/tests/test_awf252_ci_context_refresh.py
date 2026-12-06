@@ -49,6 +49,9 @@ class ContextRefreshTests(unittest.TestCase):
         self.bundle['ci']['checks'][0]['tested_commit_sha'] = candidate['tested_merge_sha']
         self.rebind()
         live['head_sha'] = current['head']
+        live['output']['text'] = canonical(dict(version=1,
+            tested_commit_sha=candidate['tested_merge_sha'],
+            tests_executed=self.bundle['ci']['checks'][0]['tests_executed'])).decode('utf-8')
         api = driver.api
         def next_round(suffix, **kwargs):
             result = api(suffix, **kwargs)

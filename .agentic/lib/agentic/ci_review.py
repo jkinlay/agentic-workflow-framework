@@ -11,7 +11,7 @@ class CIAppIdentityUnavailable(ValidationError):
     """A required live check cannot yet be bound to its pinned GitHub App."""
 
 
-def status(context):
+def status(context, *, trusted_producers=None):
     """Recompute exact-head status, never trusting a caller's green boolean.
 
     The controller supplies already collected records. This function performs
@@ -42,6 +42,9 @@ def status(context):
         unique(bundle['runs'], 'run_id', 'CI producer run')
         runs = {run['run_id']: run for run in bundle['runs']}
         for record, role in ((ci, 'collector'), (worker, 'worker')):
+            if (trusted_producers is not None
+                    and record['producer_id'] not in trusted_producers.get(role, ())):
+                raise ValidationError(f'UNREGISTERED_PRODUCER: {role} identity is not enrolled')
             run = runs.get(record['run_id'])
             if not run:
                 raise ValidationError('CI evidence has an unregistered producer')

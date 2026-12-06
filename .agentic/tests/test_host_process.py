@@ -283,7 +283,8 @@ class Launcher {
         self.calls = self.base / 'process-calls.jsonl'
         self.fixture_path = self.base / 'fixture.json'
         self.fixture_config = {'real_git': self.real_git, 'remote': str(self.remote), 'calls': str(self.calls),
-                               'review_ci_context_path': self.config['review_ci_context_path']}
+                               'review_ci_context_path': self.config['review_ci_context_path'],
+                               'provider_ci_path': str(self.state / 'provider-ci.json')}
         self.fixture_path.write_text(json.dumps(self.fixture_config), encoding='utf-8')
         self.env = dict(os.environ, AWF_FIXTURE_CONFIG=str(self.fixture_path), PYTHONDONTWRITEBYTECODE='1')
         for name in ['GH_TOKEN', 'GITHUB_TOKEN', 'ANTHROPIC_API_KEY', 'OPENAI_API_KEY', 'CODEX_API_KEY']:
@@ -314,7 +315,16 @@ class Launcher {
         ci_path = self.state / 'review-ci.json'
         ci_raw = json.dumps(context, sort_keys=True).encode('utf-8')
         ci_path.write_bytes(ci_raw)
-        self.config.update(review_ci_context_path=str(ci_path))
+        self.config.update(review_ci_context_path=str(ci_path),
+            review_ci_producers={role: [context['bundle'][name]['producer_id']]
+                                 for role, name in (('collector', 'ci'), ('worker', 'worker'))})
+        # Provider fixture state is independent of subsequent retained-context edits.
+        report_path = self.state / 'provider-ci.json'
+        report_path.write_text(json.dumps(dict(
+            tested_commit_sha=context['bundle']['candidate']['tested_merge_sha'],
+            completed_at=context['bundle']['ci']['checks'][0]['completed_at'],
+            tests_executed=context['bundle']['ci']['checks'][0]['tests_executed'])),
+            encoding='utf-8', newline='\n')
 
     def refresh_review_ci(self):
         context = json.loads(Path(self.config['review_ci_context_path']).read_text(encoding='utf-8'))

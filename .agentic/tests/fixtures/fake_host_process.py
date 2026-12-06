@@ -87,6 +87,7 @@ def main():
             return 7
         suffix = args[5].removeprefix('repos/fixture/project').lstrip('/')
         head, base = remote_revision('codex/test'), remote_revision('main')
+        provider_ci = json.loads(Path(config['provider_ci_path']).read_text(encoding='utf-8'))
         critic_comments_path = Path(config['calls']).with_suffix('.critic-comments.json')
         critic_comments = (json.loads(critic_comments_path.read_text(encoding='utf-8'))
                            if critic_comments_path.exists() else [])
@@ -104,10 +105,9 @@ def main():
         elif suffix == 'branches/main':
             result = {'name': 'main', 'commit': {'sha': base}}
         elif suffix == 'pulls/7':
-            context = json.loads(Path(config['review_ci_context_path']).read_text(encoding='utf-8'))
             result = {'number': 7, 'state': 'open', 'updated_at': '2026-10-13T20:00:00Z',
                 'body': config.get('pr_body', ''), 'labels': config.get('labels', []),
-                'merge_commit_sha': context['bundle']['candidate']['tested_merge_sha'],
+                'merge_commit_sha': provider_ci['tested_commit_sha'],
                 'head': {'sha': head, 'ref': 'codex/test', 'repo': {'id': 12}},
                 'base': {'sha': base, 'ref': 'main', 'repo': {'id': 12}}}
         elif any(suffix.startswith(prefix) for prefix in
@@ -119,17 +119,16 @@ def main():
             if key == 'issues/7/comments' and page == 1:
                 result = [*result, *critic_comments]
         elif suffix == f'commits/{head}/check-runs?per_page=100&filter=latest':
-            context = json.loads(Path(config['review_ci_context_path']).read_text(encoding='utf-8'))
-            check = next(item for item in context['bundle']['ci']['checks'] if item['name'] == 'test')
             result = {'total_count': 1, 'check_runs': [{'name': 'test',
-                'id': int(check['check_id']), 'completed_at': check['completed_at'],
+                'id': 1, 'completed_at': provider_ci['completed_at'],
+                'output': {'text': json.dumps(dict(version=1,
+                    tested_commit_sha=provider_ci['tested_commit_sha'],
+                    tests_executed=provider_ci['tests_executed']))},
                 'app': None if config.get('api_mode') == 'null_app' else {'id': 1},
                 'head_sha': head, 'details_url': 'https://github.com/fixture/project/actions/runs/10/job/11',
                 'status': 'completed', 'conclusion': 'success'}]}
         elif suffix == 'actions/runs/10':
-            context = json.loads(Path(config['review_ci_context_path']).read_text(encoding='utf-8'))
-            check = next(item for item in context['bundle']['ci']['checks'] if item['name'] == 'test')
-            result = {'run_attempt': check['attempt'], 'head_sha': head, 'path': '.github/workflows/ci.yml',
+            result = {'run_attempt': 1, 'head_sha': head, 'path': '.github/workflows/ci.yml',
                 'repository': {'id': 12}, 'event': 'pull_request'}
         elif suffix.startswith('git/commits/'):
             commit = suffix.removeprefix('git/commits/')

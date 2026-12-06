@@ -232,7 +232,7 @@ def load_config(path, runtime_root, *, require_qualification=True):
                 'first_draft',
                 'reasoning_effort', 'approved_model_effort_pairs', 'codex_config_overrides',
                 'trusted_owner_ids', 'provenance', 'budget_ledger_path', 'budget_stream',
-                'review_ci_context_path'}
+                'review_ci_context_path', 'review_ci_producers'}
     if 'budget_stream' in config:
         require(config['budget_stream'] in tuple('ABCDEFGHIJKL'), 'budget_stream must be an observed stream A through L')
     if 'budget_ledger_path' in config:
@@ -323,6 +323,9 @@ def load_config(path, runtime_root, *, require_qualification=True):
     require(is_within(path, roots[1]), 'Host configuration must be in the external state directory')
     if 'review_ci_context_path' in config:
         _review_ci_context_bytes(config, roots[1])
+        _review_ci_producers(config)
+    elif 'review_ci_producers' in config:
+        _review_ci_producers(config)
     contract = Path(config['contract_path']).resolve(strict=True)
     require(is_within(contract, roots[1]) and sha256(contract.read_bytes()) == config['contract_sha256'], 'Contract must be pinned in external state')
     review_qualification.validate_config_qualification(
@@ -397,6 +400,46 @@ def _review_ci_context_bytes(config, state):
             return tree.read(relative.as_posix(), maximum=8 * 1024 * 1024)
     except (OSError, ValidationError) as exc:
         raise ValidationError(f'CI_CONTEXT_UNAVAILABLE: cannot read retained CI context: {exc}') from exc
+
+
+def _review_ci_producers(config):
+    """Enrollment-stable allowlists; retained evidence cannot register producers."""
+    registry = config.get('review_ci_producers')
+    require(isinstance(registry, dict) and set(registry) == {'collector', 'worker'},
+            'UNREGISTERED_PRODUCER: configure enrolled collector and worker identities')
+    for role, identities in registry.items():
+        require(isinstance(identities, list) and identities
+                and all(isinstance(value, str) and value.strip() == value and value
+                        for value in identities)
+                and len(identities) == len(set(identities)),
+                f'UNREGISTERED_PRODUCER: invalid enrolled {role} identities')
+    return registry
+
+
+def _review_ci_provider_report(check):
+    """Read the pinned workflow's report from authenticated GitHub check output.
+
+    output.text is a closed JSON object: version=1, tested_commit_sha (the
+    checkout's synthetic merge), tests_executed (the measured hosted count).
+    Absent reports refuse admission; retained context is never a fallback.
+    """
+    output = check.get('output')
+    text = output.get('text') if isinstance(output, dict) else None
+    require(isinstance(text, str) and 0 < len(text.encode('utf-8')) <= 65536,
+            'CI_BINDING: missing or oversized provider CI report')
+    try:
+        report = loads(text)
+    except (ValueError, ValidationError) as exc:
+        raise ValidationError(f'CI_BINDING: malformed provider CI report: {exc}') from exc
+    require(isinstance(report, dict)
+            and set(report) == {'version', 'tested_commit_sha', 'tests_executed'}
+            and type(report['version']) is int and report['version'] == 1
+            and isinstance(report['tested_commit_sha'], str)
+            and re.fullmatch(r'[0-9a-f]{40}', report['tested_commit_sha']) is not None
+            and type(report['tests_executed']) is int
+            and 0 <= report['tests_executed'] <= 9007199254740991,
+            'CI_BINDING: invalid provider CI report shape or values')
+    return report
 
 
 class HostDriver:
@@ -2287,9 +2330,9 @@ class HostDriver:
     def observe_review_ci(self, candidate):
         """Recheck retained final-gate CI through bounded read-only provider calls.
 
-        Count parity and producer attestations come from fresh host-owned context
-        under the enrolled location and installed policy. Live IDs, attempts, conclusions and the Git
-        tuple must still match; legacy PASS strings never supply this evidence.
+        Enrollment pins producers; the pinned workflow's live check output
+        authenticates measured counts and the exact tested merge. Retained context
+        must agree with that evidence, installed policy and the current Git tuple.
         The loop calls this before its state writes and run accounting.
         """
         from ..canonical import fresh, now_text, load_yaml
@@ -2303,7 +2346,7 @@ class HostDriver:
             require(context['config'] == governance, 'CI context policy differs from installed governance')
             context['now'] = now_text()
             context['repository'] = str(self.critic)
-            result = status(context)
+            result = status(context, trusted_producers=_review_ci_producers(self.c))
             parity, _ = local_ci_parity(governance, context['bundle']['contract'],
                                         context['bundle']['worker'], context['bundle']['ci'])
             require(parity and not result['history_problems']
@@ -2327,6 +2370,16 @@ class HostDriver:
             require(len(checks) == len(required), 'CI required check is missing')
             for name, (check, run) in checks.items():
                 item = retained[name]
+                report = _review_ci_provider_report(check)
+                tested = self._provider_read(
+                    f'git/commits/{report["tested_commit_sha"]}', operation_budget=budget)
+                require(report['tested_commit_sha'] == observed['tested_merge_sha']
+                        and [parent['sha'] for parent in tested['parents']]
+                        == [candidate['base'], candidate['head']]
+                        and tested['tree']['sha'] == observed['integration_tree_sha'],
+                        'CI_BINDING: provider tested merge has foreign head/base/tree')
+                require(report['tests_executed'] == item['tests_executed'],
+                        'CI_COUNTS: retained test counts differ from provider evidence')
                 conclusion = (check['conclusion'] if check['status'] == 'completed' else
                               'queued' if check['status'] == 'queued' else 'pending')
                 require((item['check_id'], item['attempt'], item['conclusion'])
@@ -2349,13 +2402,13 @@ class HostDriver:
             pr = self._provider_read(f'pulls/{candidate["pr"]}', operation_budget=budget)
             require(observed['tested_merge_sha'] is not None
                     and pr['merge_commit_sha'] == observed['tested_merge_sha'],
-                    'CI synthetic merge differs from current PR')
+                    'CI_BINDING: synthetic merge differs from current PR')
             head = self._provider_read(f'git/commits/{candidate["head"]}', operation_budget=budget)
             merge = self._provider_read(f'git/commits/{observed["tested_merge_sha"]}', operation_budget=budget)
             require(head['tree']['sha'] == observed['head_tree_sha']
                     and merge['tree']['sha'] == observed['integration_tree_sha']
                     and [parent['sha'] for parent in merge['parents']]
-                    == [candidate['base'], candidate['head']], 'CI head/tree/base binding differs')
+                    == [candidate['base'], candidate['head']], 'CI_BINDING: head/tree/base binding differs')
             require(self.snapshot() == candidate, 'CI candidate moved during observation')
             require(_review_ci_context_bytes(self.c, self.state) == raw,
                     'CI context changed during provider observation')
