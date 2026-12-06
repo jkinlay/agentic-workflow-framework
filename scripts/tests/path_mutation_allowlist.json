@@ -4255,5 +4255,16 @@
     "created_by_us": "yes (exclusive mkdtemp creation)",
     "disposition": "SAFE-UNDER-BOUNDARY",
     "justification": "Creates a new external wrapper for raw local-tag verification; no pathname cleanup, existing-object mutation or adopter destination is permitted; retained materializations remain for owner-controlled cleanup."
+  },
+  {
+    "path": "scripts/release_shard_pool.py",
+    "context": "_copy_tree",
+    "line": 108,
+    "call": "shutil.copytree(source, destination, symlinks=True, dirs_exist_ok=merge, ignore=shutil.ignore_patterns(*excluded))",
+    "fingerprint": "c9c516102b6ad9b8829d7af6442fa6093c452200ae8b247d41a382af7991588d",
+    "object": "fresh retained per-shard release self-test workspace",
+    "created_by_us": true,
+    "disposition": "OUT-OF-SCOPE",
+    "justification": "AWF-271 copies only into its newly created, retained external per-shard source or installed-runtime workspace, including the private local clone overlay; no adopter installation/runtime recovery destination is eligible, and no race-hardening claim is made."
   }
 ]

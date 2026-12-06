@@ -924,7 +924,7 @@
     "scripts/run_windows_unittests.py": "d507dc0d2aa779715d5843b4d636d7496ffbfb9f71d095628332662f4de043da",
     "scripts/safe_materialize.py": "a84f61708ae40b03d917320582e2e34c4b54f8b94e783504f0cf11850eddba4a",
     "scripts/self_test.py": "b7f1385556fc00cc4ee2d0e78053825a94dd2cb0e193a42a62e5a06df5879496",
-    "scripts/tests/path_mutation_allowlist.json": "382b9e33c108cc45fd043e214efbdbd88905e5e8a570391be7788dfb4eac88c4",
+    "scripts/tests/path_mutation_allowlist.json": "eddf03c51492aa09e8f5e847c655703f1196f6a06b9d4c6f117f51da8f27ab5c",
     "scripts/tests/test_ac42_e2e.py": "040f5937b831ed1a297443fba40e2b6d7a1dce16a1cc9204a9d1ff09b9548d84",
     "scripts/tests/test_adoptable_source.py": "3dbf4c3bab4a051d1c9bf3eed64f260d3fbd4918913504cbf42575bb60834178",
     "scripts/tests/test_autocrlf_scope.py": "d2f82a1fc0e913bc36f7074fda2d43517e6eb81a37cf1cf53b2b471c767bfee3",
