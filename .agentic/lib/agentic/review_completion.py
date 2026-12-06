@@ -1128,7 +1128,7 @@ def validate_ready_gate_completion(gate, *, reference_reader=None):
     construction performs the stronger cross-record check above.
     """
     from .references import require_record_references
-    require_record_references("final-gate", gate, reference_reader)
+    gate = require_record_references("final-gate", gate, reference_reader)
     reject_git_sha_candidate_ids(gate)
     _require(isinstance(gate, dict) and gate.get("conclusion") == "READY_FOR_OWNER_AUTHORIZATION",
              "Final gate is not ready for owner authorization")

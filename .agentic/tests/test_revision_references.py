@@ -65,6 +65,46 @@ class ReferenceTests(unittest.TestCase):
                 self.assertEqual({"status": "VERIFIED", "reason_code": None,
                                   "execution_authority": False}, verify(record, self.reader))
 
+    def test_trailing_lf_is_refused_in_every_identity_form(self):
+        records = list(self.records.values())
+        provisional = deepcopy(self.records["jira"])
+        provisional.update(identity={"provisional_id": "urn:awf:provisional:example-7"}, provisional=True)
+        records.append(provisional)
+        for record in records:
+            for key in record["identity"]:
+                bad = deepcopy(record)
+                bad["identity"][key] += "\n"
+                for check in (validate, lambda r: self.contracts.validate("reference-record", r),
+                              lambda r: verify(r, self.reader)):
+                    with self.subTest(system=record["system"], field=key, check=check), self.assertRaises(ValidationError):
+                        check(bad)
+
+    def test_credentials_refuse_all_identity_and_revision_string_fields(self):
+        from agentic.references import citation_lines
+        token = "".join(("gh", "p_", "x" * 36))
+        for system, original in self.records.items():
+            for section in ("identity", "revision"):
+                for key, value in original[section].items():
+                    if not isinstance(value, str):
+                        continue
+                    bad = deepcopy(original)
+                    bad[section][key] = value.replace("project", token) if key == "repository" else token
+                    for check in (validate, lambda r: verify(r, self.reader),
+                                  lambda r: citation_lines({"references": [r]})):
+                        with self.subTest(system=system, section=section, field=key), self.assertRaises(ValidationError):
+                            check(bad)
+
+    def test_reference_list_is_snapshotted_before_any_reader_runs(self):
+        records = [deepcopy(self.records["git"]), deepcopy(self.records["git"])]
+        expected = deepcopy(records)
+        seen = []
+        def replace_later(record):
+            seen.append(deepcopy(record))
+            records[1]["identity"]["repository"] = "other/project"
+            return self.reader(record)
+        self.assertEqual(2, len(require_verified(records, replace_later)))
+        self.assertEqual(expected, seen)
+
     def test_each_required_field_is_refused_by_schema_and_validator(self):
         for system, record in self.records.items():
             for key in record:
@@ -373,6 +413,200 @@ class ReferenceTests(unittest.TestCase):
                              ("evidence", []), ("scenario", {}), ("execution_authority", True)):
             with self.subTest(field=field), self.assertRaises(ValidationError):
                 validate_acceptance(dict(decision, **{field: value}))
+
+
+class CredentialDiagnosticRegressions(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.contracts = Contracts(ROOT / ".agentic/schemas")
+
+    @staticmethod
+    def token():
+        return "".join(("gh", "p_", "x" * 36))
+
+    def item(self, separator="_"):
+        records, _ = fixtures()
+        item = records["git"]
+        item["identity"]["repository"] = "example/prefix" + separator + self.token()
+        return item
+
+    def test_embedded_credentials_refuse_before_verification_and_rendering(self):
+        from agentic.digest import render
+        from agentic.references import citation_lines
+        for separator in ("_", "-", ".", "a"):
+            item = self.item(separator)
+            state = dict(ticket="EX-1", awf_state="MERGED", pr_number=7,
+                         head_sha="a" * 40, tree_sha="b" * 40, base_sha="c" * 40,
+                         risk_tier=2, references=[item])
+            for action in (lambda: validate(item),
+                           lambda: verify(item, lambda value: self.fail("reader must not run")),
+                           lambda: citation_lines(state),
+                           lambda: render(state, reference_reader=lambda value: self.fail("reader must not run"))):
+                with self.subTest(separator=separator), self.assertRaises(ValidationError):
+                    action()
+
+    def test_shared_detectors_find_every_embedded_machine_token_format(self):
+        from agentic.child_process import contains_credentials, contains_machine_log_credentials
+        tokens = (self.token(), "".join(("github_", "pat_", "x" * 36)),
+                  "".join(("s", "k-", "x" * 36)), "".join(("xo", "xb-", "x" * 36)))
+        for token in tokens:
+            for separator in ("_", "-", ".", "a"):
+                if token == tokens[2] and separator == "a":
+                    continue
+                with self.subTest(format=token[:2], separator=separator):
+                    self.assertTrue(contains_machine_log_credentials("prefix" + separator + token))
+                    if token != tokens[-1]:
+                        self.assertTrue(contains_credentials("prefix" + separator + token))
+
+    def test_all_reference_containers_precheck_before_schema_validation(self):
+        from unittest.mock import patch
+        names = {name for name, schema in self.contracts.schemas.items()
+                 if "urn:awf:1.2:reference-record" in json.dumps(schema)}
+        self.assertTrue({"comment-digest-input", "closeout-record", "final-gate",
+                         "acceptance-decision"} <= names)
+        for name in sorted(names):
+            item = self.item()
+            item["identity"]["repository"] += "@"
+            record = (item if name == "reference-record" else
+                      {"build": item} if name == "acceptance-decision" else
+                      {"references": [item]})
+            with self.subTest(record=name), patch(
+                    "agentic.contracts.Draft202012Validator.iter_errors",
+                    side_effect=AssertionError("schema diagnostics ran before metadata precheck")):
+                with self.assertRaises(ValidationError) as caught:
+                    self.contracts.validate(name, record)
+                self.assertNotIn(self.token(), str(caught.exception))
+
+    def test_deeply_nested_reference_metadata_is_prechecked_for_any_record(self):
+        from unittest.mock import patch
+        record = {"unexpected": [{"gate": {"references": [self.item()]}}]}
+        with patch("agentic.contracts.Draft202012Validator.iter_errors",
+                   side_effect=AssertionError("schema ran before nested metadata precheck")):
+            with self.assertRaises(ValidationError):
+                self.contracts.validate("worker-result", record)
+
+    def test_every_validation_message_redacts_detected_credentials_with_hash(self):
+        from agentic.child_process import contains_credentials, contains_machine_log_credentials
+        secrets = ("prefix_" + self.token(), "".join(("xo", "xb-", "x" * 36)),
+                   "password=" + "private-value", "Authorization: Bearer " + "private-value")
+        for secret in secrets:
+            message = "Rejected value: " + secret
+            expected = "<redacted-credential> sha256:" + hashlib.sha256(message.encode()).hexdigest()[:12]
+            with self.subTest(format=secret[:2]):
+                self.assertEqual(expected, str(ValidationError(message)))
+                from agentic.contracts import _SanitizedSchemaError
+                self.assertEqual(expected, str(_SanitizedSchemaError(message)))
+                self.assertFalse(contains_credentials(str(ValidationError(message))))
+                self.assertFalse(contains_machine_log_credentials(str(ValidationError(message))))
+                with self.assertRaises(ValidationError) as caught:
+                    self.contracts.validate("comment-digest-input", {"ticket": "EX-1", "awf_state": "MERGED", "pr_number": secret})
+                self.assertNotIn(secret, str(caught.exception))
+                self.assertIn("<redacted-credential> sha256:", str(caught.exception))
+
+    def test_cli_validate_record_stderr_is_redacted_and_exit_is_two(self):
+        import contextlib
+        import io
+        import tempfile
+        from agentic.cli import main
+        for name in ("comment-digest-input", "closeout-record", "final-gate", "acceptance-decision"):
+            item = self.item()
+            item["identity"]["repository"] += "@"
+            record = {"build": item} if name == "acceptance-decision" else {"references": [item]}
+            with self.subTest(record=name), tempfile.TemporaryDirectory() as folder:
+                path = Path(folder) / "record.json"
+                path.write_text(json.dumps(record), encoding="utf-8")
+                stdout, stderr = io.StringIO(), io.StringIO()
+                with patch("agentic.cli.verify_installed", return_value="0" * 64), \
+                        contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+                    code = main(["--root", str(ROOT), "validate-record", name, str(path)])
+                self.assertEqual(2, code)
+                self.assertEqual("", stdout.getvalue())
+                self.assertEqual("REJECTED", json.loads(stderr.getvalue())["status"])
+                self.assertNotIn(self.token(), stderr.getvalue())
+
+    def test_cli_argument_errors_redact_credentials(self):
+        import contextlib
+        import io
+        from agentic.cli import main
+        stderr = io.StringIO()
+        with contextlib.redirect_stderr(stderr), self.assertRaises(SystemExit) as caught:
+            main(["prefix_" + self.token()])
+        self.assertEqual(2, caught.exception.code)
+        self.assertNotIn(self.token(), stderr.getvalue())
+        self.assertIn("<redacted-credential> sha256:", stderr.getvalue())
+
+    def test_cli_oserror_diagnostics_redact_filenames(self):
+        import contextlib
+        import io
+        from agentic.cli import main
+        token = self.token()
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with patch("agentic.cli.verify_installed", side_effect=OSError(13, "denied", "prefix_" + token)), \
+                contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+            code = main(["--root", str(ROOT), "validate-record", "reference-record", "unused.json"])
+        self.assertEqual(2, code)
+        self.assertEqual("", stdout.getvalue())
+        self.assertNotIn(token, stderr.getvalue())
+        self.assertIn("<redacted-credential> sha256:", stderr.getvalue())
+
+    def test_cli_diagnostics_cover_machine_and_retention_secrets(self):
+        from agentic.child_process import render_bounded_diagnostic
+        for secret in ("prefix_" + self.token(), "".join(("xo", "xb-", "x" * 36)),
+                       "token " + "private-value", "password=" + "private-value"):
+            rendered = render_bounded_diagnostic(secret, code="DIAGNOSTIC_INVALID")
+            self.assertNotIn(secret, rendered)
+            self.assertIn("<redacted-credential> sha256:", rendered)
+
+    def test_safe_validation_outputs_and_digests_remain_identical(self):
+        from agentic.child_process import render_bounded_diagnostic
+        records, _ = fixtures()
+        for record in records.values():
+            before = canonical(record)
+            self.assertIs(record, self.contracts.validate("reference-record", record))
+            self.assertEqual(before, canonical(record))
+            self.assertEqual(hashlib.sha256(before).hexdigest(), hashlib.sha256(canonical(validate(record))).hexdigest())
+        self.assertEqual("ordinary refusal", str(ValidationError("ordinary refusal")))
+        self.assertEqual("DIAGNOSTIC_INVALID: ordinary refusal",
+                         render_bounded_diagnostic("ordinary refusal", code="DIAGNOSTIC_INVALID"))
+
+
+class Slice6eRegressions(unittest.TestCase):
+    def test_machine_token_boundaries_and_glued_minimum_lengths(self):
+        from agentic.child_process import contains_machine_log_credentials
+        formats = [("gh" + kind + "_", 36, "_") for kind in "pousr"]
+        formats += [("github_" + "pat_", 22, "_")]
+        formats += [("xox" + kind + "-", 20, "-") for kind in "bpas"]
+        for prefix, minimum, extra in formats:
+            for length in (1, minimum - 1, minimum):
+                token = prefix + "x" * length
+                for boundary in ("", "_", "-", ".", "/", ":", " ", "\n", "("):
+                    with self.subTest(prefix=prefix, length=length, boundary=boundary):
+                        self.assertTrue(contains_machine_log_credentials(boundary + token))
+                for glued in ("a", "Z", "7"):
+                    with self.subTest(prefix=prefix, length=length, glued=glued):
+                        self.assertEqual(length >= minimum,
+                                         contains_machine_log_credentials(glued + token))
+            self.assertTrue(contains_machine_log_credentials(prefix + extra))
+        for value in ("highs_and_lows", "weighs_x", "task-0123456789abcdef0123"):
+            self.assertFalse(contains_machine_log_credentials(value))
+
+    def test_deep_json_refused_before_version_dependent_parser_recursion(self):
+        from agentic import canonical as serialization
+        for text in ("[" * 1100 + "0" + "]" * 1100,
+                     '{"k":' * 1100 + "0" + "}" * 1100):
+            with self.subTest(kind=text[:1]), patch.object(
+                    serialization.json, "loads", side_effect=AssertionError("parser reached")):
+                with self.assertRaisesRegex(ValidationError, "nesting exceeds 64") as caught:
+                    serialization.loads(text)
+                self.assertIsNone(caught.exception.__context__)
+        # Empty containers at depth 64 remain valid; their children do not.
+        self.assertEqual([], serialization.loads("[]"))
+        serialization.loads("[" * 65 + "]" * 65)
+        for text in ("[" * 65 + "0" + "]" * 65, "[" * 66 + "]" * 66):
+            with self.assertRaisesRegex(ValidationError, "nesting exceeds 64"):
+                serialization.loads(text)
+        value = {"brackets": "[" * 1100 + "\\\"" + "]" * 1100}
+        self.assertEqual(value, serialization.loads(json.dumps(value)))
 
 
 if __name__ == "__main__":

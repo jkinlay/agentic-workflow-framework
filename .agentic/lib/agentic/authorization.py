@@ -52,6 +52,8 @@ def parse_text(raw):
 
 
 def make_request(gate, contracts, now, *, reference_reader=None):
+    from .references import snapshot
+    gate = snapshot(gate)
     reject_git_sha_candidate_ids(gate)
     contracts.validate("final-gate", gate)
     from .review_completion import validate_ready_gate_completion
@@ -69,6 +71,8 @@ def make_request(gate, contracts, now, *, reference_reader=None):
 
 def verify_record(record, request, gate, config, contracts, now, *, accepted_policy_root=None,
                   reference_reader=None):
+    from .references import snapshot
+    record, request, gate = snapshot([record, request, gate])
     from .policy import validate_config
     from .lifecycle import definition
     # Rootless merge verification keeps its original policy-admission contract,
