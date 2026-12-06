@@ -483,22 +483,36 @@ jobs:
         env:
           NEEDS_JSON: ${{ toJSON(needs) }}
           EVENT_NAME: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+          HEAD_REF: ${{ github.head_ref }}
+          PR_DRAFT: ${{ toJSON(github.event.pull_request.draft) }}
         run: |
           import json
           import os
           import sys
 
           expected_jobs = {"checks", "linux_unittests", "linux_installed_self_test", "linux_installed_runtime_suite", "windows_runtime_paths", "installed-runtime-self-test", "windows_installed_runtime_suite", "windows_unittests"}
-          # Only the PR-only detector may skip on non-PR events. Jobs with
-          # always() overrides still run and must succeed on those events.
-          allowed_skips = {"windows_runtime_paths"}
           event = os.environ["EVENT_NAME"]
+          base_ref = os.environ["BASE_REF"].casefold()
+          head_ref = os.environ["HEAD_REF"].casefold()
+          draft = json.loads(os.environ["PR_DRAFT"])
+          # Mirror job conditions; tests derive the exclusions independently
+          # from every workflow if/needs edge across the full run context.
+          allowed_skips = {
+              name for name, should_run in {
+                  "windows_runtime_paths": event == "pull_request",
+                  "installed-runtime-self-test": (
+                      event == "push" or (event == "pull_request" and (
+                          (base_ref == "main" and head_ref.startswith("release/"))
+                          or draft is False))),
+              }.items() if not should_run
+          }
           needs = json.loads(os.environ["NEEDS_JSON"])
           print(f"event={event}")
           failed = set(needs) != expected_jobs
           for name, job in sorted(needs.items()):
               result = job.get("result")
-              allowed = event in {"push", "workflow_dispatch"} and name in allowed_skips and result == "skipped"
+              allowed = name in allowed_skips and result == "skipped"
               print(f"{name}: result={result} skip_allowed={allowed}")
               if result != "success" and not allowed:
                   failed = True
