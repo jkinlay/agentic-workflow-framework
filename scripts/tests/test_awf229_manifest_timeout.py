@@ -1,5 +1,6 @@
 """AWF-229: manifest Git operations own their deadline and child cleanup."""
 from contextlib import redirect_stderr, redirect_stdout
+from types import SimpleNamespace
 import ctypes
 import io
 import os
@@ -49,7 +50,8 @@ class ManifestTimeoutTests(unittest.TestCase):
 
     def test_merge_timeout_is_a_controlled_failure_and_never_pushes(self):
         error = io.StringIO()
-        with (patch.object(driver, 'run_bounded', create=True,
+        with (patch.object(driver, '_inspect_interrupted_repository', return_value=None),
+              patch.object(driver, 'run_bounded', create=True,
                            side_effect=ValidationError('SUBPROCESS_TIMEOUT: deadline')) as run,
               patch.object(driver.subprocess, 'run', side_effect=AssertionError('unowned Git launch')),
               redirect_stderr(error)):
@@ -59,7 +61,8 @@ class ManifestTimeoutTests(unittest.TestCase):
 
     def test_push_timeout_is_a_controlled_failure(self):
         error = io.StringIO()
-        with (patch.object(driver, 'run_bounded', create=True, side_effect=[
+        with (patch.object(driver, '_inspect_interrupted_repository', return_value=None),
+              patch.object(driver, 'run_bounded', create=True, side_effect=[
                 subprocess.CompletedProcess([], 0, b'', b''),
                 ValidationError('SUBPROCESS_TIMEOUT: deadline')]) as run,
               patch.object(driver.subprocess, 'run', side_effect=AssertionError('unowned Git launch')),
@@ -81,6 +84,193 @@ class ManifestTimeoutTests(unittest.TestCase):
                 self.assertEqual(run.call_args_list[0].kwargs['timeout'], 20)
                 if count == 2:
                     self.assertEqual(run.call_args_list[1].kwargs['timeout'], 5)
+                    self.assertEqual(run.call_args_list[0].kwargs['deadline'], 117)
+                    self.assertEqual(run.call_args_list[1].kwargs['deadline'], 117)
+
+    def test_absolute_deadline_counts_slow_launch_and_cleanup(self):
+        clock = [100.0]
+        cleanup = []
+
+        class Process:
+            stdin = None
+            stdout = io.BytesIO()
+            stderr = io.BytesIO()
+            returncode = None
+
+            def poll(self):
+                return self.returncode
+
+            def kill(self):
+                self.returncode = -1
+
+            def wait(self, timeout=None):
+                if self.returncode is None:
+                    clock[0] += 1
+                    raise subprocess.TimeoutExpired(['git'], timeout)
+                return self.returncode
+
+        class Thread:
+            def __init__(self, **kwargs):
+                pass
+
+            def start(self):
+                pass
+
+            def join(self, timeout=None):
+                clock[0] += min(0.5, timeout or 0)
+
+            def is_alive(self):
+                return False
+
+        process = Process()
+
+        def launch(*args, **kwargs):
+            clock[0] += 10
+            return process
+
+        def tick(*args):
+            clock[0] += 1
+            return False
+
+        def terminate(owned, job, *, deadline=None):
+            cleanup.append(deadline)
+            clock[0] += 1
+            owned.kill()
+
+        with (patch.object(safeio.time, 'monotonic', side_effect=lambda: clock[0]),
+              patch.object(safeio.subprocess, 'Popen', side_effect=launch),
+              patch.object(safeio, '_WindowsJob', return_value=SimpleNamespace(
+                  creationflags=0, attach_and_resume=lambda p: None, close=lambda: None)),
+              patch.object(safeio.threading, 'Thread', Thread),
+              patch.object(safeio.threading.Event, 'wait', side_effect=tick),
+              patch.object(safeio, '_terminate_owned_tree', side_effect=terminate),
+              self.assertRaisesRegex(ValidationError, 'SUBPROCESS_TIMEOUT')):
+            safeio.run_bounded(['git'], timeout=20, deadline=120)
+        self.assertEqual(cleanup, [120])
+        self.assertLessEqual(clock[0], 120, 'launch, run, cleanup share twenty seconds')
+        self.assertEqual(process.returncode, -1)
+        self.assertTrue(process.stdout.closed)
+        self.assertTrue(process.stderr.closed)
+
+    def test_real_git_interruption_reports_incomplete_state_and_never_pushes(self):
+        # A real Git merge blocks in a repository-owned driver after corrupting
+        # a manifest. The real Git leader and driver are killed by the owned Job.
+        with tempfile.TemporaryDirectory(prefix='awf229-git-') as temporary:
+            root = Path(temporary)
+            held = []
+            ready = root / 'ready'
+            hook = root / 'block.py'
+            hook.write_text('import sys,time\nfrom pathlib import Path\n'
+                            'Path("MANIFEST.json").write_bytes(b"{")\n'
+                            'Path("ready").write_text("ready")\n'
+                            'time.sleep(60)\n', encoding='utf-8')
+
+            def git(*args):
+                result = safeio.run_bounded(['git', *driver.MERGE_IDENTITY_CONFIG, *args],
+                                            cwd=root, timeout=20)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                return result.stdout.decode().strip()
+
+            git('init', '-b', 'main')
+            (root / '.gitattributes').write_text('MANIFEST.json merge=block\n')
+            (root / 'MANIFEST.json').write_text('base\n')
+            git('add', '.')
+            git('commit', '-m', 'fixture base')
+            base = git('rev-parse', 'HEAD')
+            git('checkout', '-b', 'other')
+            (root / 'MANIFEST.json').write_text('other\n')
+            git('commit', '-am', 'fixture other')
+            git('checkout', 'main')
+            (root / 'MANIFEST.json').write_text('main\n')
+            git('commit', '-am', 'fixture main')
+            command = '"' + sys.executable.replace('\\', '/') + '" -B block.py'
+            git('config', 'merge.block.driver', command)
+            real_clock, real_popen = time.monotonic, subprocess.Popen
+            jumped = [False]
+
+            def clock():
+                if ready.exists():
+                    jumped[0] = True
+                # Leave three seconds for read-only recovery inspection.
+                return real_clock() + (15 if jumped[0] else 0)
+
+            def capture(*args, **kwargs):
+                process = real_popen(*args, **kwargs)
+                held.append(process)
+                return process
+
+            previous = Path.cwd()
+            try:
+                os.chdir(root)
+                error = io.StringIO()
+                with (patch.object(safeio.time, 'monotonic', side_effect=clock),
+                      patch.object(safeio.subprocess, 'Popen', side_effect=capture),
+                      redirect_stderr(error), redirect_stdout(io.StringIO())):
+                    self.assertEqual(driver.sync_ref('other', 'feature'), 1)
+                self.assertTrue(jumped[0], 'real Git must reach its merge driver')
+                self.assertIn('SUBPROCESS_TIMEOUT', error.getvalue())
+                self.assertIn('AWF manifest interrupted state:', error.getvalue())
+                self.assertIn('index.lock', error.getvalue())
+                self.assertIn('JSONDecodeError', error.getvalue())
+                self.assertNotIn('push', [arg for process in held for arg in process.args])
+                self.assertTrue(all(process.poll() is not None for process in held))
+                self.assertTrue(all(process.stdout.closed and process.stderr.closed for process in held))
+                self.assertEqual(git('rev-parse', 'HEAD~1'), base)
+                self.assertEqual((root / 'MANIFEST.json').read_bytes(), b'{')
+            finally:
+                os.chdir(previous)
+
+    def test_expired_absolute_deadline_refuses_launch(self):
+        with (patch.object(safeio.time, 'monotonic', return_value=120),
+              patch.object(safeio.subprocess, 'Popen') as launch,
+              self.assertRaisesRegex(ValidationError, 'SUBPROCESS_TIMEOUT')):
+            safeio.run_bounded(['git'], timeout=20, deadline=120)
+        launch.assert_not_called()
+
+    @unittest.skipUnless(os.name == 'nt', 'Windows Job completion race')
+    def test_descendant_created_during_termination_is_waited(self):
+        # Inject a new Job member at the old enumeration/termination window.
+        # It is a held child of this test, attached to the runner's owned Job.
+        descendants = []
+        jobs = []
+        real_job = safeio._WindowsJob
+        real_terminate = safeio.kernel.TerminateJobObject
+        real_popen = subprocess.Popen
+
+        def job_factory():
+            job = real_job()
+            jobs.append(job)
+            return job
+
+        def terminate(handle, code):
+            if not descendants:
+                child = real_popen([sys.executable, '-B', '-c', 'import time; time.sleep(60)'],
+                                   creationflags=jobs[0].creationflags,
+                                   stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                   stderr=subprocess.DEVNULL, close_fds=True)
+                descendants.append(child)
+                jobs[0].attach_and_resume(child)
+            return real_terminate(handle, code)
+
+        waits = []
+        real_wait = safeio.kernel.WaitForSingleObject
+
+        def wait(handle, milliseconds):
+            waits.append(handle)
+            return real_wait(handle, milliseconds)
+
+        try:
+            with (patch.object(safeio, '_WindowsJob', side_effect=job_factory),
+                  patch.object(safeio.kernel, 'TerminateJobObject', side_effect=terminate),
+                  patch.object(safeio.kernel, 'WaitForSingleObject', side_effect=wait)):
+                result = safeio.run_bounded([sys.executable, '-B', '-c', 'pass'])
+            self.assertEqual(result.returncode, 0)
+            self.assertEqual(len(descendants), 1)
+            self.assertEqual(real_wait(descendants[0]._handle, 0), 0)
+            self.assertGreaterEqual(len(waits), 2, 'late Job member must receive a handle wait')
+        finally:
+            for child in descendants:
+                child.wait(timeout=2)
 
     @unittest.skipUnless(os.name == 'nt', 'Windows Job handle cleanup observation')
     def test_injected_git_timeout_reaps_leader_and_descendant(self):
@@ -117,7 +307,7 @@ class ManifestTimeoutTests(unittest.TestCase):
                     if not observed:
                         raise ctypes.WinError(ctypes.get_last_error())
                     handle.append(observed)
-                return real_clock() + (31 if handle else 0)
+                return real_clock() + (15 if handle else 0)
 
             def inject(argv, **kwargs):
                 self.assertEqual(argv[0], 'git')
@@ -127,7 +317,8 @@ class ManifestTimeoutTests(unittest.TestCase):
 
             try:
                 error = io.StringIO()
-                with (patch.object(driver, 'run_bounded', create=True, side_effect=inject) as run,
+                with (patch.object(driver, '_inspect_interrupted_repository', return_value=None),
+                      patch.object(driver, 'run_bounded', create=True, side_effect=inject) as run,
                       patch.object(driver.subprocess, 'run', side_effect=AssertionError('unowned Git launch')),
                       patch.object(safeio.subprocess, 'Popen', side_effect=capture),
                       patch.object(safeio.time, 'monotonic', side_effect=clock), redirect_stderr(error)):
@@ -144,6 +335,120 @@ class ManifestTimeoutTests(unittest.TestCase):
             finally:
                 for value in handle:
                     kernel.CloseHandle(value)
+
+
+    @unittest.skipUnless(os.name == 'nt', 'Windows Job notification completeness')
+    def test_missing_job_birth_notification_refuses_cleanup(self):
+        job = object.__new__(safeio._WindowsJob)
+        job._handle, job._port = 123456, 123457
+        job._attached, job._drained = True, False
+        messages = [(6, 42), (4, 0)]
+
+        def queued(port, message, key, identity, timeout):
+            if messages:
+                event, pid = messages.pop(0)
+                message._obj.value = event
+                key._obj.value = 1
+                identity._obj.value = pid
+                return True
+            ctypes.set_last_error(258)
+            return False
+
+        def accounting(handle, kind, value, size, returned):
+            self.assertEqual(kind, 1)
+            value._obj.active_processes = 0
+            value._obj.total_processes = 2
+            return True
+
+        with (patch.object(safeio.kernel, 'TerminateJobObject', return_value=True),
+              patch.object(safeio.kernel, 'GetQueuedCompletionStatus', side_effect=queued),
+              patch.object(safeio.kernel, 'QueryInformationJobObject', side_effect=accounting),
+              patch.object(safeio.kernel, 'OpenProcess', return_value=123458),
+              patch.object(safeio.kernel, 'IsProcessInJob', return_value=True),
+              patch.object(safeio.kernel, 'WaitForSingleObject', return_value=0),
+              patch.object(safeio.kernel, 'CloseHandle', return_value=True),
+              self.assertRaisesRegex(ValidationError, 'SUBPROCESS_TREE_CLEANUP')):
+            job.terminate(deadline=time.monotonic() + 2)
+        self.assertFalse(job._drained)
+
+    def test_invalid_manifest_reports_exact_inspection_phase(self):
+        previous = Path.cwd()
+        with tempfile.TemporaryDirectory(prefix='awf229-invalid-') as temporary:
+            root = Path(temporary)
+            (root / '.git').mkdir()
+            (root / 'MANIFEST.json').write_text('null', encoding='utf-8')
+            try:
+                os.chdir(root)
+                with (patch.object(driver, 'run_bounded', return_value=
+                                   subprocess.CompletedProcess([], 0, b'', b'')),
+                      redirect_stderr(io.StringIO())):
+                    report = driver._inspect_interrupted_repository(time.monotonic() + 20)
+                self.assertEqual(report['index_worktree'], 'CLEAN')
+                self.assertEqual(report['manifest'], 'UNVERIFIED')
+                self.assertEqual(report['inspection_error']['phase'], 'MANIFEST.json')
+                self.assertEqual(report['inspection_error']['type'], 'TypeError')
+            finally:
+                os.chdir(previous)
+
+    @unittest.skipUnless(os.name == 'nt', 'Windows Job descendant birth during termination')
+    def test_grandchild_born_during_termination_receives_a_handle_wait(self):
+        with tempfile.TemporaryDirectory(prefix='awf229-late-') as temporary:
+            root = Path(temporary)
+            trigger, ready = root / 'trigger', root / 'ready'
+            grandchild = ('import os,sys,time\nfrom pathlib import Path\n'
+                          'Path(sys.argv[1]).write_text(str(os.getpid())+"\\n")\n'
+                          'time.sleep(60)\n')
+            spawner = ('import subprocess,sys,time\nfrom pathlib import Path\n'
+                       'while not Path(sys.argv[1]).exists(): time.sleep(.005)\n'
+                       f'subprocess.Popen([sys.executable,"-B","-c",{grandchild!r},sys.argv[2]])\n'
+                       'time.sleep(60)\n')
+            leader = ('import subprocess,sys\n'
+                      f'subprocess.Popen([sys.executable,"-B","-c",{spawner!r},sys.argv[1],sys.argv[2]])\n')
+            kernel = ctypes.WinDLL('kernel32', use_last_error=True)
+            kernel.GetProcessId.argtypes = [ctypes.c_void_p]
+            kernel.GetProcessId.restype = ctypes.c_uint32
+            real_terminate = safeio.kernel.TerminateJobObject
+            real_wait = safeio.kernel.WaitForSingleObject
+            held, born, waited = [], [], []
+
+            def terminate(handle, code):
+                try:
+                    trigger.write_text('go', encoding='utf-8')
+                    limit = time.monotonic() + 2
+                    while not born:
+                        text = ready.read_text() if ready.exists() else ''
+                        if text.endswith('\n'):
+                            born.append(int(text))
+                            observed = safeio.kernel.OpenProcess(0x00100000, False, born[0])
+                            self.assertTrue(observed)
+                            held.append(observed)
+                            break
+                        if time.monotonic() >= limit:
+                            self.fail('grandchild did not start during termination')
+                        time.sleep(.005)
+                finally:
+                    result = real_terminate(handle, code)
+                return result
+
+            def wait(handle, milliseconds):
+                waited.append(kernel.GetProcessId(handle))
+                return real_wait(handle, milliseconds)
+
+            try:
+                with (patch.object(safeio.kernel, 'TerminateJobObject', side_effect=terminate),
+                      patch.object(safeio.kernel, 'WaitForSingleObject', side_effect=wait)):
+                    result = safeio.run_bounded(
+                        [sys.executable, '-B', '-c', leader, str(trigger), str(ready)])
+                self.assertEqual(result.returncode, 0)
+                self.assertEqual(len(born), 1)
+                self.assertIn(born[0], waited, 'the late real descendant must receive a handle wait')
+                self.assertEqual(real_wait(held[0], 0), 0)
+            finally:
+                for handle in held:
+                    try:
+                        self.assertEqual(real_wait(handle, 2000), 0)
+                    finally:
+                        safeio.kernel.CloseHandle(handle)
 
 
 if __name__ == '__main__':

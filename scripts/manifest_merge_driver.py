@@ -19,6 +19,8 @@ from agentic.safeio import run_bounded  # noqa: E402
 
 
 GIT_OPERATION_SECONDS = 20
+# This allowance is part of the twenty seconds, never added after a timeout.
+GIT_INSPECTION_SECONDS = 3
 
 MISSING = object()
 ROW = re.compile(r"^\| `(?P<path>.+)` \| `(?P<digest>[0-9a-f]{64})` \|$")
@@ -145,12 +147,72 @@ def driver_command():
     return command + " %O %A %B %P"
 
 
-def _run_git(arguments, *, timeout=GIT_OPERATION_SECONDS):
-    """Own Git and its descendants instead of relying on a caller's timeout."""
+def _inspect_interrupted_repository(deadline):
+    """Read-only, bounded diagnosis; never reset/abort an interrupted operation.
+
+    Git status verifies the index against HEAD/worktree. Locks, merge state and
+    manifest parse/pair integrity are reported separately. Any unavailable
+    observation stays UNVERIFIED; this function cannot authorize a push.
+    """
+    report = {'index_worktree': 'UNVERIFIED', 'manifest': 'UNVERIFIED', 'incomplete': []}
+    phase = 'repository'
     try:
-        completed = run_bounded(arguments, env=child_env(), timeout=timeout)
+        root = Path.cwd()
+        while not (root / '.git').exists():
+            if root == root.parent:
+                raise ValueError('repository marker unavailable')
+            root = root.parent
+        marker = root / '.git'
+        git_dir = marker
+        if marker.is_file():
+            pointer = marker.read_text(encoding='utf-8').strip()
+            if not pointer.startswith('gitdir: '):
+                raise ValueError('repository marker invalid')
+            git_dir = (root / pointer[8:]).resolve()
+        for name in ('index.lock', 'HEAD.lock', 'MERGE_HEAD', 'MERGE_MSG',
+                     'MERGE_MODE', 'AUTO_MERGE'):
+            if (git_dir / name).exists():
+                report['incomplete'].append('git-state/' + name)
+        # Optional locks are disabled by an invocation option, not an environment
+        # override. No repair, mutation or retry occurs on unknown outcomes.
+        phase = 'index_worktree'
+        status = run_bounded(
+            ['git', '--no-optional-locks', 'status', '--porcelain=v1', '-z',
+             '--untracked-files=all'], cwd=root, env=child_env(),
+            timeout=GIT_OPERATION_SECONDS, deadline=deadline)
+        if status.returncode:
+            report['index_worktree'] = 'UNVERIFIED: git status exit ' + str(status.returncode)
+        else:
+            entries = status.stdout.decode('utf-8', errors='replace').split('\0')
+            report['index_worktree'] = [entry for entry in entries if entry] or 'CLEAN'
+        if time.monotonic() >= deadline:
+            raise ValueError('inspection deadline exhausted')
+        phase = 'MANIFEST.json'
+        machine = load_machine(root / 'MANIFEST.json')
+        phase = 'MANIFEST.md'
+        version, files = load_advisory(root / 'MANIFEST.md')
+        if time.monotonic() >= deadline:
+            raise ValueError('inspection deadline exhausted')
+        report['manifest'] = ('PAIR_VALID' if machine['template_version'] == version
+                              and machine['files'] == files else 'PAIR_MISMATCH')
+    except (ValidationError, OSError, ValueError, TypeError, subprocess.SubprocessError) as exc:
+        # Include the incomplete observation, never absolute filesystem paths.
+        report['inspection_error'] = {'phase': phase, 'type': type(exc).__name__}
+    print('AWF manifest interrupted state: ' + render_diagnostic(
+        json.dumps(report, sort_keys=True)), file=sys.stderr)
+    return report
+
+
+def _run_git(arguments, *, timeout=GIT_OPERATION_SECONDS, deadline=None):
+    """Share one absolute deadline, including launch, cleanup and diagnosis."""
+    if deadline is None:
+        deadline = time.monotonic() + timeout
+    try:
+        completed = run_bounded(arguments, env=child_env(), timeout=timeout,
+                                deadline=deadline - GIT_INSPECTION_SECONDS)
     except (ValidationError, OSError, subprocess.SubprocessError) as exc:
         print('AWF manifest Git failed: ' + render_diagnostic(str(exc)), file=sys.stderr)
+        _inspect_interrupted_repository(deadline)
         return 1
     print(completed.stdout.decode('utf-8', errors='replace'), end='')
     print(completed.stderr.decode('utf-8', errors='replace'), end='', file=sys.stderr)
@@ -179,6 +241,7 @@ def merge_ref(reference):
 def sync_ref(reference, push_branch):
     """Merge a base ref with the driver and push the resulting PR head."""
     started = time.monotonic()
+    deadline = started + GIT_OPERATION_SECONDS
     merged = _run_git(
         [
             "git",
@@ -193,6 +256,7 @@ def sync_ref(reference, push_branch):
             "--",
             reference,
         ],
+        deadline=deadline,
     )
     if merged:
         return merged
@@ -203,7 +267,7 @@ def sync_ref(reference, push_branch):
         return 1
     return _run_git(
         ["git", "push", "origin", "--", f"HEAD:refs/heads/{push_branch}"],
-        timeout=remaining,
+        timeout=remaining, deadline=deadline,
     )
 
 

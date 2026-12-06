@@ -70,7 +70,7 @@ def run_bounded(argv, *, stdin=None, cwd=None, env=None, timeout=60,
                 stdin_limit=_DEFAULT_STDIN_LIMIT, aggregate_output_limit=None,
                 cancel_event=None, stream_sink=None, policy=None,
                 operation_budget=None, retain_stdout=True,
-                environment_snapshot=None):
+                environment_snapshot=None, deadline=None):
     """Run one owned process tree with bounded input, output, and artifacts.
 
     Existing callers may keep supplying the historical channel caps. New
@@ -81,6 +81,9 @@ def run_bounded(argv, *, stdin=None, cwd=None, env=None, timeout=60,
     all bytes still count against the same channel, aggregate and operation
     caps. A ``ChildEnvironmentSnapshot`` replaces per-launch policy resolution
     only when explicitly supplied, and cannot be combined with ``env``.
+    An absolute monotonic ``deadline`` includes launch, execution and cleanup;
+    two seconds are reserved for cleanup inside that deadline. OS process
+    creation cannot be preempted; a late launch is terminated and fails closed.
     """
     if (not isinstance(argv, (list, tuple)) or not argv
             or any(not isinstance(value, str) for value in argv)):
@@ -112,6 +115,18 @@ def run_bounded(argv, *, stdin=None, cwd=None, env=None, timeout=60,
     if (not isinstance(timeout, (int, float)) or isinstance(timeout, bool)
             or timeout <= 0):
         raise ValidationError("SUBPROCESS_TIMEOUT: timeout is invalid")
+    # An explicit deadline is shared by related operations. Reserve cleanup
+    # inside it, before launch; never restart the clock after Popen returns.
+    shared_deadline = deadline
+    if shared_deadline is not None:
+        if (not isinstance(shared_deadline, (int, float))
+                or isinstance(shared_deadline, bool) or not math.isfinite(shared_deadline)):
+            raise ValidationError("SUBPROCESS_TIMEOUT: deadline is invalid")
+        started = time.monotonic()
+        shared_deadline = min(shared_deadline, started + timeout)
+        run_deadline = shared_deadline - 2
+        if started >= run_deadline:
+            raise ValidationError("SUBPROCESS_TIMEOUT: deadline has no execution time remaining")
     if (not isinstance(watched_files, (list, tuple))
             or any(not isinstance(value, (str, os.PathLike))
                    for value in watched_files)):
@@ -179,11 +194,18 @@ def run_bounded(argv, *, stdin=None, cwd=None, env=None, timeout=60,
         if process is not None and process.poll() is None:
             try:
                 process.kill()
-                process.wait()
-            except OSError:
+                if shared_deadline is None:
+                    process.wait()
+                else:
+                    process.wait(timeout=max(0, shared_deadline - time.monotonic()))
+            except (OSError, subprocess.TimeoutExpired):
                 pass
         if job is not None:
             job.close()
+        for stream in (() if process is None else
+                       (process.stdin, process.stdout, process.stderr)):
+            if stream is not None:
+                stream.close()
         for watcher in watchers:
             watcher.close()
         raise
@@ -273,7 +295,24 @@ def run_bounded(argv, *, stdin=None, cwd=None, env=None, timeout=60,
     started_threads = []
     input_thread = None
     input_thread_started = False
-    deadline = time.monotonic() + timeout
+    if shared_deadline is None:
+        run_deadline = time.monotonic() + timeout
+    tree_cleanup_attempted = False
+
+    def terminate_tree():
+        nonlocal tree_cleanup_attempted
+        tree_cleanup_attempted = True
+        if shared_deadline is None:
+            _terminate_owned_tree(process, job)
+        else:
+            _terminate_owned_tree(process, job, deadline=shared_deadline)
+
+    def wait_leader():
+        if shared_deadline is None:
+            process.wait()
+        else:
+            process.wait(timeout=max(0, shared_deadline - time.monotonic()))
+
     reason = None
     try:
         threads = [
@@ -297,7 +336,7 @@ def run_bounded(argv, *, stdin=None, cwd=None, env=None, timeout=60,
             if cancel_event is not None and cancel_event.is_set():
                 reason = "cancelled"
                 break
-            if time.monotonic() >= deadline:
+            if time.monotonic() >= run_deadline:
                 reason = "timeout"
                 break
             for watcher in watchers:
@@ -313,8 +352,8 @@ def run_bounded(argv, *, stdin=None, cwd=None, env=None, timeout=60,
                 break
         # A completed leader does not authorize detached descendants. Reap the
         # owned group/job before joining inherited pipes.
-        _terminate_owned_tree(process, job)
-        process.wait()
+        terminate_tree()
+        wait_leader()
         for watcher in watchers:
             try:
                 watcher.finalize()
@@ -327,12 +366,15 @@ def run_bounded(argv, *, stdin=None, cwd=None, env=None, timeout=60,
     finally:
         try:
             if process.poll() is None:
-                _terminate_owned_tree(process, job)
-                process.wait()
-            if input_thread_started:
-                input_thread.join(timeout=5)
-            for thread in started_threads:
-                thread.join(timeout=5)
+                if not tree_cleanup_attempted:
+                    terminate_tree()
+                wait_leader()
+            joins = ([input_thread] if input_thread_started else []) + started_threads
+            for thread in joins:
+                thread.join(timeout=(5 if shared_deadline is None else
+                                     max(0, shared_deadline - time.monotonic())))
+            if shared_deadline is not None and any(thread.is_alive() for thread in joins):
+                raise ValidationError("SUBPROCESS_TREE_CLEANUP: pipe threads did not drain")
             for stream in (process.stdin, process.stdout, process.stderr):
                 if stream is not None:
                     try:
@@ -347,6 +389,8 @@ def run_bounded(argv, *, stdin=None, cwd=None, env=None, timeout=60,
                 for watcher in watchers:
                     watcher.close()
 
+    if shared_deadline is not None and time.monotonic() >= shared_deadline:
+        reason = "timeout"
     if reason is None and issues:
         reason = issues[0]
     messages = {
@@ -378,11 +422,11 @@ def run_bounded(argv, *, stdin=None, cwd=None, env=None, timeout=60,
     return result
 
 
-def _terminate_owned_tree(process, job):
+def _terminate_owned_tree(process, job, *, deadline=None):
     """Terminate only the process tree created by ``run_bounded``."""
     if os.name == "nt":
         if job is not None:
-            job.terminate()
+            job.terminate() if deadline is None else job.terminate(deadline=deadline)
         if process.poll() is None:
             try:
                 process.kill()
@@ -458,6 +502,13 @@ if os.name == "nt":
     kernel.FindNextStreamW.restype = wintypes.BOOL
     kernel.FindClose.argtypes = [wintypes.HANDLE]
     kernel.FindClose.restype = wintypes.BOOL
+    kernel.CreateIoCompletionPort.argtypes = [
+        wintypes.HANDLE, wintypes.HANDLE, ctypes.c_size_t, wintypes.DWORD]
+    kernel.CreateIoCompletionPort.restype = wintypes.HANDLE
+    kernel.GetQueuedCompletionStatus.argtypes = [
+        wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD), ctypes.POINTER(ctypes.c_size_t),
+        ctypes.POINTER(ctypes.c_void_p), wintypes.DWORD]
+    kernel.GetQueuedCompletionStatus.restype = wintypes.BOOL
     kernel.CreateJobObjectW.argtypes = [ctypes.c_void_p, wintypes.LPCWSTR]
     kernel.CreateJobObjectW.restype = wintypes.HANDLE
     kernel.SetInformationJobObject.argtypes = [
@@ -539,6 +590,9 @@ if os.name == "nt":
             ("peak_job_memory_used", ctypes.c_size_t),
         ]
 
+    class JobCompletionPort(ctypes.Structure):
+        _fields_ = [("key", ctypes.c_void_p), ("port", wintypes.HANDLE)]
+
     class JobProcessIdList(ctypes.Structure):
         _fields_ = [("assigned", wintypes.DWORD), ("count", wintypes.DWORD),
                     ("identities", ctypes.c_size_t * 4096)]
@@ -559,6 +613,9 @@ if os.name == "nt":
         """Kill-on-close Job that owns every descendant of one runner launch."""
 
         def __init__(self):
+            self._port = None
+            self._attached = False
+            self._drained = False
             self._handle = kernel.CreateJobObjectW(None, None)
             if not self._handle:
                 raise ctypes.WinError(ctypes.get_last_error())
@@ -571,6 +628,20 @@ if os.name == "nt":
                 self._handle = None
                 raise ctypes.WinError(error)
 
+            # Register before assignment so every NEW_PROCESS, including a child
+            # born during termination, precedes ACTIVE_PROCESS_ZERO in this queue.
+            self._port = kernel.CreateIoCompletionPort(INVALID_HANDLE, None, 0, 1)
+            if not self._port:
+                error = ctypes.get_last_error()
+                self.close()
+                raise ctypes.WinError(error)
+            association = JobCompletionPort(1, self._port)
+            if not kernel.SetInformationJobObject(
+                    self._handle, 7, ctypes.byref(association), ctypes.sizeof(association)):
+                error = ctypes.get_last_error()
+                self.close()
+                raise ctypes.WinError(error)
+
         @property
         def creationflags(self):
             return _CREATE_SUSPENDED
@@ -579,6 +650,7 @@ if os.name == "nt":
             """Attach a newly created suspended child, then permit execution."""
             if not kernel.AssignProcessToJobObject(self._handle, process._handle):
                 raise ctypes.WinError(ctypes.get_last_error())
+            self._attached = True
             snapshot = kernel.CreateToolhelp32Snapshot(0x00000004, 0)
             if snapshot == INVALID_HANDLE:
                 raise ctypes.WinError(ctypes.get_last_error())
@@ -602,48 +674,83 @@ if os.name == "nt":
                     kernel.CloseHandle(thread_handle)
                 kernel.CloseHandle(snapshot)
 
-        def terminate(self):
-            if not self._handle:
+        def terminate(self, *, deadline=None):
+            if not self._handle or self._drained:
                 return
-            # Job accounting can reach zero before process handles are signaled.
-            # Hold handles to observed members, but terminate only by the owned
-            # Job handle, never by a PID. Failed observation cannot claim cleanup.
+            # Terminate the owned Job first. Enumeration before termination alone
+            # misses descendants born in that window. Completion notifications
+            # cover the entire membership lifetime, including those late births.
+            deadline = min(time.monotonic() + 2, deadline) if deadline is not None else time.monotonic() + 2
             handles = []
             try:
-                members = JobProcessIdList()
-                if not kernel.QueryInformationJobObject(
-                        self._handle, 3, ctypes.byref(members), ctypes.sizeof(members), None):
-                    raise ctypes.WinError(ctypes.get_last_error())
-                for identity in members.identities[:members.count]:
-                    handle = kernel.OpenProcess(0x00101000, False, identity)
-                    if not handle:
-                        if ctypes.get_last_error() == 87:  # Member already exited.
-                            continue
-                        raise ctypes.WinError(ctypes.get_last_error())
-                    handles.append(handle)
-                    member = wintypes.BOOL()
-                    if not kernel.IsProcessInJob(handle, self._handle, ctypes.byref(member)):
-                        raise ctypes.WinError(ctypes.get_last_error())
-                    if not member.value:
-                        kernel.CloseHandle(handles.pop())
                 if not kernel.TerminateJobObject(self._handle, 1):
                     raise ctypes.WinError(ctypes.get_last_error())
-                deadline = time.monotonic() + 2
+                if not self._attached:
+                    self._drained = True
+                    return
+                observed_zero = False
+                observed_members = 0
+                while True:
+                    if time.monotonic() >= deadline:
+                        raise ValidationError('SUBPROCESS_TREE_CLEANUP: cleanup deadline exhausted')
+                    message = wintypes.DWORD()
+                    key = ctypes.c_size_t()
+                    identity = ctypes.c_void_p()
+                    remaining = (0 if observed_zero else
+                                 max(0, int((deadline - time.monotonic()) * 1000)))
+                    if not kernel.GetQueuedCompletionStatus(
+                            self._port, ctypes.byref(message), ctypes.byref(key),
+                            ctypes.byref(identity), remaining):
+                        if observed_zero and ctypes.get_last_error() == 258:
+                            accounting = JobBasicAccountingInformation()
+                            if not kernel.QueryInformationJobObject(
+                                    self._handle, 1, ctypes.byref(accounting),
+                                    ctypes.sizeof(accounting), None):
+                                raise ctypes.WinError(ctypes.get_last_error())
+                            if accounting.active_processes == 0:
+                                if accounting.total_processes != observed_members:
+                                    raise ValidationError('SUBPROCESS_TREE_CLEANUP: job membership unobserved')
+                                break
+                            observed_zero = False
+                            continue
+                        raise ValidationError('SUBPROCESS_TREE_CLEANUP: job completion unobserved')
+                    if key.value != 1:
+                        raise ValidationError('SUBPROCESS_TREE_CLEANUP: unexpected job completion')
+                    if message.value == 6:  # JOB_OBJECT_MSG_NEW_PROCESS
+                        observed_members += 1
+                        handle = kernel.OpenProcess(0x00101000, False, identity.value)
+                        if not handle:
+                            if ctypes.get_last_error() == 87:  # Already exited.
+                                continue
+                            raise ctypes.WinError(ctypes.get_last_error())
+                        member = wintypes.BOOL()
+                        if not kernel.IsProcessInJob(handle, self._handle, ctypes.byref(member)):
+                            kernel.CloseHandle(handle)
+                            raise ctypes.WinError(ctypes.get_last_error())
+                        # Exit can remove membership before the process handle
+                        # signals. Retain even a no-longer-member handle. PID
+                        # reuse can only cause a bounded refusal, never a kill
+                        # or a false claim that the original process exited.
+                        # Preserve the previous 4096-handle observation bound.
+                        if len(handles) >= 4096:
+                            kernel.CloseHandle(handle)
+                            raise ValidationError('SUBPROCESS_TREE_CLEANUP: observation capacity exceeded')
+                        handles.append(handle)
+                    elif message.value == 4:  # JOB_OBJECT_MSG_ACTIVE_PROCESS_ZERO
+                        # A prior empty state may be queued before termination.
+                        # Drain subsequent births/exits before trusting this event.
+                        observed_zero = True
+                    if time.monotonic() >= deadline:
+                        raise ValidationError('SUBPROCESS_TREE_CLEANUP: owned job did not drain')
+                # Accounting/notification can precede handle signaling. Wait for
+                # all retained identities, rather than treating accounting as exit.
                 for handle in handles:
                     remaining = max(0, int((deadline - time.monotonic()) * 1000))
                     if kernel.WaitForSingleObject(handle, remaining) != 0:
                         raise ValidationError('SUBPROCESS_TREE_CLEANUP: owned member did not exit')
-                while True:
-                    accounting = JobBasicAccountingInformation()
-                    if not kernel.QueryInformationJobObject(
-                            self._handle, 1, ctypes.byref(accounting),
-                            ctypes.sizeof(accounting), None):
-                        raise ctypes.WinError(ctypes.get_last_error())
-                    if accounting.active_processes == 0:
-                        return
-                    if time.monotonic() >= deadline:
-                        raise ValidationError('SUBPROCESS_TREE_CLEANUP: owned job did not drain')
-                    time.sleep(0.01)
+                if time.monotonic() >= deadline:
+                    raise ValidationError('SUBPROCESS_TREE_CLEANUP: cleanup deadline exhausted')
+                self._drained = True
             finally:
                 for handle in handles:
                     kernel.CloseHandle(handle)
@@ -652,6 +759,9 @@ if os.name == "nt":
             if self._handle:
                 kernel.CloseHandle(self._handle)
                 self._handle = None
+            if self._port:
+                kernel.CloseHandle(self._port)
+                self._port = None
 
     def win_open(path, directory=False, lock=False, allow_hardlinks=False,
                  shared_write=False):
