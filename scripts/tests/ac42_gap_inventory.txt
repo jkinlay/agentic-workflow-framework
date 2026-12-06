@@ -1,0 +1,244 @@
+AWF-222 slice 2 - risk tier 3, closure FULL for fail-closed oracle fixes
+Comparison: 819990fea643100543433f48bd1323a137196ddf (not the older handoff base).
+The source map/results below retain the slice-1c baseline. Slice-2 dispositions
+and additional controls follow the implementation contract at the end.
+
+Source map (all locations are scripts/ac42_e2e.py on the comparison head)
+Check / producer                     | Predicate / location | Missing-evidence behavior
+fixture                              | main:575-578 declared owner_files only | incomplete owner inventory accepted
+upgrade                              | main:585,588-589 exit zero / literal True | installer result/gitignore.added_lines ignored
+verify_installation, validate_config  | main:593-595 exit zero | output ignored
+self_test                            | main:601-618 exit zero | unreadable/foreign/stale report diagnostic only
+adoption_merge                       | main:620-624 True after Git helper | git:433-439 raises on failure
+active_single_status_run             | main:635-639 ACTIVE label | blockers/line/requests not required
+capability_matrix                    | main:640-641 nonempty dict | empty refused; incomplete accepted
+handoff_snapshot                     | main:642-644 matching state/head | missing checked fields raise
+project_values_preserved             | main:650-656; helper:401-419 | missing base blob raises; exact config/ignore required
+external_data_unchanged               | main:657 digest equality | two empty inventories accepted
+autocrlf_fresh_clone                  | main:660-662 verify exit zero | clone result discarded
+history_sensitive_value_blocked      | main:678 nonzero plus filename | operational errors can match
+read_only_external_resource_admission | main:679-681 unconditional NOT_COVERED | required failure (AWF-233)
+row rendering                        | Gate.record:426-430 | PASS/FAIL or NOT_COVERED; stderr line; returns ok
+aggregate                            | gate_outcome:127-140; main:684-695 | missing/FAIL/NOT_COVERED required row or error refuses
+
+There is no separate COVERED result: covered=True yields PASS or FAIL.
+
+Supporting byte/parser oracle paths:
+owner_blob:143-169 returns None for absent path, raises on Git error, oversize,
+bad metadata or short read; raw empty/binary bytes are not parser acceptance.
+_mapping_entries:172-181 checks one mapping's scalar/raw-key uniqueness.
+_line_start:184-185 identifies line boundaries; no independent PASS result.
+_insert_mapping_entry:188-215 refuses nonmapping/no opening/bad insertion;
+_compose_mapping:218-228 composes and safe-loads, checking top-level uniqueness.
+expected_project_config:231-354 scopes version to template, identity additions
+to jira, and tier insertion to execution.risk_tiers; JSON path uses setdefault.
+expected_gitignore:357-398 derives append or historical-block replacement.
+installed_active_status:493-520 rejects failed exits/bad JSON; missing log -> [].
+run:112-124 returns nonzero results, replaces invalid UTF-8, propagates timeouts.
+
+Gap inventory. ACCEPT means the named helper returns a candidate or row PASS,
+not that the entire AC42 gate passes: AWF-233 keeps the overall gate FAIL.
+Each G ID has a real refusal assertion decorated expectedFailure in the new
+test_ac42_fail_closed_inventory module. Controls reach all fourteen rows.
+
+Gap    | Function file:line (scripts/ac42_e2e.py) | Adversarial input | Current result
+A2-G1  | _compose_mapping:218; expected_project_config:231 | duplicate nested owner keys | ACCEPT
+A2-G2  | expected_project_config:301 | duplicate JSON execution.risk_tiers key | ACCEPT/collapsed
+A2-G3  | expected_project_config:307 | duplicate JSON tier3_review key | ACCEPT/collapsed
+A2-G8  | main:575,650-656; project_values_preserved:404 | existing owner.txt omitted from owner_files, KEEP bytes rewritten | preservation PASS/unseen
+A2-G9  | .agentic/lib/agentic/installer.py:1539-1547; main:588-589 | real changed-file plan's gitignore.added_lines removed or emptied | upgrade PASS/unchecked (AWF-228)
+A2-G10 | main:585,588 | missing/FAILED installer result or absent bootstrap CLI output | upgrade PASS
+A2-G11 | main:595 | verify exit zero, missing/truncated/replacement-decoded/negative evidence | PASS
+A2-G12 | main:595 | validate exit zero, missing/unparseable/REJECTED evidence | PASS
+A2-G13 | main:607-618 | self-test report missing/empty/truncated/non-UTF-8, exit zero | PASS/UNREADABLE summary
+A2-G14 | main:618 | self-test FAILED with failures/errors, exit zero | PASS
+A2-G15 | main:609-618 | absent counts/log; zero run with FAIL log | PASS
+A2-G16 | main:581-595 | bootstrap_cli success but installed Python missing | ambient interpreter substituted, verify row PASS
+A2-G17 | main:635-639 | ACTIVE with empty checks, missing line/requests | PASS
+A2-G18 | main:635-639 | ACTIVE with FAIL blocker | PASS/blocker retained only
+A2-G19 | main:641 | capability dict containing a null entry | PASS
+A2-G20 | main:660 | clone fails with partial output; later verify succeeds | PASS
+A2-G21 | main:678 | exit 2 operational error naming notes-ac43.md | PASS
+A2-G23 | Gate.record:427 | None evidence or truthy nonboolean ok | row PASS
+A2-G24 | Gate.record:427 | FAIL overwritten by later PASS for same row | PASS
+A2-G25 | main:657 | missing digest inventories both represented as {} | PASS
+A2-G26 | main:684-690 | report has no oracle_coverage inventory | absent
+A2-G27 | installed_active_status:518-520 | missing requests.jsonl, or log containing null / {} | accepted [] / [None] / [{}]
+A2-G28 | main:608-618 | PASS self-test with foreign source_manifest_sha256 or stale template_version | self_test PASS; identity discarded
+
+Dropped IDs (designed behavior; no owner escalation):
+A2-G4: absent execution is created by documented additive migration (upgrade.py:1010-1059).
+A2-G5: absent execution.risk_tiers is created by the same documented additive migration.
+A2-G6: historical .gitignore replacement implements owner ruling D-1026-25, tested intentionally at test_ac42_e2e.py:247-262.
+A2-G7: historical .gitignore deduplication implements owner ruling D-1026-26, tested intentionally at test_ac42_e2e.py:264-279.
+A2-G22: gate_outcome aggregates supplied verdicts; test_ac42_e2e.py:78-82 does not test an evidence reader. No reachable evidence-bound failure shown there.
+
+Already-refused probes (ordinary passing assertions in the new module)
+Before/after config: absent, empty, syntactically truncated, non-UTF-8,
+unparseable YAML, scalar/sequence/null root; missing template/jira; nonmapping
+template/jira/execution/risk_tiers; duplicate root/template/jira and YAML
+execution/tier keys. A None blob argument raises TypeError (refusal).
+After config with extra/dropped owner keys refuses; unchanged retained owner
+keys pass. Missing/empty/truncated/binary replacement of an inventoried owner
+file refuses. G8 instead rewrites an existing file omitted from owner_files.
+.gitignore absent after, empty, truncated, shrunk or owner-prefix rewritten
+outside a historical block refuses. Absent before permits exact template
+creation; arbitrary owner binary prefix is preserved byte-for-byte, not parsed.
+Historical block replacement/deduplication is intentional, as recorded above.
+owner_blob missing path returns None; Git failure/timeout, unreadable content,
+truncation, malformed metadata and oversize refuse. Empty/non-UTF-8 raw blobs
+may be read successfully but config parsing refuses them.
+Missing required gate rows refuse; NOT_COVERED refuses. Nonzero verify,
+validate and self-test steps refuse even with partial output. A scan error
+without the expected filename refuses; timeout propagates and is recorded as
+error/missing rows. Failed/timeout status steps and empty/truncated/binary JSON
+refuse. Nonmapping self-test report raises and main records error/refusal.
+Nonzero/timed-out bootstrap, timed-out clone and failed fixture/merge Git steps
+refuse. Missing/mismatched handoff fields and empty/nonmapping capabilities refuse.
+Blob/YAML mutations do not apply to predicates consuming process/row/status
+objects; those use absent/empty/malformed corresponding evidence above.
+
+Probe boundaries
+These are unit fault injections into real oracle functions and main predicates;
+materialization, install execution, provider and Git dependencies are mocked.
+G9 additionally calls the real operating_ignore_plan producer. These are
+not installed-runtime, release-provenance or end-to-end execution evidence.
+The baseline control permits every row except the intentional AWF-233 scenario.
+The test runner must verify expected-failure tracebacks identify AssertionError as the failure,
+so incidental setup/import errors cannot masquerade as discovered gaps.
+G8 creates owner.txt before upgrade, omits it from the supplied inventory and
+records KEEP -> REWRITTEN bytes in the install fault; it is not a new-file probe.
+G9 uses real gitignore.added_lines from installer.py:1547, never a field invented
+on materialize(). Empty added_lines for a genuinely unchanged file is not a gap.
+G16 supplies --runtime-wheelhouse; a passing smoke control retains the documented
+in-process interpreter fallback and its execution_gate_eligible=false result.
+G28 uses the producer's template_version and source_manifest_sha256 fields
+(.agentic/scripts/self_test.py:292,326), independently compared to this run.
+Every remaining expectedFailure is also run once undecorated in external scratch;
+its receipt lists the test ID, intended assertion location, actual failure location
+and AssertionError. Setup errors, earlier control assertions and unexpected
+successes invalidate that evidence; they do not count as demonstrated gaps.
+
+Slice 2 implementation contract (authorized production slice)
+Positive control: obtain actual installer and installed verification/configuration
+CLI outputs in disposable scratch. Bind fresh self-test capture, ACTIVE status and
+provider request evidence to project, candidate and run; keep all refusal assertions.
+1. Reject duplicate keys recursively before transformation, including the JSON
+   branch. Preserve documented additive mapping migrations. Independently inventory
+   existing owner paths/bytes before upgrade and bind their complete after view;
+   supplied owner_files alone cannot prove preservation.
+2. Preserve D-1026-25/26 replacement/deduplication and all existing assertions.
+   Coordinate G9 with AWF-228: validate real producer added_lines evidence against
+   the documented before/after transformation, and test unchanged
+   files as legitimate empty deltas. Do not duplicate its production fix.
+3. Require structured successful install/integrity/config/self-test evidence,
+   matching self-test template_version/source_manifest_sha256, installed interpreter
+   in bootstrap mode (retain smoke fallback), successful clone, validated scan findings,
+   nonempty expected external inventory, complete capability/status/request
+   evidence, and noncontradictory ACTIVE observations. Require nonempty recorded
+   provider endpoint strings; absent logs and null/object entries explicitly refuse.
+4. Reject absent evidence/nonboolean success and repeated row names. Emit
+   oracle_coverage keyed by REQUIRED, with source check, scenario IDs, executed
+   probes, observed outcome, evidence identities/digests, coverage state and reason
+   for each unexercised clause. Derive coverage from executed assertions, never
+   from PASS labels or counters supplied by a caller. Report missing evidence
+   and coverage explicitly; do not count a
+   NOT_COVERED scenario as passing. Bind coverage to the report/source digest.
+   Verify exact REQUIRED membership and source/scenario version before aggregation.
+   Add tests for removed row/coverage/log entries and stale/foreign identities;
+   remove expectedFailure only
+   when the unchanged refusal assertion passes after the production fix.
+5. AWF-233 owns the missing read_only_external_resource_admission scenario.
+   Existing aggregate rejection of its NOT_COVERED row already works; keep it.
+
+NEEDS_OWNER: none. Both slice-1b escalations are withdrawn: D-1026-25/26 already
+govern historical blocks, and the aggregate-verdict control is correctly scoped.
+
+Slice-2 disposition
+CLOSED: A2-G1, G2, G3, G8, G9, G10, G11, G12, G13, G14, G15, G16,
+G17, G18, G19, G20, G21, G23, G24, G25, G26, G27, G28. All 38 retained
+refusal tests are undecorated. STILL_OPEN retained gap IDs: none.
+Withdrawn G4/G5/G6/G7/G22 stay withdrawn; documented migration and aggregation
+behaviors are preserved. AWF-233 remains NOT_COVERED and refuses the whole gate.
+
+Strict UTF-8/JSON/YAML parsing rejects ambiguity recursively. Verification binds
+the source manifest; configuration binds the independently recomputed policy hash.
+Self-test capture uses an exclusive fresh sidecar, source identity, command/run
+context and unchanged candidate. Status binds accepted head and repository plus
+complete check/capability rows. Request logs carry identities, ordered sequence
+numbers and a terminal count/digest, so missing or malformed records refuse.
+
+Owner inventory comes from actual files and receipt immutable membership, never
+the supplied owner_files list or a broad managed-prefix exclusion. Untracked
+owner files use raw before/after bytes; committed files use blobs to retain the
+documented autocrlf behavior. The additive SQLite ledger migration validates its
+published schema while an independent SQL projection compares every old table,
+column, row identity and row, including internal sequence state; deleted records,
+reordered audit identities, current-schema rewrites and fabricated attribution
+refuse. Only the published legacy-to-current migration is admitted. Inventory
+digests cover both views. Real scan findings bind base/head/mapping and the
+sensitive literal digest, without assuming a fixed merged-detector index.
+
+AWF-228 coordination: this oracle asserts real gitignore.added_lines: the full
+template for a changed file and [] for an unchanged file, plus before/proposed
+digests. It makes no change to that producer. D-1026-25/26 remain in force.
+
+oracle_coverage discovers source assertion sites from the AST and records only
+executed evaluate calls. It binds assertion/source/scenario/report/evidence
+digests and candidate/project/run identities. Missing rows, probes, request
+entries and stale/foreign identities have refusal controls. The first faithful
+baseline replay ran 58 original tests: 20 passed and 38 failed at refusal
+assertions, with no setup errors or skips. Final validation is reported by the
+writer; these unit fixtures do not claim release or installed-runtime qualification.
+Slice 3: risk tier 3, closure FULL for the three second-look findings.
+Self-test acceptance now compares the report's own run/project/configuration,
+candidate head and tree with this invocation. The producer observes project and
+Git identity itself, checks it again after execution, and records creation time;
+the harness accepts that time only inside the actual subprocess capture window.
+Copied capture metadata remains supplementary and cannot authenticate a report.
+The pre-upgrade owner digest is retained separately from the current configuration.
+
+Executed test IDs and structured skips must be unique and disjoint. Their counts
+must sum to tests.run, at least one test must execute, and the log's run and skip
+summary must agree. Missing or malformed execution/skip inventory refuses.
+Strict JSON float parsing rejects overflow as well as named nonfinite constants.
+The new inventory regressions are RED against slice-2 production code before fixes;
+existing assertions and designed additive/ignore/smoke/AWF-233 behavior are retained.
+These remain unit orchestration controls, not independent runtime qualification.
+
+Slice 4: risk tier 3, closure FULL for the skipped-subtest reconciliation finding.
+Unittest counts started methods in run; skipped subtests do not subtract from
+executed methods. The AC42 producer records method_skips and subtest_skips
+separately, with each subtest's parent method, retaining the total skipped list.
+The consumer requires an exact split (identities and reasons), executed parents,
+and run = executed methods + method skips. Total skips still match the log.
+RED against slice-3 production: two executed methods and three skipped subtests
+were refused; the method-only skip negative control remained refused.
+Zero executed, skipped-only, inconsistent inventories, stale/foreign identity
+and nonfinite input refusals remain. Existing assertions and main tests remain.
+
+Slice 5: risk tier 3, closure FULL for setup-level skip compatibility.
+The producer snapshots discovered method/class/module identities before unittest
+consumes the suite. setUpClass and setUpModule skips have a separate setup_skips
+category carrying fixture identity, reason, covered methods and their count.
+Known setup coverage is non-executed evidence: run still equals executed methods
+plus method skips. The consumer requires exact discovered-method coverage with
+no missing, foreign, duplicate or overlapping identities and an exact skip split.
+Unknown setup coverage is recorded with null methods/count and refused.
+Ordinary method/subtest inventories retain their shape when no fixture occurs.
+
+Survey: unittest uses _ErrorHolder for setUpClass/Module and tearDownClass/Module,
+including class/module cleanups. Setup errors, teardown/cleanup skips or errors,
+and unrecognized holders are explicitly retained as unsupported_results and
+refused. Only actual _SubTest instances with their running parent are subtests.
+The retained timeout exception path and all execution/identity refusals remain.
+Both Python unittest method-label forms are reconciled against class identity.
+
+RED on slice-4 production: the actual HostProcessTests.setUpClass compiler-missing
+path alongside a passing method and the module-setup equivalent were refused.
+The main-row replays also failed; after manifest regeneration the eight new tests
+had eleven intended assertion failures and no errors. Negative controls cover
+skipped-only/zero execution, malformed coverage, stale/foreign report identity,
+fixture errors, teardown/cleanup skips or errors and unknown holders. Independent
+valid-setup controls precede inventory mutations. Existing assertions are retained;
+these controls do not claim a complete installed suite or release qualification.
