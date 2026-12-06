@@ -233,7 +233,7 @@ The machine manifest excludes itself and this human-readable file to avoid recur
 | `.agentic/lib/agentic/status_report_store.py` | `5d34fa6d9dc356650dd6c16753edccf05018e87b2c78efd99984563f4861c7f4` |
 | `.agentic/lib/agentic/store.py` | `9b2af868fa3bad2b8b45118dff58b200b406d59fa07f6b6e91aee0a2db71f6d7` |
 | `.agentic/lib/agentic/streams.py` | `3e32f3c84f5e8e7ec7e461475a96c309d2f5ab7a79869d7c8c95ef8c18c2c942` |
-| `.agentic/lib/agentic/test_integrity.py` | `d9592adf6310da43231dbc319a47932d5782ba076cc216ccd5f8edc9c74a3416` |
+| `.agentic/lib/agentic/test_integrity.py` | `bba9fb0d314029635f3f0fd0f07380c3a2208325863aeb05eab874b3b7e101bb` |
 | `.agentic/lib/agentic/token_limiter.py` | `7635aecb034faafed2f63ee80024396eeb2b95844c2aacc470dc3a49cd45c423` |
 | `.agentic/lib/agentic/upgrade.py` | `687ec3a8cf6f6c327dbaa79168c78c3c9df0adb3a883db96081d29e5f2d8ff0b` |
 | `.agentic/prompts/amendment.md` | `3c4e677a63693f40356b43507c4f2457bf8caeb48db3233f8a38fc8c8ada9d6f` |
@@ -735,6 +735,7 @@ The machine manifest excludes itself and this human-readable file to avoid recur
 | `.agentic/tests/test_store_regressions.py` | `340df570120f78d77ef33c3e9c8f315ec72b0a3e49bd7e053a5a5ef24679111f` |
 | `.agentic/tests/test_streams.py` | `e9dac314ccfc8b2e58841a193588b0de2edda193d19cf55c8f568c3bb647299d` |
 | `.agentic/tests/test_test_integrity.py` | `d660df03be86693f1f39ee6fb7caf23bded7a8c716a022f8ccf5179d6f9076c3` |
+| `.agentic/tests/test_test_integrity_partial_aliases.py` | `8770710fd317b4ef5cf9b7ef396d18b73bc4eb3c49cda787f5d857618c2314e3` |
 | `.agentic/tests/test_test_integrity_second_look.py` | `8c2749a5c200c58f15c6a9d237672a968e759dfb27b707d2236e49371f0f0993` |
 | `.agentic/tests/test_twelve_streams.py` | `82fdf151b4e23514377eb4f7e6079467f6660028d34a35d35e2c448674e8442e` |
 | `.agentic/tests/test_upgrade_194.py` | `9ed7a20ce999c7253c4c1f3db1121e7b4888b332afafcce452f0d01e6c4c7b7c` |

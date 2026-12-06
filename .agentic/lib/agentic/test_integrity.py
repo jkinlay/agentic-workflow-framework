@@ -20,7 +20,8 @@ plugins, test execution, model calls, timestamps or network operations occur.
 Framework detection is a documented signature inventory, not universal language
 recognition; unknown test-file extensions are explicitly unsupported. Runtime
 assertions hidden in helpers, exec, generated tests, monkeypatching and custom
-assertion libraries are outside this syntactic analysis.
+assertion libraries are outside this syntactic analysis. Unresolved callable
+bindings in touched test files yield located PARTIAL coverage limitations.
 """
 from __future__ import annotations
 
@@ -109,15 +110,21 @@ def _assertion_count(node, aliases):
     """Count assertion syntax once, resolving local callable assignment aliases.
 
     This is lexical inventory, not control-flow evaluation. Unknown rebindings
-    clear aliases; nested helpers/classes never contribute assertions.
+    clear callable aliases; receiver rebindings are reported separately and
+    never erase direct self/cls assertion syntax. Nested helpers/classes do
+    not contribute assertions.
     """
     class CounterVisitor(ast.NodeVisitor):
         def __init__(self):
             self.bindings = dict(aliases)
+            self.bindings.pop('self', None)
+            self.bindings.pop('cls', None)
             self.count = 0
 
         def visit_Call(self, item):
-            name = _dotted(item.func, self.bindings)
+            direct = _dotted(item.func, {})
+            name = (direct if direct.startswith(("self.assert", "cls.assert"))
+                    else _dotted(item.func, self.bindings))
             if name == "pytest.raises" or name.startswith(("self.assert", "cls.assert")):
                 self.count += 1
             self.generic_visit(item)
@@ -128,7 +135,8 @@ def _assertion_count(node, aliases):
 
         def bind(self, target, value):
             if isinstance(target, ast.Name):
-                self.bindings[target.id] = _dotted(value, self.bindings)
+                if target.id not in {'self', 'cls'}:
+                    self.bindings[target.id] = _dotted(value, self.bindings)
             elif isinstance(target, (ast.Tuple, ast.List)):
                 for child in target.elts:
                     self.bind(child, None)
@@ -166,6 +174,218 @@ def _assertion_count(node, aliases):
     return visitor.count
 
 
+
+def _callable_limitations(tree, aliases, path, revision, limitations):
+    """Conservative lexical coverage inventory, never a control-flow proof.
+
+    Resolve only simple name/attribute aliases. Unpacking, dynamic lookup,
+    conditional rebinding and opaque calls may conceal assertions or skips.
+    Report those at their syntax even when the actual call was removed. Scan
+    the whole touched file so unchanged bindings cannot conceal changed calls.
+    """
+    def assertion(name):
+        return name == "pytest.raises" or name.startswith(("self.assert", "cls.assert"))
+
+    # These builtins cannot name an assertion/skip callable. Dynamic namespace
+    # access and arbitrary call results deliberately do not get this exemption.
+    ordinary = {"bool", "bytes", "dict", "float", "frozenset", "int", "len",
+                "list", "range", "repr", "set", "str", "tuple", "type",
+                "enumerate", "isinstance", "issubclass", "print", "super",
+                "classmethod", "staticmethod"}
+    dynamic = {"getattr", "globals", "locals", "vars", "eval", "exec",
+               "setattr", "delattr"}
+
+    class Inventory(ast.NodeVisitor):
+        def __init__(self):
+            self.bindings = dict(aliases)
+            self.bindings.pop("self", None)
+            self.bindings.pop("cls", None)
+            self.conditional = 0
+            self.in_function = False
+
+        def problem(self, node, detail):
+            limitations.append(_problem(path, node.lineno, revision,
+                "Unresolved assertion/skip callable: " + detail))
+
+        def sensitive(self, name):
+            return (assertion(name) or ".assert" in name or name in MARKERS
+                    or name in {"self", "cls"})
+
+        def bind(self, node, target, value):
+            name = _dotted(value, self.bindings)
+            simple = isinstance(value, (ast.Name, ast.Attribute))
+            if isinstance(target, ast.Name):
+                previous = self.bindings.get(target.id, "")
+                if target.id in {"self", "cls"}:
+                    self.problem(node, "receiver rebinding")
+                    return
+                if self.conditional:
+                    self.problem(node, "conditional binding")
+                elif assertion(name) and not self.in_function:
+                    self.problem(node, "assertion alias outside local counting scope")
+                elif name in MARKERS:
+                    # Marker comparison currently resolves imports, not local
+                    # assignment aliases. Retain coverage uncertainty explicitly.
+                    self.problem(node, "skip callable assignment alias")
+                elif (self.sensitive(previous) and not simple) or (
+                        not simple and value is not None and any(
+                            self.sensitive(_dotted(item, self.bindings))
+                            for item in ast.walk(value))):
+                    self.problem(node, "callable expression binding")
+                elif not (simple and (assertion(name) or name in ordinary
+                                      or name in {"pytest", "unittest", "self", "cls"})
+                          or isinstance(value, (ast.Constant, ast.List, ast.Tuple,
+                                                ast.Set, ast.Dict))):
+                    self.problem(node, "unresolved value binding")
+                self.bindings[target.id] = name if simple else ""
+            else:
+                # Even a nonliteral RHS could supply an assertion/skip callable.
+                self.problem(node, "unpacking or indirect binding")
+                for item in ast.walk(target):
+                    if isinstance(item, ast.Name):
+                        self.bindings.pop(item.id, None)
+
+        def visit_Assign(self, node):
+            self.visit(node.value)
+            for target in node.targets:
+                self.bind(node, target, node.value)
+
+        def visit_AnnAssign(self, node):
+            if node.value is not None:
+                self.visit(node.value)
+            self.bind(node, node.target, node.value)
+
+        def visit_NamedExpr(self, node):
+            self.visit(node.value)
+            self.bind(node, node.target, node.value)
+
+        def visit_AugAssign(self, node):
+            self.problem(node, "augmented binding")
+            self.visit(node.value)
+            self.bind(node, node.target, None)
+
+        def visit_Delete(self, node):
+            self.problem(node, "deleted binding")
+            for target in node.targets:
+                self.bind(node, target, None)
+
+        def visit_Call(self, node):
+            name = _dotted(node.func, self.bindings)
+            if name in dynamic or name in {"builtins." + value for value in dynamic}:
+                self.problem(node, "dynamic lookup or execution")
+            elif not (assertion(name) or name in MARKERS or name in ordinary):
+                self.problem(node, "call through unresolved variable or expression")
+            self.generic_visit(node)
+
+        def visit_Import(self, node):
+            for item in node.names:
+                if (item.asname or item.name.split(".")[0]) in {"self", "cls"}:
+                    self.problem(node, "receiver import binding")
+
+        visit_ImportFrom = visit_Import
+
+        def visit_Name(self, node):
+            if isinstance(node.ctx, (ast.Store, ast.Del)):
+                self.problem(node, "unresolved name binding")
+
+        def visit_Lambda(self, node):
+            self.problem(node, "lambda binding")
+            self.generic_visit(node)
+
+        def visit_FunctionDef(self, node):
+            if node.name in {"self", "cls"}:
+                self.problem(node, "receiver definition binding")
+            for deco in node.decorator_list:
+                target = deco.func if isinstance(deco, ast.Call) else deco
+                if _dotted(target, self.bindings) not in MARKERS | {"classmethod", "staticmethod"}:
+                    self.problem(deco, "decorator")
+                self.visit(deco)
+            saved, conditional, in_function = self.bindings, self.conditional, self.in_function
+            self.bindings = dict(saved)
+            self.conditional = 0
+            self.in_function = True
+            arguments = [*node.args.posonlyargs, *node.args.args, *node.args.kwonlyargs]
+            arguments += [arg for arg in (node.args.vararg, node.args.kwarg) if arg]
+            for arg in arguments:
+                if arg.arg not in {"self", "cls"}:
+                    self.bindings[arg.arg] = ""
+            for value in [*node.args.defaults, *node.args.kw_defaults]:
+                if value is not None:
+                    if any(self.sensitive(_dotted(item, self.bindings))
+                           for item in ast.walk(value)):
+                        self.problem(value, "callable default argument")
+                    self.visit(value)
+            for statement in node.body:
+                self.visit(statement)
+            self.bindings, self.conditional, self.in_function = saved, conditional, in_function
+            self.bindings[node.name] = ""
+
+        visit_AsyncFunctionDef = visit_FunctionDef
+
+        def visit_ClassDef(self, node):
+            if node.name in {"self", "cls"}:
+                self.problem(node, "receiver definition binding")
+            for deco in node.decorator_list:
+                self.problem(deco, "class decorator")
+                self.visit(deco)
+            saved, conditional, in_function = self.bindings, self.conditional, self.in_function
+            self.bindings = dict(saved)
+            self.conditional = 0
+            self.in_function = False
+            for statement in node.body:
+                self.visit(statement)
+            self.bindings, self.conditional, self.in_function = saved, conditional, in_function
+            self.bindings[node.name] = ""
+
+        def visit_conditional(self, node):
+            self.conditional += 1
+            self.generic_visit(node)
+            self.conditional -= 1
+
+        visit_If = visit_conditional
+        visit_IfExp = visit_conditional
+        visit_While = visit_conditional
+        visit_Try = visit_conditional
+        visit_TryStar = visit_conditional
+
+        def visit_Match(self, node):
+            self.problem(node, "pattern binding")
+            self.visit_conditional(node)
+
+        def visit_For(self, node):
+            self.problem(node, "loop binding")
+            self.bind(node, node.target, None)
+            self.visit_conditional(node)
+
+        visit_AsyncFor = visit_For
+
+        def visit_comprehension(self, node):
+            self.problem(node.target, "comprehension binding")
+            self.bind(node.target, node.target, None)
+            self.visit_conditional(node)
+
+        def visit_With(self, node):
+            for item in node.items:
+                if item.optional_vars is not None:
+                    self.bind(node, item.optional_vars, None)
+            self.visit_conditional(node)
+
+        visit_AsyncWith = visit_With
+
+        def visit_ExceptHandler(self, node):
+            if node.name:
+                self.problem(node, "exception binding")
+                self.bindings.pop(node.name, None)
+            self.visit_conditional(node)
+
+        def visit_Global(self, node):
+            self.problem(node, "nonlocal namespace binding")
+
+        visit_Nonlocal = visit_Global
+
+    Inventory().visit(tree)
+
+
 def _collection_switch(node, aliases):
     """Locate collection controls without guessing framework/runtime semantics."""
     if isinstance(node, (ast.Assign, ast.AnnAssign, ast.NamedExpr, ast.AugAssign)):
@@ -192,7 +412,7 @@ def _scope_definitions(nodes):
             yield from _scope_definitions(ast.iter_child_nodes(node))
 
 
-def _analyze(path, source, revision, limitations, unsupported):
+def _analyze(path, source, revision, limitations, unsupported, *, inspect_aliases=False):
     try:
         raw = source.encode("utf-8") if isinstance(source, str) else source
         encoding, _ = tokenize.detect_encoding(io.BytesIO(raw).readline)
@@ -224,6 +444,8 @@ def _analyze(path, source, revision, limitations, unsupported):
         if isinstance(node, ast.ImportFrom) and any(item.name.startswith("test") or item.name == "*" or
                 (item.name[:1].isupper() and item.name != "TestCase") for item in node.names):
             limitations.append(_problem(path, node.lineno, revision, "Imported cases may alter discovery"))
+    if inspect_aliases:
+        _callable_limitations(tree, aliases, path, revision, limitations)
     functions = (ast.FunctionDef, ast.AsyncFunctionDef)
     classes = {node.name: node for node in tree.body if isinstance(node, ast.ClassDef)}
     unittest_classes = set()
@@ -320,7 +542,9 @@ def compare_snapshots(before, after, *, base_sha, head_sha, merge_base_sha, rena
                 limitations.append(_problem(path, 1, revision, "Source exceeds per-file analysis bound"))
                 continue
             if _test_path(path) or parts.name == "conftest.py":
-                tests[path], markers[path] = _analyze(path, source, revision, limitations, unsupported)
+                tests[path], markers[path] = _analyze(
+                    path, source, revision, limitations, unsupported,
+                    inspect_aliases=before.get(path) != after.get(path))
             body = raw.decode("utf-8", errors="replace")
             if parts.name in {"pytest.ini", "pyproject.toml", "setup.cfg", "tox.ini", "conftest.py"} and (
                     "pytest" in body or parts.name in {"pytest.ini", "conftest.py"}):
