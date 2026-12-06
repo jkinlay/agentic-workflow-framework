@@ -158,7 +158,7 @@ class InstallSubprocessTimeoutTests(unittest.TestCase):
                          [call.kwargs["timeout"] for call in runner.call_args_list])
         suite_call = runner.call_args_list[-1]
         self.assertIn("--checks-only", suite_call.args[0])
-        self.assertEqual(ROOT / ".tmp-tests/installed-self-test-evidence",
+        self.assertEqual(Path(suite_call.args[0][-1]).parent / "installed-self-test-evidence",
                          suite_call.kwargs["evidence_parent"])
 
     def capture_child(self, parent, code, timeout=3, **kwargs):
@@ -617,7 +617,7 @@ class InstalledSelfTestTests(unittest.TestCase):
                 [str(interpreter), "-B", str(project / ".agentic/scripts/self_test.py"),
                  "--checks-only", "--report", str(report_path)], cwd=project,
                 capture_output=True, text=True, timeout=suite_timeout,
-                evidence_parent=ROOT / '.tmp-tests/installed-self-test-evidence',
+                evidence_parent=Path(raw) / 'installed-self-test-evidence',
                 env=child_env(dict(os.environ, PYTHONDONTWRITEBYTECODE="1")))
             report = json.loads(report_path.read_text(encoding="utf-8"))
             failed = [line for line in str(report.get("test_log", "")).splitlines()
