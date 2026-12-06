@@ -205,7 +205,9 @@ _CREDENTIAL_PATTERNS = (
         r"(?i)((?<![a-z0-9_])--" + _SENSITIVE_NAME + r'''(?:=|\s+))'''
         r'''(?:''' + _QUOTED_CREDENTIAL_VALUE + r'''|[^\s,;&"']+)'''),
     re.compile(r"(?i)(https?://)[^/@\s]+@"),
-    re.compile(r"(?i)(?:github_pat_|gh[pousr]_|sk-)[A-Za-z0-9_-]+"),
+    # Underscores and non-word separators delimit sk- tokens; letters and
+    # digits (including Unicode word characters) cannot precede that format.
+    re.compile(r"(?i)(?:github_pat_|gh[pousr]_|(?<![^\W_])sk-)[A-Za-z0-9_-]+"),
 )
 _LOCAL_PATH_PATTERNS = (
     re.compile(
@@ -241,7 +243,7 @@ _MACHINE_LOG_CREDENTIAL_PATTERNS = (
         r"(?:(?<![A-Za-z0-9])(?:gh[pousr]_|github_pat_)[A-Za-z0-9_-]+|"
         r"gh[pousr]_[A-Za-z0-9_-]{36,}|github_pat_[A-Za-z0-9_-]{22,})"
         r"(?![A-Za-z0-9_-])"),
-    re.compile(r"(?<![A-Za-z0-9])sk-[A-Za-z0-9_-]{20,}(?![A-Za-z0-9_-])"),
+    re.compile(r"(?<![^\W_])sk-[A-Za-z0-9_-]{20,}(?![A-Za-z0-9_-])"),
     re.compile(
         r"(?:(?<![A-Za-z0-9])xox[bpas]-[A-Za-z0-9-]+|"
         r"xox[bpas]-[A-Za-z0-9-]{20,})(?![A-Za-z0-9-])"),
