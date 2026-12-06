@@ -1,20 +1,20 @@
 # Bounded parallel heavy validation
 
-AWF 1.9.6 executes partitioned validation only from an exact reviewed candidate. It cannot mutate providers.
+AWF 1.9.6 validates exact reviewed candidates without provider mutation.
 
 ## Frozen execution identity
 
-A version 4 plan binds the candidate, cwd, executable identities, commands, bounds, resources, determinism, isolation, environment, and credential stripping.
+Version 4 plans bind candidate, cwd, executables, commands, bounds, resources, determinism, isolation, environment and credential stripping.
 
-Before launch, a trusted attestor proves the reviewed HEAD/tree clean. Isolated Git reads ignore ambient configuration, attributes, and replacements. Execution archives the exact tree; independent path, mode, blob-ID, and content inventories must match. Windows retains its handle/DACL seal through the complete child execution interval. POSIX permissions and pre-exec hashes cannot exclude mutation by the owning UID, so heavy validation is governed-skipped there with the explicit reason `same-owner snapshot mutation exclusion is unavailable for the complete child execution interval`; it never reports that tree immutable or silently passes. Targets and isolation flags are reviewed and fenced; `shell=False` remains mandatory.
+Trusted attestation proves reviewed HEAD/tree cleanliness. Isolated Git ignores ambient configuration, attributes and replacements. Execution archives the exact tree; independent path, mode, blob-ID, and content inventories must match. Windows retains its handle/DACL seal through the complete child execution interval. POSIX permissions and pre-exec hashes cannot exclude mutation by the owning UID, so Linux snapshot qualification is governed-skipped with the explicit reason `same-owner snapshot mutation exclusion is unavailable for the complete child execution interval`; it never reports that tree immutable or silently passes. Targets and isolation flags are reviewed and fenced; `shell=False` remains mandatory.
 
-Only a POSIX venv's final interpreter symlink may resolve: every link hop and its regular pinned target must stay inside that venv or a controller base-interpreter prefix. Leave-and-return chains, parent aliases, arbitrary links, and Windows reparse aliases remain refused.
+POSIX venv interpreter links must keep every hop and pinned regular target inside the venv or controller base-interpreter prefixes. Leave-and-return chains, parent aliases, arbitrary links and Windows reparse aliases remain refused.
 
-Version 6 binds plan and provider review to repository, PR, reviewer, approved commit, and authorization digest. AWF reauthenticates before dispatch and under each launch lock. Clock or authority failure rejects and cancels later launches. Local `APPROVE` authorizes nothing.
+Version 6 binds plan/provider review to repository, PR, reviewer, approved commit and authorization digest; reauthentication precedes dispatch and each locked launch. Clock or authority failure rejects and cancels later launches. Local `APPROVE` authorizes nothing.
 
 ## Broker lease and serial fallback
 
-Parallel execution requires all of these:
+Parallel execution requires:
 
 1. fresh capacity bound to the plan, config, and candidate;
 2. configured and observed worker, heavy/GPU, engine, and named-resource capacity;
@@ -24,23 +24,31 @@ Parallel execution requires all of these:
 
 Zero capacity starts no child. All broker-enabled work needs an exact lease. Serial fallback needs a separate grant. Stale-fence release failure blocks work; execution-fence release failure keeps `FAIL`. Capacity observations never grant resources.
 
-Any engine reporting `parallel_available: false` caps dispatch and the broker request to one slot. Partial/failed cleanup cancels queued launches under the gate and retains the lease until termination is established; the run fails.
+Any `parallel_available: false` engine caps dispatch and broker requests to one slot. Partial/failed cleanup cancels queued launches under the gate and retains the lease until termination is established; the run fails.
 
-The broker validates all fields, quantities, resources, monotonic fences, and engine identity/slots. Microsecond expiry starts at acquisition and covers the full request plus validation margin. A live guard terminates expired work. OS-locked state is fsynced; malformed state fails closed.
+The broker validates fields, quantities, resources, monotonic fences and engine identity/slots. Microsecond expiry covers acquisition through the request and validation margin. A live guard terminates expired work. OS-locked state is fsynced; malformed state fails closed.
 
 ## Process and credential containment
 
 Each target receives a new deterministic environment made only from reviewed normalized values, forced Python user-site and UTF-8 controls, and the reviewed seed/attempt additions. It never inherits the host environment. The bound strip set covers provider/GitHub credentials, Python module-search variables, and validated `execution.child_env_strip_extra`; that config list must exactly equal the plan list. Target values cannot redefine a stripped or forced name.
 
-POSIX children use a new process group. Linux launches the pin from sealed `memfd`; without `memfd_create` (including macOS), AWF rehashes an owner-only, unlinked read-only descriptor before `/dev/fd` execution. On Windows, a trusted launcher accepts one bounded ASCII argv/environment record, enters a kill-on-close Job Object, then starts work. Setup failure prevents workload launch. Timeout/cancellation terminates the tree; incomplete cleanup prevents PASS.
+Native macOS refuses before execution: `HEAVY_VALIDATION_UNSUPPORTED_HOST`; use Windows or Linux. The CLI reports `REJECTED` (exit 2), without PASS, qualification evidence or successful empty workloads. Required checks remain unmet, never silently skipped. `/dev/fd` simulation cannot establish native macOS support.
+
+| macOS capability | Status |
+| --- | --- |
+| Heavy validation | Unsupported; use Windows or Linux. |
+| Release publishing | Unsupported per AWF-189; use Windows or Linux. |
+| Other operations | As documented; no broader host qualification implied. |
+
+Supported POSIX children use a new process group. Linux uses sealed `memfd`; its no-memfd fallback rehashes an owner-only, unlinked read-only descriptor before `/dev/fd` execution. On Windows, a trusted launcher accepts one bounded ASCII argv/environment record, enters a kill-on-close Job Object, then starts work. Setup failure prevents workload launch. Timeout/cancellation terminates the tree; incomplete cleanup prevents PASS.
 
 ## Evidence and gate consumption
 
-The result records authorization, checkout/snapshot proof, fenced artifacts, pinned inputs, admission/release, determinism, resources/isolation, bounded output, and cleanup. It emits one sorted terminal record per partition and a timestamp-free serial-equivalence digest.
+Results record authorization, checkout/snapshot proof, fenced artifacts, input pins, admission/release, determinism, resources/isolation, bounded output and cleanup; sorted partition terminal records and a timestamp-free serial-equivalence digest.
 
-The production command requires external result, receipt, and controller-held key paths. It exclusively creates and fsyncs a canonical result plus HMAC-SHA256 receipt, refuses overwrite, and verifies both before completion. Tampering fails verification; rejected runs attempt signed evidence.
+Production requires external result, receipt and controller-held key paths. Exclusive creation, fsync and verification protect canonical results and HMAC-SHA256 receipts; overwrite and tampering fail. Rejections attempt signed evidence.
 
-A consumer may use a result only when:
+Consumers require:
 
 - `status` is `PASS`;
 - `all_partitions_terminal` is true;
@@ -60,15 +68,14 @@ Start from:
 - `.agentic/templates/heavy-validation-review.json`
 - `.agentic/templates/heavy-validation-capacity.json`
 
-Replace every placeholder and compute independent pins. Invoke `run_heavy_validation.py` with the GitHub identity flags, three result/receipt flags, and, when enabled, `--broker-state` plus pinned capacity. Adapter labels are `command`, `python-unittest`, `pytest`, `matlab`, and `wolfram`; each enforces structured argv. No receipt key or other secret belongs in the checkout or records.
+Replace placeholders; compute independent pins. `run_heavy_validation.py` requires GitHub identity, three result/receipt flags and, for enabled brokers, `--broker-state` plus pinned capacity. Adapters `command`, `python-unittest`, `pytest`, `matlab`, and `wolfram` enforce structured argv. Keep secrets outside checkouts and records.
 
-Run the synthetic regression with:
+Run synthetic regression:
 
 ```powershell
 python -B -m unittest discover -s .agentic/tests -p test_heavy_validation.py -v
 ```
 
-Regression includes real POSIX venv links, leave-and-return escape refusal, the simulated macOS descriptor path, the governed POSIX snapshot skip, races, leases, authority, containment, tampering, cancellation, adapters, credentials, caps, and bounds. `self_test.py` records the named POSIX snapshot skip and reason; it is never a silent pass. No proprietary engine, GPU, or license server is required.
+Regression includes real POSIX venv links, leave-and-return escape refusal, the non-memfd descriptor fallback, the governed POSIX snapshot skip, races, leases, authority, containment, tampering, cancellation, adapters, credentials, caps, and bounds. `self_test.py` records the named POSIX snapshot skip and reason; it is never a silent pass. AWF-256 tests simulated refusal and real-Darwin integration; other hosts explicitly skip native qualification.
 
-Durable lease quarantine, recovery, and launch artifact receipt semantics are
-specified in [five-slot acceleration](36-FIVE-SLOT-ACCELERATION.md).
+Durable lease quarantine, recovery and launch artifact receipts follow [five-slot acceleration](36-FIVE-SLOT-ACCELERATION.md).

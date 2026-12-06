@@ -75,6 +75,17 @@ PIPE_READER_JOIN_SECONDS = 15
 TERMINAL_BARRIER_OVERHEAD_SECONDS = 30
 
 
+UNSUPPORTED_HOST_CODE = "HEAVY_VALIDATION_UNSUPPORTED_HOST"
+
+
+def require_supported_host() -> None:
+    """Refuse native macOS before admission, evidence collection or child launch."""
+    if sys.platform == "darwin":
+        raise ValidationError(
+            f"{UNSUPPORTED_HOST_CODE}: Native macOS heavy validation is unsupported; "
+            "run heavy validation on Windows or Linux.")
+
+
 def _mapping(value: Any, label: str) -> dict:
     if not isinstance(value, dict):
         raise ValidationError(f"{label} must be a mapping")
@@ -400,6 +411,7 @@ def _owner_only_descriptor_executable(source: Path, expected: str):
 @contextmanager
 def _immutable_executable(executable: dict):
     """Yield an exact launch target that cannot change after its digest check."""
+    require_supported_host()
     source = resolve_without_alias(executable.get("launch_source_path",
                                                   executable["resolved_path"]),
                                    "launch executable",
@@ -1958,6 +1970,7 @@ def _run_validation_at(*, plan_raw: bytes, expected_plan_sha256: str,
     independently authenticate the immutable reviewer and candidate tuple.
     This fixed-time helper is private and exists only for deterministic tests.
     """
+    require_supported_host()
     timestamp(now)
     max_capacity_age_seconds = _positive_int(max_capacity_age_seconds,
                                              "max_capacity_age_seconds", maximum=86_400)

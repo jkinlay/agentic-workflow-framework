@@ -14,7 +14,8 @@ sys.path.insert(0, str(ROOT / ".agentic/lib"))
 
 from agentic import ValidationError
 from agentic.canonical import load_yaml, loads
-from agentic.heavy_validation import resolve_without_alias, run_validation
+from agentic.heavy_validation import (require_supported_host, resolve_without_alias,
+                                      run_validation)
 from agentic.heavy_validation_controller import (
     FileLeaseBroker, GitCheckoutAttestor, GitCheckoutSnapshotter,
     GitHubReviewAuthenticator, broker_limits, read_result_log, write_result_log)
@@ -82,6 +83,7 @@ def main(argv=None):
 
     previous = signal.signal(signal.SIGINT, cancel)
     try:
+        require_supported_host()
         if (args.capacity is None) != (args.expected_capacity_sha256 is None):
             raise ValidationError("capacity requires both a file and expected SHA-256")
         plan_raw = pinned_bytes(args.plan, "plan")
