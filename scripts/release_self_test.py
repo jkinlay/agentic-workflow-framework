@@ -233,13 +233,23 @@ def run_self_test(root, report_path, *, timeout, installed_root=None, interprete
                 if arguments:
                     command.append('--release')
                 started = time.monotonic()
-                if runner is None:
-                    options = {'cancel_event': cancelled} if jobs != 1 else {}
-                    done = run_child(command, cwd=child_target, env=child_env_value, timeout=timeout,
-                                     log_path=child_log, **options)
-                else:
-                    done = runner(command, cwd=child_target, env=child_env_value,
-                                  timeout=timeout, capture_output=True)
+                try:
+                    if runner is None:
+                        options = {'cancel_event': cancelled} if jobs != 1 else {}
+                        done = run_child(command, cwd=child_target, env=child_env_value, timeout=timeout,
+                                         log_path=child_log, **options)
+                    else:
+                        done = runner(command, cwd=child_target, env=child_env_value,
+                                      timeout=timeout, capture_output=True)
+                finally:
+                    if jobs != 1:
+                        # Retain final bytes even on exit, deadline or report failure.
+                        private_log = child_log
+                        child_log = evidence / child_log.name
+                        for final in (path, private_log):
+                            if final.is_file():
+                                with (evidence / final.name).open('xb') as stream:
+                                    stream.write(final.read_bytes())
                 timing = {'shard': index, 'wall_seconds': time.monotonic() - started,
                           'timeout_seconds': timeout}
                 recheck()
@@ -248,12 +258,6 @@ def run_self_test(root, report_path, *, timeout, installed_root=None, interprete
                 data = path.read_bytes()
                 report = strict_report(data)
                 validate_report(plan, report, index, digest, partitions)
-                if jobs != 1:
-                    # Exclusive exports preserve the established aggregate format.
-                    with (evidence / path.name).open('xb') as stream:
-                        stream.write(data)
-                    with (evidence / child_log.name).open('xb') as stream:
-                        stream.write(child_log.read_bytes())
                 return report, timing, data
             except Exception as exc:
                 timing = {'shard': index, 'wall_seconds': 0 if started is None else time.monotonic() - started,

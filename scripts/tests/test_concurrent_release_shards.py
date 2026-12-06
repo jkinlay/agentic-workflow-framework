@@ -296,6 +296,55 @@ class ConcurrentReleaseTests(unittest.TestCase):
             release.run_self_test(self.source, path, timeout=60, jobs=2)
         self.assertEqual(before, path.read_bytes())
 
+    def test_failed_pool_retains_every_completed_child_report_and_log(self):
+        import threading
+        script = self.source / '.agentic/scripts/self_test.py'
+        script.write_bytes(b"print('retained child output', flush=True)\n" + script.read_bytes())
+        manifest_path = self.source / 'MANIFEST.json'
+        manifest = json.loads(manifest_path.read_bytes())
+        manifest['files']['.agentic/scripts/self_test.py'] = hashlib.sha256(script.read_bytes()).hexdigest()
+        manifest_path.write_text(json.dumps(manifest), encoding='utf-8')
+        for jobs in (2, 3):
+            with self.subTest(jobs=jobs):
+                path = self.work / f'retained-{jobs}.json'
+                barrier = threading.Barrier(jobs)
+                completed = {}
+                lock = threading.Lock()
+                run_child = release.run_child
+
+                def observed(command, **options):
+                    done = run_child(command, **options)
+                    index = int(command[command.index('--shard') + 1])
+                    report = Path(command[command.index('--report') + 1])
+                    log = Path(options['log_path'])
+                    with lock:
+                        completed[index] = (report.read_bytes(), log.read_bytes())
+                    # Complete both passing and failing children before validation.
+                    if index < jobs:
+                        barrier.wait(timeout=10)
+                    return done
+
+                with mock.patch.object(release, 'run_child', side_effect=observed):
+                    with self.assertRaises(release.ShardFailure) as failure:
+                        release.run_self_test(self.source, path, timeout=60, jobs=jobs,
+                            env={**os.environ, 'AWF_POOL_BAD_SHARD': str(jobs - 1)})
+                failed = json.loads(path.read_bytes())
+                self.assertEqual('FAILED', failed['status'])
+                self.assertEqual(jobs - 1, failed['failing_shard'])
+                self.assertTrue(set(range(jobs)) <= set(completed))
+                evidence = path.resolve().with_name(path.name + '.shards')
+                for index, (report_bytes, log_bytes) in completed.items():
+                    self.assertIn(b'retained child output', log_bytes)
+                    self.assertEqual(report_bytes, (evidence / f'shard-{index}.json').read_bytes())
+                    self.assertEqual(log_bytes, (evidence / f'shard-{index}.log').read_bytes())
+                retained = failed['failing_shard_log']
+                log = Path(retained['path'])
+                self.assertEqual(evidence / f'shard-{jobs - 1}.log', log)
+                self.assertTrue(log.is_file())
+                self.assertEqual(hashlib.sha256(log.read_bytes()).hexdigest(), retained['sha256'])
+                self.assertEqual(hashlib.sha256(completed[jobs - 1][1]).hexdigest(), retained['sha256'])
+                self.assertEqual(retained, failure.exception.shard_log)
+
     def test_installed_children_have_private_projects_and_runtimes(self):
         import shutil
         import venv
