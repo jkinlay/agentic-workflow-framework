@@ -307,7 +307,7 @@ def main(argv=None, default_root=None):
             return 0
         if args.command == "handoff" or (args.command == "doctor" and args.handoff is not None):
             from .handoff import build_snapshot, compare_snapshot, render_markdown
-            snapshot = build_snapshot(root, display_root=selected_root)
+            snapshot = build_snapshot(selected_root)
             if args.command == "doctor":
                 output = compare_snapshot(load(args.handoff), snapshot)
                 output = with_jira_owner_warnings(output, diagnostic_warnings + visibility)
@@ -381,7 +381,7 @@ def main(argv=None, default_root=None):
                           "native_host_delegation_required": True,"automatic_jira_mutations": False}}
         elif args.command == "doctor":
             from .runtime_commands import command_catalog, render_doctor
-            output = command_catalog(root, display_root=selected_root)
+            output = command_catalog(selected_root)
             Contracts(root / ".agentic/schemas").validate("doctor-output", output)
             if args.json:
                 emit_json(output)
@@ -664,7 +664,7 @@ def main(argv=None, default_root=None):
                     gate = evaluate(
                         config, workflow, bundle, contracts, args.now or now_text(),
                         posting_collector_registry=posting_collector_registry,
-                        repository=selected_root, canonical_repository=root,
+                        repository=selected_root,
                     )
                     if posting_collector_reason is not None:
                         gate["residual_risks"].append(

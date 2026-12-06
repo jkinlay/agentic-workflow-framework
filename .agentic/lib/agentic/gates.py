@@ -719,15 +719,16 @@ def cap_disposition_record_id(record):
 
 
 def evaluate(config, workflow, bundle, contracts, now, *, posting_collector_registry=None,
-             repository=None, accepted_policy_root=None, canonical_repository=None):
+             repository=None, accepted_policy_root=None):
     # Production intentionally has no built-in collector registration.  Only a
     # runtime adapter may pass a registry.  Configuration and environment data
     # can narrow that registry but can never create membership.
     trusted_posting_collectors = posting_collector_registry or {}
-    # The CLI pins this before installation verification. Never resolve its
-    # displayed alias again: it could have been retargeted in the meantime.
-    if canonical_repository is not None:
-        repository = Path(canonical_repository)
+    # Resolve the trusted boundary from the repository this call receives.
+    # Callers may substitute repositories; a separate pin could select another
+    # project's policy. Descendants retain their no-follow I/O checks.
+    if repository is not None:
+        repository = Path(repository).resolve()
     # A rootless queue evaluation scopes its registered accepted-policy
     # observation in provenance. Never substitute the installed library root
     # (the later commit-provenance fallback) for owner identity.

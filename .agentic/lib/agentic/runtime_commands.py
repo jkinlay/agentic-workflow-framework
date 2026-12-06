@@ -39,9 +39,7 @@ def powershell_command(interpreter, entry_point, root, arguments):
     return " ".join(fields)
 
 
-def provision_command(root, *, display_root=None):
-    root, _, entry_point = installed_paths(root)
-    selected_root = root if display_root is None else Path(display_root).absolute()
+def _provision_host(root):
     runtime = root / '.agentic' / '.venv'
     executable = Path(sys.executable).resolve()
     base = getattr(sys, '_base_executable', None)
@@ -56,10 +54,21 @@ def provision_command(root, *, display_root=None):
             if (candidate.is_file() and not candidate.is_relative_to(runtime) and
                     (sys.prefix == sys.base_prefix or not candidate.is_relative_to(Path(sys.prefix).resolve()))):
                 host = str(candidate)
+    return host
+
+
+def _render_provision_command(host, entry_point, root):
+    """Format the observed paths; perform no filesystem I/O."""
     arguments = ['provision-runtime', '--wheelhouse', 'ABS_WHEELHOUSE']
-    posix = [str(host), '-B', '-I', str(entry_point), '--root', str(selected_root), *arguments]
-    return ('PowerShell: ' + powershell_command(host, entry_point, selected_root, arguments) +
+    posix = [str(host), '-B', '-I', str(entry_point), '--root', str(root), *arguments]
+    return ('PowerShell: ' + powershell_command(host, entry_point, root, arguments) +
             '\nPOSIX sh: ' + shlex.join(posix))
+
+
+def provision_command(root):
+    # Recovery output retains main's canonical spelling, including under -S.
+    root, _, entry_point = installed_paths(root)
+    return _render_provision_command(_provision_host(root), entry_point, root)
 
 
 def _runtime_anomaly(path):
@@ -107,9 +116,9 @@ def runtime_backup_warnings(root):
     return warnings
 
 
-def command_catalog(root, *, platform=None, display_root=None):
+def command_catalog(root, *, platform=None):
+    selected_root = Path(root)
     root, interpreter, entry_point = installed_paths(root, platform=platform)
-    selected_root = root if display_root is None else Path(display_root).absolute()
     from . import ValidationError
     from .canonical import load
     from .shared_owner_policy import shared_owner_warnings
@@ -171,7 +180,8 @@ def command_catalog(root, *, platform=None, display_root=None):
             "detail": "Activation-blocker aggregation is supplied by status, not this command.",
         },
         "execution_authority": False,
-        "next_action": provision_command(root, display_root=display_root) if not interpreter.is_file() else None,
+        "next_action": (_render_provision_command(_provision_host(root), entry_point, selected_root)
+                        if not interpreter.is_file() else None),
     }
 
 
