@@ -3,7 +3,7 @@
 Version 1.9.6. Review and SHA-pin the adapter configuration separately from the
 accepted project configuration. The inert generated example is
 [`reference-controller-adapter.json`](../examples/reference-controller-adapter.json).
-Configuration stores environment-variable names, never credential values.
+Configure credential environment-variable names only.
 
 `jira.credential_type` is mandatory and selects exactly one protocol:
 
@@ -13,16 +13,13 @@ Configuration stores environment-variable names, never credential values.
 | `scoped_api_token` | Basic email:token from `email_env` and `token_env` | Same gateway |
 | `unscoped_api_token` | Basic email:token from `email_env` and `token_env` | Configured `site` |
 
-OAuth must omit `email_env`. Both API-token modes require a distinct named
-email variable. Missing credentials and unsupported combinations refuse without
-fallback or token inspection. The adapter strips both variables from child
-environments, including arbitrary email-variable names. Never capture headers,
-Basic encodings, HTTP debugging or raw exceptions as evidence.
+OAuth omits `email_env`; API tokens require a distinct email variable.
+Missing credentials/unsupported combinations refuse. Child environments strip both
+variables. Never retain headers, Basic encodings, HTTP debugging or raw exceptions.
 
 `site` must be a credential-free HTTPS origin without even a trailing slash,
 path, query or fragment. Pin `cloud_id`, `provider_project_id`, `project_key`
-and `controller_actor_id`. The adapter reads the site's `/_edge/tenant_info`
-anonymously and matches `cloudId`; `siteUrl` is unnecessary. OAuth additionally
+and `controller_actor_id`. The adapter anonymously matches `/_edge/tenant_info.cloudId`. OAuth additionally
 matches the cloud ID and site URL in accessible resources. REST account and
 project checks remain mandatory. No redirect is followed.
 
@@ -60,5 +57,45 @@ Absence or mismatch refuses before recording an attempt or writing. Existing
 pre-read, durable attempt, readback, unknown-outcome and no-replay protections
 remain; AWF-175 changelog pagination is deferred, including the 100-entry cap.
 
-Local fake-HTTP tests do not qualify a tenant. Use the separately supervised
-read-only probe; writes require separate owner approval.
+Fake-HTTP tests do not qualify tenants. Supervise read-only probes; separately approve writes.
+
+## Approved-plan ports
+
+Only the controller's verified `apply_plan` calls `create_epic`, `create_plan_ticket`, `create_release`,
+`link_issues`, `ensure_next_sprint`, `assign_to_sprint` using its process-local
+capability. Direct calls refuse before HTTP. Requests bind `operation_id`,
+`plan_id` (approved digest), accepted `project_id` and, for
+Epics/leaves/Releases/links, `plan_item_id`. Retained `(plan_id, plan_item_id)`
+intent fences changed operations; retries return observations.
+`create_ticket` refuses `plan_id`; legacy interfaces unchanged.
+
+Adapter configuration `jira.plan_writes.field_ids` must map `team`, `start_date`,
+`story_points` and `sprint` to distinct fields. Sprint operations require
+`jira.plan_writes.board_id`; creation also requires `sprint_name_pattern` containing
+`{start_date}` and `sprint_length_days`. No tenant field or board defaults exist.
+
+Epics carry summary, description, Team ID, start/due dates, labels and story
+points (1,2,3,5,8,13,21); Tasks/Stories add `issue_type`, priority, `parent_epic`,
+`fix_version` (Sprint-assigned only; backlog omits it). Descriptions become Jira documents. Releases carry name/start/release
+dates; links source/target keys and direction; assignments issue/creation/Sprint IDs.
+
+Intent precedes POST; retries require `OBSERVED`, unchanged intent. Read-back compares labels, Team IDs, fields and Markdown/ADF text by value. Genuine differences or unknown outcomes retain `STOPPED`
+and report suspected external automation without reissue. A `STOPPED` plan record
+stops plan ports only; legacy `create_ticket` follows its own per-operation rule.
+Released/archived versions cannot become milestones. Release reuse requires a
+retained operation or explicit `existing_release_id`, never name alone.
+`apply_plan` validates all requests with the ports' shared validator, then checks
+Release conflicts before resolving the Sprint **before all other writes**.
+`ensure_next_sprint` accepts approved `start_date`/`end_date`; mismatches refuse
+before creation/reuse. Dates use `jira.plan_writes.site_timezone` (IANA; default
+UTC). Creation derives dates from active Sprint end and configured length.
+No port starts/closes sprints or transitions issues. Assignment requires
+plan's observed leaf creation and refuses active/closed membership.
+Disabled Jira makes no requests.
+
+Write records index `(specification_sha256, specification_item_id)` across plans.
+Revisions explicitly adopt written resources: `existing_epic_key`,
+`existing_issue_key` (tickets/demo), `existing_release_id`, `existing_sprint_id`.
+Adoption writes nothing. Reports separate new `written`, retained `replayed`, `adopted`, fresh `observed` results and
+`VALIDATION_REFUSED`, `OBSERVED_MISMATCH`, `UNKNOWN_OUTCOME`; only the latter two
+report suspected external automation. Approval expiry is rechecked before each POST.
