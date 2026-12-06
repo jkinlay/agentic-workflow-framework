@@ -4259,7 +4259,7 @@
   {
     "path": "scripts/release_shard_pool.py",
     "context": "_copy_tree",
-    "line": 108,
+    "line": 110,
     "call": "shutil.copytree(source, destination, symlinks=True, dirs_exist_ok=merge, ignore=shutil.ignore_patterns(*excluded))",
     "fingerprint": "c9c516102b6ad9b8829d7af6442fa6093c452200ae8b247d41a382af7991588d",
     "object": "fresh retained per-shard release self-test workspace",

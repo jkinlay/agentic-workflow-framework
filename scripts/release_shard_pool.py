@@ -10,6 +10,8 @@ from contextlib import contextmanager
 import os
 from pathlib import Path
 import shutil
+import secrets
+import tempfile
 import stat
 import threading
 
@@ -109,6 +111,39 @@ def _copy_tree(source, destination, *, merge=False, include_git=False):
                     ignore=shutil.ignore_patterns(*excluded))
 
 
+def _private_parent():
+    """Create one unguessable owner-only parent outside pool evidence.
+
+    Reuse safeio's native ACL bindings/owner-rights descriptor on Windows;
+    creation supplies the ACL atomically, never tightening an inherited ACL.
+    Same-account children are not a security boundary against deliberate scans
+    of the general host TEMP or disk. No pool directory or sibling map is given.
+    """
+    home = Path(tempfile.gettempdir()) / secrets.token_hex(16)
+    if os.name != 'nt':
+        home.mkdir(mode=0o700)
+    else:
+        from agentic import safeio
+        ctypes, wintypes = safeio.ctypes, safeio.wintypes
+        class SecurityAttributes(ctypes.Structure):
+            _fields_ = [('size', wintypes.DWORD), ('descriptor', ctypes.c_void_p),
+                        ('inherit', wintypes.BOOL)]
+        descriptor = ctypes.c_void_p()
+        if not safeio.advapi.ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                'D:P(A;OICI;FA;;;OW)', 1, ctypes.byref(descriptor), None):
+            raise ctypes.WinError(ctypes.get_last_error())
+        try:
+            attributes = SecurityAttributes(ctypes.sizeof(SecurityAttributes), descriptor, False)
+            create = safeio.kernel.CreateDirectoryW
+            create.argtypes = [wintypes.LPCWSTR, ctypes.c_void_p]
+            create.restype = wintypes.BOOL
+            if not create(str(home), ctypes.byref(attributes)):
+                raise ctypes.WinError(ctypes.get_last_error())
+        finally:
+            safeio.kernel.LocalFree(descriptor)
+    return home
+
+
 def prepare_child(root, target, evidence, shard, env, cancelled, interpreter):
     """Prepare a private source/extraction and, when installed, private runtime.
 
@@ -116,14 +151,21 @@ def prepare_child(root, target, evidence, shard, env, cancelled, interpreter):
     projection without Git remains an extraction. Evidence and state are never
     placed inside either test tree. Retain all roots for failure inspection.
     """
-    home = evidence / 'isolated' / f'shard-{shard}'
-    home.mkdir(parents=True, exist_ok=False)
-    for name in ('temp', 'state', 'evidence', 'scratch'):
-        (home / name).mkdir()
+    home = _private_parent()
+    for name in ('temp', 'state', 'evidence', 'scratch', 'profile', 'roaming',
+                 'local', 'config', 'cache', 'data', 'runtime'):
+        (home / name).mkdir(mode=0o700)
     environment = child_env(env, extra={
         'TEMP': str(home / 'temp'), 'TMP': str(home / 'temp'),
         'TMPDIR': str(home / 'temp'), 'AWF_STATE_HOME': str(home / 'state'),
         'AWF_EVIDENCE_DIR': str(home / 'evidence'),
+        'HOME': str(home / 'profile'), 'USERPROFILE': str(home / 'profile'),
+        'HOMEDRIVE': home.drive, 'HOMEPATH': str(home / 'profile')[len(home.drive):],
+        'APPDATA': str(home / 'roaming'), 'LOCALAPPDATA': str(home / 'local'),
+        'XDG_CONFIG_HOME': str(home / 'config'), 'XDG_CONFIG_DIRS': str(home / 'config'),
+        'XDG_CACHE_HOME': str(home / 'cache'), 'XDG_DATA_HOME': str(home / 'data'),
+        'XDG_DATA_DIRS': str(home / 'data'), 'XDG_STATE_HOME': str(home / 'state'),
+        'XDG_RUNTIME_DIR': str(home / 'runtime'),
         'PYTHONDONTWRITEBYTECODE': '1',
     })
     # Path-based Python controls must not redirect a source copy's imports.

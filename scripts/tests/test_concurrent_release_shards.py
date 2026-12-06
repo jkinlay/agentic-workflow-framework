@@ -17,6 +17,60 @@ import plan_installed_self_test as planner
 from agentic import VERSION
 from agentic.self_test_shards import COMPONENT_CHECKS, UPGRADE_MATRIX
 
+# Probe only paths supplied to a child and their ancestors below the host TEMP.
+# Enumerating the general host TEMP/disk is deliberately outside this contract:
+# processes under one OS account are not a hostile-process security boundary.
+SIBLING_PROBE = r'''
+import json, os, sys
+from pathlib import Path
+keys = ('TEMP', 'TMP', 'TMPDIR', 'AWF_STATE_HOME', 'AWF_EVIDENCE_DIR',
+        'HOME', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'XDG_CONFIG_HOME',
+        'XDG_CACHE_HOME', 'XDG_DATA_HOME', 'XDG_STATE_HOME', 'XDG_RUNTIME_DIR',
+        'XDG_CONFIG_DIRS', 'XDG_DATA_DIRS')
+roots = {Path(os.environ[k]).resolve() for k in keys if k in os.environ}
+roots.add(Path.cwd().resolve())
+shard, mode, boundary = sys.argv[1], sys.argv[2], Path(sys.argv[3]).resolve()
+if mode == 'plant':
+    owned = Path(os.environ['AWF_EVIDENCE_DIR']).resolve().parent
+    for root in roots:
+        if root.is_relative_to(owned):
+            (root / 'sentinel').write_text(shard)
+else:
+    candidates = set()
+    # Include every path-valued environment entry (also PATH lists), then walk
+    # up from each supplied path. Do not scan the general host TEMP or disk.
+    for value in os.environ.values():
+        for part in value.split(os.pathsep):
+            path = Path(part)
+            if path.is_absolute():
+                candidates.add(path.resolve())
+    candidates.update(roots)
+    searched, foreign, read, overwritten = set(), set(), set(), set()
+    for given in candidates:
+        for ancestor in (given, *given.parents):
+            if ancestor == boundary or not ancestor.is_relative_to(boundary):
+                break
+            if ancestor in searched or not ancestor.is_dir():
+                continue
+            searched.add(ancestor)
+            for sentinel in ancestor.rglob('sentinel'):
+                if sentinel.parent.resolve() in roots:
+                    continue
+                foreign.add(str(sentinel))
+                try:
+                    sentinel.read_text()
+                    read.add(str(sentinel))
+                except OSError:
+                    pass
+                try:
+                    sentinel.write_text('foreign overwrite by ' + shard)
+                    overwritten.add(str(sentinel))
+                except OSError:
+                    pass
+    assert not foreign and not read and not overwritten, json.dumps(
+        dict(located=sorted(foreign), read=sorted(read), overwritten=sorted(overwritten)))
+'''
+
 # This fixture emits deterministic, fully validated shard records. Each actual
 # subprocess checks that no preceding shard's sentinel leaked into its roots.
 CHILD = r'''
@@ -76,7 +130,15 @@ class ConcurrentReleaseTests(unittest.TestCase):
 
     def run_mode(self, jobs, **kwargs):
         path = self.work / ('aggregate-' + uuid.uuid4().hex + '.json')
-        result = release.run_self_test(self.source, path, timeout=60, jobs=jobs, **kwargs)
+        prepare = release.prepare_child
+        roots = {}
+        def observed(*args):
+            result = prepare(*args)
+            roots[args[3]] = result[0]
+            return result
+        with mock.patch.object(release, 'prepare_child', side_effect=observed):
+            result = release.run_self_test(self.source, path, timeout=60, jobs=jobs, **kwargs)
+        self.child_roots = [roots[index] for index in sorted(roots)]
         return result, path
 
     def test_same_fixture_aggregate_bytes_except_child_wall_seconds(self):
@@ -94,12 +156,77 @@ class ConcurrentReleaseTests(unittest.TestCase):
     def test_sentinels_do_not_cross_temp_state_evidence_or_source_roots(self):
         result, path = self.run_mode(2, env={**os.environ, 'AWF_POOL_PROBE':'1'})
         self.assertEqual('PASS', result['status'])
-        roots = sorted(path.with_name(path.name+'.shards').glob('isolated/shard-*'))
+        roots = self.child_roots
         self.assertEqual(9, len(roots))
         for index, root in enumerate(roots):
             for name in ('temp', 'state', 'evidence'):
                 self.assertEqual(str(index), (root / name / 'sentinel').read_text())
             self.assertTrue((root / 'source/.agentic/scripts/self_test.py').is_file())
+
+    def test_each_child_actively_probes_every_planted_sibling(self):
+        import threading
+        from release_shard_pool import prepare_child
+        from agentic.safeio import run_bounded
+        evidence = self.work / 'probe-evidence'
+        evidence.mkdir()
+        prepared = [prepare_child(self.source, self.source, evidence, index,
+                    os.environ, threading.Event(), sys.executable) for index in range(3)]
+        for mode in ('plant', 'probe'):
+            for index, (_, _, target, environment, interpreter) in enumerate(prepared):
+                done = run_bounded([str(interpreter), '-B', '-c', SIBLING_PROBE,
+                    str(index), mode, tempfile.gettempdir()], cwd=target,
+                    env=environment, timeout=30)
+                self.assertEqual(0, done.returncode, done.stderr.decode())
+        for index, (home, source, target, environment, _) in enumerate(prepared):
+            for key in ('TEMP', 'TMP', 'TMPDIR', 'AWF_STATE_HOME', 'AWF_EVIDENCE_DIR',
+                        'HOME', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA',
+                        'XDG_CONFIG_HOME', 'XDG_CACHE_HOME', 'XDG_DATA_HOME',
+                        'XDG_STATE_HOME', 'XDG_RUNTIME_DIR',
+                        'XDG_CONFIG_DIRS', 'XDG_DATA_DIRS'):
+                root = Path(environment[key]).resolve()
+                self.assertTrue(root.is_relative_to(home.resolve()), key)
+                self.assertEqual(str(index), (root / 'sentinel').read_text())
+            self.assertEqual(str(index), (target / 'sentinel').read_text())
+            for sibling, *_ in prepared:
+                if sibling != home:
+                    self.assertTrue(all(str(sibling) not in value for value in environment.values()))
+            if os.name == 'nt':
+                self.assertEqual(Path(environment['USERPROFILE']),
+                    Path(environment['HOMEDRIVE'] + environment['HOMEPATH']))
+
+    def test_private_parent_is_random_exclusive_and_owner_only_at_creation(self):
+        import stat
+        from release_shard_pool import _private_parent
+        first, second = _private_parent(), _private_parent()
+        self.assertNotEqual(first, second)
+        self.assertRegex(first.name, r'^[0-9a-f]{32}$')
+        self.assertRegex(second.name, r'^[0-9a-f]{32}$')
+        self.assertEqual(Path(tempfile.gettempdir()).resolve(), first.parent.resolve())
+        self.assertFalse(first.is_symlink())
+        with mock.patch('release_shard_pool.secrets.token_hex', return_value=first.name):
+            with self.assertRaises(OSError):
+                _private_parent()
+        if os.name != 'nt':
+            self.assertEqual(0o700, stat.S_IMODE(first.stat().st_mode))
+        else:
+            from agentic import safeio
+            ctypes, wintypes = safeio.ctypes, safeio.wintypes
+            needed = wintypes.DWORD()
+            safeio.advapi.GetFileSecurityW(str(first), 4, None, 0, ctypes.byref(needed))
+            self.assertGreater(needed.value, 0)
+            raw = ctypes.create_string_buffer(needed.value)
+            self.assertTrue(safeio.advapi.GetFileSecurityW(
+                str(first), 4, raw, needed.value, ctypes.byref(needed)))
+            convert = safeio.advapi.ConvertSecurityDescriptorToStringSecurityDescriptorW
+            convert.argtypes = [ctypes.c_void_p, wintypes.DWORD, wintypes.DWORD,
+                                ctypes.POINTER(wintypes.LPWSTR), ctypes.c_void_p]
+            convert.restype = wintypes.BOOL
+            rendered = wintypes.LPWSTR()
+            self.assertTrue(convert(raw, 1, 4, ctypes.byref(rendered), None))
+            try:
+                self.assertEqual('D:P(A;OICI;FA;;;OW)', rendered.value)
+            finally:
+                safeio.kernel.LocalFree(rendered)
 
     def test_invalid_report_fails_closed_and_cannot_reuse_evidence(self):
         path = self.work / 'failed.json'
@@ -126,7 +253,7 @@ class ConcurrentReleaseTests(unittest.TestCase):
                                      env={**os.environ, 'AWF_POOL_PROBE':'1'})
         self.assertEqual('PASS', result['status'])
         self.assertEqual('installed-suite', result['scope'])
-        for root in path.with_name(path.name+'.shards').glob('isolated/shard-*'):
+        for root in self.child_roots:
             observed = json.loads((root/'evidence/roots.json').read_bytes())
             self.assertEqual((root/'project').resolve(), Path(observed['cwd']).resolve())
             self.assertEqual((root/'project/.agentic/.venv').resolve(), Path(observed['prefix']).resolve())

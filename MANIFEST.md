@@ -924,13 +924,13 @@ The machine manifest excludes itself and this human-readable file to avoid recur
 | `scripts/release_modes.py` | `826010f26b85c40e4e63668b872263e829daf63357ac6a2538ad2628b2921c50` |
 | `scripts/release_review.py` | `e2b452f19c52a4f61671bd6b47342d3385f98e109e5663a1d4162f577d95e089` |
 | `scripts/release_self_test.py` | `140eef5230f639a9345b17ea1c10c10dbc90f2d6692cd17bdc09bfd30ff88874` |
-| `scripts/release_shard_pool.py` | `095563e203eabc5c279783e15108a513b5302fc055cd9a8187c03474a7a80ebc` |
+| `scripts/release_shard_pool.py` | `cb3b2ae7207716bbf9af4f9802073c07ccd14a77e2a34b96ed4d37f2d5f75fef` |
 | `scripts/run_installed_self_test_shard.py` | `afee6d98210a2858e6af8527c605489d0dafc1b3b8c81075ffa210246781467d` |
 | `scripts/run_publication_pre_controller.py` | `592af31aa46c110c24c5439e3e9d702756bad15544ff650aeb37a415801d9d81` |
 | `scripts/run_windows_unittests.py` | `d507dc0d2aa779715d5843b4d636d7496ffbfb9f71d095628332662f4de043da` |
 | `scripts/safe_materialize.py` | `a84f61708ae40b03d917320582e2e34c4b54f8b94e783504f0cf11850eddba4a` |
 | `scripts/self_test.py` | `b7f1385556fc00cc4ee2d0e78053825a94dd2cb0e193a42a62e5a06df5879496` |
-| `scripts/tests/path_mutation_allowlist.json` | `eddf03c51492aa09e8f5e847c655703f1196f6a06b9d4c6f117f51da8f27ab5c` |
+| `scripts/tests/path_mutation_allowlist.json` | `8fddcf84cf0af12f693e4ba4085e843ee53b35b716e9634c948ed5b683ebdba8` |
 | `scripts/tests/test_ac42_e2e.py` | `040f5937b831ed1a297443fba40e2b6d7a1dce16a1cc9204a9d1ff09b9548d84` |
 | `scripts/tests/test_adoptable_source.py` | `3dbf4c3bab4a051d1c9bf3eed64f260d3fbd4918913504cbf42575bb60834178` |
 | `scripts/tests/test_autocrlf_scope.py` | `d2f82a1fc0e913bc36f7074fda2d43517e6eb81a37cf1cf53b2b471c767bfee3` |
@@ -949,7 +949,7 @@ The machine manifest excludes itself and this human-readable file to avoid recur
 | `scripts/tests/test_ci_suite_coverage.py` | `23d90897946a0bb4a64ab351eeffda4fbc82ef8ece43fe59e2e105a6d77b76f6` |
 | `scripts/tests/test_ci_windows_final_candidate.py` | `bd0f50e1ca432f8ba910db61c680d4b7259dd17dddb1e151379b836fea47203f` |
 | `scripts/tests/test_cli_failure_paths.py` | `60fa00c32750cc958885bbfc26f4b53b3e18bda8fa61752b5498a4ee8c1d1da8` |
-| `scripts/tests/test_concurrent_release_shards.py` | `0d680a41da6283e2b4b5e0984cf08d20eec506a79195d164058dc254d67aa02e` |
+| `scripts/tests/test_concurrent_release_shards.py` | `250ea2f28651595efbca426215dbb9fba1579fdb87c73a94337c0f2a18bc51db` |
 | `scripts/tests/test_fresh_bootstrap.py` | `b771b24f25dd5a2212d33296240d751e3d569479842a99af50f96f00e8a696a2` |
 | `scripts/tests/test_generate_contracts_status_report.py` | `19460ce0be0e6c96ae98a31b4f21d529596cf442cbf18207ee2f843b930c2225` |
 | `scripts/tests/test_generate_contracts_ticket_plan.py` | `9832f4e378264281e8394ac948d137b924f7c811470425fd39ad712ae7a93269` |
