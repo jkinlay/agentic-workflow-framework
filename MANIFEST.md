@@ -612,7 +612,7 @@ The machine manifest excludes itself and this human-readable file to avoid recur
 | `.agentic/tests/test_gates_workflow_sha.py` | `48e5ba6930aa414f04fe2f7d18f65b5150fa13e9462593f88960a6bdc965b2b3` |
 | `.agentic/tests/test_git_isolation_safe_directory.py` | `0efa4e12dbc83d81c38fa6be075b28a2f75d4b39fd93d34ef875e3a0c1a16b58` |
 | `.agentic/tests/test_github_review_host_observed_inputs.py` | `80cee0bee25c50d6a11ba5c81ab62e62a9b16f8e32b5a6c7d2c8aa4d5ec6d4cb` |
-| `.agentic/tests/test_github_review_host_provenance.py` | `93547b8b24762384e39f53f984bca4befcac77bdbfc86ebd05d5fbb351a98d98` |
+| `.agentic/tests/test_github_review_host_provenance.py` | `da8e90a358397581cd7f1fe8bbac46b1d95ca19975a5e77de699bc3e514ed429` |
 | `.agentic/tests/test_github_status_command_limits.py` | `9937579fb7c0b94ddcc510c885c7bb5f29c7ebe298b46d0ae5d2c22f9e23a789` |
 | `.agentic/tests/test_gittree.py` | `0e0ad6e18da3cc1638f66df688c87f8be729f041ad51d6f59824be1990e3da95` |
 | `.agentic/tests/test_handoff.py` | `215757c1acc347ce0a458ee1b915591115255d8a1aec673abf712ef6084eac9f` |
