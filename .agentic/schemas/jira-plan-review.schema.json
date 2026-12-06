@@ -1,0 +1,325 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "format",
+    "plan_sha256",
+    "mechanical_sha256",
+    "round",
+    "previous_record_sha256",
+    "inputs",
+    "reviewer",
+    "marks",
+    "findings"
+  ],
+  "properties": {
+    "format": {
+      "const": "awf-jira-plan-review-1"
+    },
+    "plan_sha256": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "mechanical_sha256": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "round": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 3
+    },
+    "previous_record_sha256": {
+      "oneOf": [
+        {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "inputs": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "proposal",
+        "spec",
+        "config",
+        "plan",
+        "existing",
+        "mechanical"
+      ],
+      "properties": {
+        "proposal": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "\\S"
+        },
+        "spec": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "\\S"
+        },
+        "config": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "\\S"
+        },
+        "plan": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "\\S"
+        },
+        "existing": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "\\S"
+        },
+        "mechanical": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "\\S"
+        }
+      }
+    },
+    "reviewer": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "identity",
+        "family"
+      ],
+      "properties": {
+        "identity": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "\\S"
+        },
+        "family": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "\\S"
+        }
+      }
+    },
+    "marks": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "criterion_id",
+          "mark",
+          "reason"
+        ],
+        "properties": {
+          "criterion_id": {
+            "enum": [
+              "J-01",
+              "J-02",
+              "J-03",
+              "J-04",
+              "J-05",
+              "J-06",
+              "J-07",
+              "J-08",
+              "J-09",
+              "J-10",
+              "J-11",
+              "J-12"
+            ]
+          },
+          "mark": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 10
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "\\S"
+          }
+        }
+      },
+      "minItems": 12,
+      "maxItems": 12
+    },
+    "findings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "criterion_id",
+          "seed_id",
+          "severity",
+          "status",
+          "evidence",
+          "description",
+          "resolution"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^JF-[0-9]{3,}$"
+          },
+          "criterion_id": {
+            "enum": [
+              "BOUNDARY",
+              "J-01",
+              "J-02",
+              "J-03",
+              "J-04",
+              "J-05",
+              "J-06",
+              "J-07",
+              "J-08",
+              "J-09",
+              "J-10",
+              "J-11",
+              "J-12"
+            ]
+          },
+          "seed_id": {
+            "oneOf": [
+              {
+                "enum": [
+                  "BOUNDARY",
+                  "J-01",
+                  "J-05",
+                  "J-06",
+                  "J-09",
+                  "J-12"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "severity": {
+            "enum": [
+              "BLOCKER",
+              "MAJOR",
+              "MINOR",
+              "NOTE"
+            ]
+          },
+          "status": {
+            "enum": [
+              "OPEN",
+              "FIXED",
+              "OWNER_ACCEPTED"
+            ]
+          },
+          "evidence": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "\\S"
+          },
+          "description": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "\\S"
+          },
+          "resolution": {
+            "oneOf": [
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "actor",
+                  "reason",
+                  "evidence",
+                  "kind",
+                  "plan_sha256",
+                  "owner_decision"
+                ],
+                "properties": {
+                  "actor": {
+                    "type": "string",
+                    "minLength": 1,
+                    "pattern": "\\S",
+                    "not": {
+                      "anyOf": [
+                        {
+                          "pattern": "^[0-9a-fA-F]{64}$"
+                        },
+                        {
+                          "pattern": "^[sS][hH][aA]256:"
+                        }
+                      ]
+                    }
+                  },
+                  "reason": {
+                    "type": "string",
+                    "minLength": 1,
+                    "pattern": "\\S"
+                  },
+                  "evidence": {
+                    "type": "string",
+                    "minLength": 1,
+                    "pattern": "\\S"
+                  },
+                  "kind": {
+                    "enum": [
+                      "PLAN_CHANGE",
+                      "OWNER_DECISION"
+                    ]
+                  },
+                  "plan_sha256": {
+                    "type": "string",
+                    "minLength": 1,
+                    "pattern": "^[0-9a-f]{64}$"
+                  },
+                  "owner_decision": {
+                    "oneOf": [
+                      {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": [
+                          "path",
+                          "sha256"
+                        ],
+                        "properties": {
+                          "path": {
+                            "type": "string",
+                            "minLength": 1,
+                            "pattern": "\\S"
+                          },
+                          "sha256": {
+                            "type": "string",
+                            "minLength": 1,
+                            "pattern": "^[0-9a-f]{64}$"
+                          }
+                        }
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "minItems": 0,
+      "maxItems": 512
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:awf:1.2:jira-plan-review",
+  "title": "Agentic Workflow 1.2 \u2014 jira-plan-review"
+}

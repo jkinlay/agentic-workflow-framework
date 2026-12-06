@@ -1,0 +1,470 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "format",
+    "source_specification_sha256",
+    "planning_defaults",
+    "epics",
+    "tickets",
+    "milestones"
+  ],
+  "properties": {
+    "format": {
+      "const": "awf-jira-plan-proposal-1"
+    },
+    "source_specification_sha256": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "planning_defaults": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "team",
+        "sprint_length_working_days",
+        "capacity_working_days",
+        "lane_capacity",
+        "start_date",
+        "sprint_goal",
+        "labels",
+        "field_mapping"
+      ],
+      "properties": {
+        "team": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "\\S"
+        },
+        "sprint_length_working_days": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 260
+        },
+        "capacity_working_days": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 100000
+        },
+        "lane_capacity": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000
+        },
+        "start_date": {
+          "type": "string",
+          "minLength": 1,
+          "format": "date"
+        },
+        "sprint_goal": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "\\S"
+        },
+        "labels": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "\\S"
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "field_mapping": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "team",
+            "start_date",
+            "story_points"
+          ],
+          "properties": {
+            "team": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "\\S"
+            },
+            "start_date": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "\\S"
+            },
+            "story_points": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "\\S"
+            }
+          }
+        }
+      }
+    },
+    "epics": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "project",
+          "summary",
+          "component",
+          "relative_size",
+          "labels"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^[A-Z][A-Z0-9_]*-[1-9][0-9]*$"
+          },
+          "project": {
+            "type": "string",
+            "minLength": 1
+          },
+          "summary": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "\\S"
+          },
+          "component": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^COMP-[0-9]{3,}$"
+          },
+          "relative_size": {
+            "type": "integer",
+            "enum": [
+              1,
+              2,
+              3,
+              5,
+              8,
+              13,
+              21
+            ]
+          },
+          "labels": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "\\S"
+            },
+            "minItems": 1,
+            "uniqueItems": true
+          },
+          "existing_epic_key": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^[A-Z][A-Z0-9_]*-[1-9][0-9]*$"
+          }
+        }
+      },
+      "minItems": 1,
+      "maxItems": 128
+    },
+    "tickets": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "project",
+          "epic",
+          "summary",
+          "acceptance_criteria",
+          "named_test",
+          "estimate",
+          "story_points",
+          "milestone",
+          "priority",
+          "risk_tier",
+          "closure_standard",
+          "dependencies",
+          "files",
+          "components",
+          "labels"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^[A-Z][A-Z0-9_]*-[1-9][0-9]*$"
+          },
+          "project": {
+            "type": "string",
+            "minLength": 1
+          },
+          "epic": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^[A-Z][A-Z0-9_]*-[1-9][0-9]*$"
+          },
+          "summary": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "\\S"
+          },
+          "acceptance_criteria": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "text",
+                "requirements"
+              ],
+              "properties": {
+                "text": {
+                  "type": "string",
+                  "minLength": 1,
+                  "pattern": "\\S"
+                },
+                "requirements": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1,
+                    "pattern": "^REQ-[0-9]{3,}$"
+                  },
+                  "minItems": 1,
+                  "uniqueItems": true
+                }
+              }
+            },
+            "minItems": 1
+          },
+          "named_test": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^TEST-[0-9]{3,}$"
+          },
+          "estimate": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "working_days",
+              "assumptions"
+            ],
+            "properties": {
+              "working_days": {
+                "type": "number",
+                "exclusiveMinimum": 0,
+                "maximum": 260
+              },
+              "assumptions": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "pattern": "\\S"
+                },
+                "minItems": 1,
+                "uniqueItems": true
+              }
+            }
+          },
+          "story_points": {
+            "type": "integer",
+            "enum": [
+              1,
+              2,
+              3,
+              5,
+              8,
+              13,
+              21
+            ]
+          },
+          "milestone": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^[A-Z][A-Z0-9_]*-[1-9][0-9]*$"
+          },
+          "existing_issue_key": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^[A-Z][A-Z0-9_]*-[1-9][0-9]*$"
+          },
+          "priority": {
+            "enum": [
+              "Highest",
+              "High",
+              "Medium",
+              "Low",
+              "Lowest"
+            ]
+          },
+          "risk_tier": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 3
+          },
+          "closure_standard": {
+            "const": "FULL"
+          },
+          "dependencies": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "^[A-Z][A-Z0-9_]*-[1-9][0-9]*$"
+            },
+            "minItems": 0,
+            "uniqueItems": true
+          },
+          "files": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "minItems": 0,
+            "uniqueItems": true
+          },
+          "components": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "^COMP-[0-9]{3,}$"
+            },
+            "minItems": 0,
+            "uniqueItems": true
+          },
+          "labels": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "\\S"
+            },
+            "minItems": 1,
+            "uniqueItems": true
+          }
+        },
+        "anyOf": [
+          {
+            "properties": {
+              "files": {
+                "minItems": 1
+              }
+            }
+          },
+          {
+            "properties": {
+              "components": {
+                "minItems": 1
+              }
+            }
+          }
+        ]
+      },
+      "minItems": 1,
+      "maxItems": 512
+    },
+    "milestones": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "sprint_index",
+          "component",
+          "what_to_show",
+          "pass_checks",
+          "required_ticket_ids",
+          "demo_story_points",
+          "demo_priority"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^[A-Z][A-Z0-9_]*-[1-9][0-9]*$"
+          },
+          "sprint_index": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 260
+          },
+          "component": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^COMP-[0-9]{3,}$"
+          },
+          "what_to_show": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "\\S"
+          },
+          "pass_checks": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "\\S"
+            },
+            "minItems": 1,
+            "uniqueItems": true
+          },
+          "required_ticket_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "^[A-Z][A-Z0-9_]*-[1-9][0-9]*$"
+            },
+            "minItems": 1,
+            "uniqueItems": true
+          },
+          "demo_story_points": {
+            "type": "integer",
+            "enum": [
+              1,
+              2,
+              3,
+              5,
+              8,
+              13,
+              21
+            ]
+          },
+          "demo_priority": {
+            "enum": [
+              "Highest",
+              "High",
+              "Medium",
+              "Low",
+              "Lowest"
+            ]
+          },
+          "existing_release_id": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^[1-9][0-9]*$"
+          },
+          "existing_demo_issue_key": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^[A-Z][A-Z0-9_]*-[1-9][0-9]*$"
+          }
+        }
+      },
+      "minItems": 1,
+      "maxItems": 260
+    },
+    "existing_sprint_id": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 9007199254740991
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:awf:1.2:jira-plan-proposal",
+  "title": "Agentic Workflow 1.2 \u2014 jira-plan-proposal"
+}
