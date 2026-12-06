@@ -51,6 +51,10 @@ ORIGINAL_TEMP_ROOT = tempfile.tempdir
 
 
 def setUpModule():
+    if sys.platform == "darwin":
+        raise unittest.SkipTest(
+            "Native macOS heavy validation is declared unsupported "
+            "(AWF-256; run heavy validation on Windows or Linux).")
     if SOURCE_GIT_TUPLE is None:
         raise unittest.SkipTest(COMMITTED_GIT_REASON)
     tempfile.tempdir = os.path.realpath(tempfile.gettempdir())
