@@ -62,6 +62,66 @@ class CredentialBoundaryTests(unittest.TestCase):
                                 self.assertNotIn(token, process.render_diagnostic(value))
 
 
+    def test_all_renderers_cover_glued_github_and_slack_at_real_lengths(self):
+        formats = [("gh" + kind + "_", 36) for kind in "pousr"]
+        formats += [("github_" + "pat_", 22)]
+        formats += [("xox" + kind + "-", 20) for kind in "bpas"]
+        for prefix, minimum in formats:
+            for glued in ("a", "Z", "7"):
+                for length in (minimum, minimum + 1):
+                    token = prefix + "x" * length
+                    value = glued + token
+                    with self.subTest(prefix=prefix, glued=glued, length=length):
+                        self.assertTrue(process.contains_credentials(value))
+                        self.assertTrue(process.contains_machine_log_credentials(value))
+                        for render in (process.redact_retention_credentials,
+                                       process.render_diagnostic,
+                                       process.sanitize_validation_message,
+                                       str_validation_error):
+                            with self.subTest(renderer=render.__name__):
+                                self.assertNotIn(token, render(value))
+                        self.assertNotIn(token, process.sanitize_validation_message(
+                            value, preserve_context=True))
+                        self.assertNotIn(token, process.render_bounded_diagnostic(
+                            value, code="TOKEN_REFUSED"))
+
+    def test_short_glued_github_and_slack_stay_unchanged(self):
+        formats = [("gh" + kind + "_", 36) for kind in "pousr"]
+        formats += [("github_" + "pat_", 22)]
+        formats += [("xox" + kind + "-", 20) for kind in "bpas"]
+        for prefix, minimum in formats:
+            for glued in ("a", "Z", "7"):
+                for length in (1, minimum - 1):
+                    value = glued + prefix + "x" * length
+                    with self.subTest(prefix=prefix, glued=glued, length=length):
+                        self.assert_safe(value)
+                        self.assertEqual("TOKEN_REFUSED: " + value,
+                                         process.render_bounded_diagnostic(
+                                             value, code="TOKEN_REFUSED"))
+
+    def test_delimited_short_tokens_keep_detection_and_redaction(self):
+        prefixes = ["gh" + kind + "_" for kind in "pousr"]
+        prefixes += ["github_" + "pat_"]
+        prefixes += ["xox" + kind + "-" for kind in "bpas"]
+        for prefix in prefixes:
+            for boundary in ("", "_", "-", ".", "/", ":", " ", "\n", "(", "=", "!"):
+                token = prefix + "x"
+                value = ("prefix" + boundary if boundary else "") + token
+                with self.subTest(prefix=prefix, boundary=boundary):
+                    self.assertTrue(process.contains_credentials(value))
+                    self.assertTrue(process.contains_machine_log_credentials(value))
+                    for render in (process.redact_retention_credentials,
+                                   process.render_diagnostic,
+                                   process.sanitize_validation_message,
+                                   str_validation_error):
+                        with self.subTest(renderer=render.__name__):
+                            self.assertNotIn(token, render(value))
+                    self.assertNotIn(token, process.sanitize_validation_message(
+                        value, preserve_context=True))
+                    self.assertNotIn(token, process.render_bounded_diagnostic(
+                        value, code="TOKEN_REFUSED"))
+
+
 def str_validation_error(value):
     return str(ValidationError(value))
 

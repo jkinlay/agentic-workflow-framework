@@ -193,6 +193,17 @@ _QUOTED_CREDENTIAL_VALUE = (
     r'"(?:\\[^\r\n]|[^"\\\r\n])*"'
     r"|'(?:\\[^\r\n]|[^'\\\r\n])*'"
 )
+# Detection and every redactor share token boundaries and glued-token minima.
+# Delimited short forms retain their existing credential treatment.
+_GITHUB_TOKEN_PATTERN = (
+    r"(?:(?<![A-Za-z0-9])(?:gh[pousr]_|github_pat_)[A-Za-z0-9_-]+|"
+    r"gh[pousr]_[A-Za-z0-9_-]{36,}|github_pat_[A-Za-z0-9_-]{22,})"
+    r"(?![A-Za-z0-9_-])"
+)
+_SLACK_TOKEN_PATTERN = (
+    r"(?:(?<![A-Za-z0-9])xox[bpas]-[A-Za-z0-9-]+|"
+    r"xox[bpas]-[A-Za-z0-9-]{20,})(?![A-Za-z0-9-])"
+)
 _CREDENTIAL_PATTERNS = (
     re.compile(
         r'''(?i)(\bauthorization\s*:\s*(?:bearer|token|basic)\s+)'''
@@ -205,9 +216,11 @@ _CREDENTIAL_PATTERNS = (
         r"(?i)((?<![a-z0-9_])--" + _SENSITIVE_NAME + r'''(?:=|\s+))'''
         r'''(?:''' + _QUOTED_CREDENTIAL_VALUE + r'''|[^\s,;&"']+)'''),
     re.compile(r"(?i)(https?://)[^/@\s]+@"),
+    re.compile(_GITHUB_TOKEN_PATTERN, re.IGNORECASE),
+    re.compile(_SLACK_TOKEN_PATTERN),
     # Underscores and non-word separators delimit sk- tokens; letters and
     # digits (including Unicode word characters) cannot precede that format.
-    re.compile(r"(?i)(?:github_pat_|gh[pousr]_|(?<![^\W_])sk-)[A-Za-z0-9_-]+"),
+    re.compile(r"(?i)(?<![^\W_])sk-[A-Za-z0-9_-]+"),
 )
 _LOCAL_PATH_PATTERNS = (
     re.compile(
@@ -239,14 +252,9 @@ _RETENTION_CREDENTIAL_PATTERNS = _CREDENTIAL_PATTERNS + (
 _MACHINE_LOG_CREDENTIAL_PATTERNS = (
     # Boundary-delimited tokens retain the original short-token refusal.
     # Minimum lengths only disambiguate formats glued to preceding letters.
-    re.compile(
-        r"(?:(?<![A-Za-z0-9])(?:gh[pousr]_|github_pat_)[A-Za-z0-9_-]+|"
-        r"gh[pousr]_[A-Za-z0-9_-]{36,}|github_pat_[A-Za-z0-9_-]{22,})"
-        r"(?![A-Za-z0-9_-])"),
+    re.compile(_GITHUB_TOKEN_PATTERN),
     re.compile(r"(?<![^\W_])sk-[A-Za-z0-9_-]{20,}(?![A-Za-z0-9_-])"),
-    re.compile(
-        r"(?:(?<![A-Za-z0-9])xox[bpas]-[A-Za-z0-9-]+|"
-        r"xox[bpas]-[A-Za-z0-9-]{20,})(?![A-Za-z0-9-])"),
+    re.compile(_SLACK_TOKEN_PATTERN),
     re.compile(
         r"(?i)\bauthorization\s*:\s*(?:bearer|token|basic)\s+"
         r"[a-z0-9._~+/=-]{16,}(?![a-z0-9._~+/=-])"),

@@ -121,7 +121,7 @@ The machine manifest excludes itself and this human-readable file to avoid recur
 | `.agentic/lib/agentic/budget_enrollment.py` | `2812e66849da2a18f694df06bb3d463eff1748bfa265d2a82b2dc0075781b532` |
 | `.agentic/lib/agentic/budgeting.py` | `51e763d37b459b353fbc4c3f1287dbb08a1156e31e26f673249ddc920a97ab39` |
 | `.agentic/lib/agentic/canonical.py` | `ecd7f59890a9849a3d71aacdea03d30bbf6befeed4b97d76bbb399dec91305b7` |
-| `.agentic/lib/agentic/child_process.py` | `753a7430c2b2aee8f8ba85817d7b50a7a8127bec60767419071531d422054a5b` |
+| `.agentic/lib/agentic/child_process.py` | `25f7e8dfbee2c4310a9628a55e16fabfff9cf21ef46aba6e37e82812d9b4e1cf` |
 | `.agentic/lib/agentic/cli.py` | `2536d88096d5969fd46cd7a9b416dcab5a5c53ab31b373eb48de677305120032` |
 | `.agentic/lib/agentic/closeout.py` | `a79180fec2fc5367c88d47c7db3cee9cbcb6aa32d7cdd8455ec63ab3467b6716` |
 | `.agentic/lib/agentic/codex_skill.py` | `e48178498d561215482d0c11b5da26d1b7d39912dd40eae96478d4e34a6d3ec9` |
@@ -572,7 +572,7 @@ The machine manifest excludes itself and this human-readable file to avoid recur
 | `.agentic/tests/test_awf316_usage_reports.py` | `d9e2620bbc23092472202146861b4a6d70498badb3b1c20415e65c7667e8715d` |
 | `.agentic/tests/test_awf316_w8.py` | `c8b84b8af73e2f71e7351da459cf1c913fd0873310d87742158d3dbb92eb08fb` |
 | `.agentic/tests/test_awf316_w9.py` | `f8e5544bd9d45abd7f770a99214b6fe36608740a10cf4d43ee9410cce218e26f` |
-| `.agentic/tests/test_awf321_credential_boundaries.py` | `a54abfe0a9e93d2adb604f188ae4ae0b6ea29860275449842fb9922b1253d212` |
+| `.agentic/tests/test_awf321_credential_boundaries.py` | `49eab2b445753a366aa87d6afe580cfdeb37b172896d7342bb8f90e95e5770a4` |
 | `.agentic/tests/test_awf321_loader_diagnostics.py` | `aa9f7c5669ab5b5f0e9aae244aab160fb8bc214a6c98028581154007b8784501` |
 | `.agentic/tests/test_awf34_configured_allowance_closure.py` | `0c7e09f71c688cc7cfb39fad09eeaa71e31254734fa358a7bee6348ab67174b5` |
 | `.agentic/tests/test_awf36_automation_fixtures.py` | `b458c1df63a738f95d9ef26d2de1d3f815894784ea795bc737bd3acf8c63d0aa` |
