@@ -193,6 +193,17 @@ _QUOTED_CREDENTIAL_VALUE = (
     r'"(?:\\[^\r\n]|[^"\\\r\n])*"'
     r"|'(?:\\[^\r\n]|[^'\\\r\n])*'"
 )
+# Detection and every redactor share token boundaries and glued-token minima.
+# Delimited short forms retain their existing credential treatment.
+_GITHUB_TOKEN_PATTERN = (
+    r"(?:(?<![A-Za-z0-9])(?:gh[pousr]_|github_pat_)[A-Za-z0-9_-]+|"
+    r"gh[pousr]_[A-Za-z0-9_-]{36,}|github_pat_[A-Za-z0-9_-]{22,})"
+    r"(?![A-Za-z0-9_-])"
+)
+_SLACK_TOKEN_PATTERN = (
+    r"(?:(?<![A-Za-z0-9])xox[bpas]-[A-Za-z0-9-]+|"
+    r"xox[bpas]-[A-Za-z0-9-]{20,})(?![A-Za-z0-9-])"
+)
 _CREDENTIAL_PATTERNS = (
     re.compile(
         r'''(?i)(\bauthorization\s*:\s*(?:bearer|token|basic)\s+)'''
@@ -205,7 +216,11 @@ _CREDENTIAL_PATTERNS = (
         r"(?i)((?<![a-z0-9_])--" + _SENSITIVE_NAME + r'''(?:=|\s+))'''
         r'''(?:''' + _QUOTED_CREDENTIAL_VALUE + r'''|[^\s,;&"']+)'''),
     re.compile(r"(?i)(https?://)[^/@\s]+@"),
-    re.compile(r"(?i)\b(?:github_pat_|gh[pousr]_|sk-)[A-Za-z0-9_-]+"),
+    re.compile(_GITHUB_TOKEN_PATTERN, re.IGNORECASE),
+    re.compile(_SLACK_TOKEN_PATTERN),
+    # Underscores and non-word separators delimit sk- tokens; letters and
+    # digits (including Unicode word characters) cannot precede that format.
+    re.compile(r"(?i)(?<![^\W_])sk-[A-Za-z0-9_-]+"),
 )
 _LOCAL_PATH_PATTERNS = (
     re.compile(
@@ -235,16 +250,90 @@ _RETENTION_CREDENTIAL_PATTERNS = _CREDENTIAL_PATTERNS + (
 
 
 _MACHINE_LOG_CREDENTIAL_PATTERNS = (
-    re.compile(
-        r"(?<![A-Za-z0-9_])(?:gh[pousr]_|github_pat_)[A-Za-z0-9_-]+"
-        r"(?![A-Za-z0-9_-])"),
-    re.compile(r"(?<![A-Za-z0-9_])sk-[A-Za-z0-9_-]{20,}(?![A-Za-z0-9_-])"),
-    re.compile(r"(?<![A-Za-z0-9_])xox[bpas]-[A-Za-z0-9-]+(?![A-Za-z0-9-])"),
+    # Boundary-delimited tokens retain the original short-token refusal.
+    # Minimum lengths only disambiguate formats glued to preceding letters.
+    re.compile(_GITHUB_TOKEN_PATTERN),
+    re.compile(r"(?<![^\W_])sk-[A-Za-z0-9_-]{20,}(?![A-Za-z0-9_-])"),
+    re.compile(_SLACK_TOKEN_PATTERN),
     re.compile(
         r"(?i)\bauthorization\s*:\s*(?:bearer|token|basic)\s+"
         r"[a-z0-9._~+/=-]{16,}(?![a-z0-9._~+/=-])"),
     re.compile(r'''(?i:\bhttps?)://[^\s/:@"',{}?#]+:[^\s/@"',{}?#]+@'''),
 )
+
+
+_VALIDATION_CREDENTIAL_PATTERNS = _CREDENTIAL_PATTERNS + (
+    _RETENTION_CREDENTIAL_PATTERNS[len(_CREDENTIAL_PATTERNS)],
+) + _MACHINE_LOG_CREDENTIAL_PATTERNS
+
+_VALIDATION_REDACTION_PLACEHOLDERS = re.compile(
+    r"<redacted-credential> sha256:[0-9a-fA-F]{12}|<redacted-credential>|"
+    r"<redacted-path>|<redacted>|\[REDACTED\]|\*\*\*")
+
+
+def _validation_credential_spans(text, patterns):
+    # Whitespace cannot itself supply a credential value. Preserve offsets so
+    # hashes and span replacements still refer to the original diagnostic.
+    masked = _VALIDATION_REDACTION_PLACEHOLDERS.sub(
+        lambda match: " " * len(match.group()), text)
+
+    def has_value(pattern, match):
+        if match is None:
+            return False
+        if _VALIDATION_REDACTION_PLACEHOLDERS.search(text, match.start(), match.end()) is None:
+            return True
+        if not pattern.groups:
+            return True
+        value = masked[match.end(1):match.end()].strip()
+        if pattern is _RETENTION_CREDENTIAL_PATTERNS[len(_CREDENTIAL_PATTERNS)]:
+            if not value:
+                return False
+            if value.lower() in ("bearer", "basic", "token"):
+                original_value = text[match.start():match.end()].split(":", 1)[1].lstrip()
+                # A scheme can precede a placeholder-only value. After or
+                # attached to a placeholder it is additional, unredacted text.
+                return re.match(r"(?i)(?:bearer|basic|token)\s+", original_value) is None
+            return True
+        if not value:
+            return False
+        if len(value) >= 2 and value[0] in "\"'" and value[-1] == value[0]:
+            original_value = text[match.end(1):match.end()].strip()
+            # Remove only the grammar's outer quotes. Nested quotes and empty
+            # quotes following a placeholder remain real matching value text.
+            if (not value[1:-1].strip()
+                    and _VALIDATION_REDACTION_PLACEHOLDERS.search(original_value[1:-1])):
+                return False
+        return True
+
+    for pattern in patterns:
+        offset = 0
+        while (match := pattern.search(masked, offset)) is not None:
+            # Masking a placeholder-only value must not turn the next line's
+            # prose into its value. Unmasked multiline credentials still match.
+            newline = re.search(r"[\r\n]", masked[match.start():match.end()])
+            if newline is not None:
+                end = match.start() + newline.start()
+                if (_VALIDATION_REDACTION_PLACEHOLDERS.search(text, match.start(), end)
+                        and not has_value(pattern, pattern.match(masked, match.start(), end))):
+                    offset = end + 1
+                    continue
+            if has_value(pattern, match):
+                # Masking must not leave an unquoted value's suffix visible
+                # when a placeholder splits its original matching span.
+                original = pattern.match(text, match.start())
+                end = max(match.end(), original.end() if original else match.end())
+                yield match.start(), end
+            offset = max(match.end(), match.start() + 1)
+
+    # URI userinfo cannot contain whitespace, so masking can split a real
+    # credential that the original grammar matched. Keep that original span
+    # only when real user/password text remains after removing placeholders.
+    for match in _CREDENTIAL_PATTERNS[3].finditer(text):
+        userinfo = text[match.end(1):match.end() - 1]
+        if (_VALIDATION_REDACTION_PLACEHOLDERS.search(userinfo)
+                and any(_VALIDATION_REDACTION_PLACEHOLDERS.sub("", part).strip()
+                        for part in userinfo.split(":", 1))):
+            yield match.start(), match.end()
 
 
 def contains_machine_log_credentials(value, *, credentials=()):
@@ -271,6 +360,38 @@ def contains_credentials(value, *, credentials=()):
     return (any(isinstance(credential, (str, bytes)) and credential
                 and _diagnostic_text(credential) in text for credential in credentials)
             or any(pattern.search(text) for pattern in _RETENTION_CREDENTIAL_PATTERNS))
+
+
+def sanitize_validation_message(value, *, preserve_context=False):
+    """Keep safe diagnostics byte-identical; retain only a hash of secret text.
+
+    Check specific credential grammars before escaping or truncation can disguise
+    a match; bare token/bearer prose is safe. Never retain rejected secret text.
+    Diagnostic actions use the full retention grammar with span redaction to
+    preserve surrounding prose, including ordinary bare token/bearer messages.
+    """
+    text = _diagnostic_text(value)
+    if preserve_context:
+        # Merge all masked-text detector spans before changing original bytes.
+        spans = sorted(_validation_credential_spans(
+            text, _RETENTION_CREDENTIAL_PATTERNS + _MACHINE_LOG_CREDENTIAL_PATTERNS))
+        merged = []
+        for start, end in spans:
+            if merged and start <= merged[-1][1]:
+                merged[-1] = (merged[-1][0], max(end, merged[-1][1]))
+            else:
+                merged.append((start, end))
+        parts, offset = [], 0
+        for start, end in merged:
+            parts.append(text[offset:start])
+            digest = hashlib.sha256(text[start:end].encode("utf-8", errors="surrogatepass")).hexdigest()[:12]
+            parts.append("<redacted-credential> sha256:" + digest)
+            offset = end
+        return "".join(parts) + text[offset:]
+    if next(_validation_credential_spans(text, _VALIDATION_CREDENTIAL_PATTERNS), None) is not None:
+        digest = hashlib.sha256(text.encode("utf-8", errors="surrogatepass")).hexdigest()[:12]
+        return "<redacted-credential> sha256:" + digest
+    return text
 
 
 def redact_retention_credentials(value, *, credentials=()):
@@ -334,7 +455,8 @@ def render_bounded_diagnostic(value, *, code, credentials=(), paths=()):
     if not isinstance(code, str) or re.fullmatch(r"[A-Z][A-Z0-9_]{0,63}", code) is None:
         raise ValueError("DIAGNOSTIC_CODE: expected 1-64 uppercase ASCII code characters")
     frame = code + ": "
-    detail = render_diagnostic(value, credentials=credentials, paths=paths)
+    detail = render_diagnostic(sanitize_validation_message(value, preserve_context=True),
+                               credentials=credentials, paths=paths)
     detail = re.sub(r"[\ud800-\udfff]", "\ufffd", detail)
     maximum = 4096
     if len(frame) + len(detail.encode("utf-8")) <= maximum:
