@@ -36,7 +36,7 @@ The machine manifest excludes itself and this human-readable file to avoid recur
 | `.agentic/defaults/routing.yaml` | `df98a354f1617c94f4c2d211b84f1b8c432e6058f2cdc9010d9a942dcb0f08f4` |
 | `.agentic/defaults/specification-review-policy.json` | `a497418449f37f0e16fbfdcf2e9683fa6e0b6651c8d8c4005137ef9c9d44923b` |
 | `.agentic/docs/20-NEW-PROJECT-SETUP.md` | `de2c608fecc36320e31f8210a73f301619b1bbc7a6b35f2d0879d1da49d59869` |
-| `.agentic/docs/22-AUTOMATED-REVIEW-LOOP.md` | `6a73c87729ff8489c8f9fe6c125e5ba31fcc31566ef78c205d3566c726c61d76` |
+| `.agentic/docs/22-AUTOMATED-REVIEW-LOOP.md` | `5f98cb24e4cab52531fbdcc24d1eef855fb76526716719c16d18ec2acab61359` |
 | `.agentic/docs/23-TICKET-LIFECYCLE.md` | `4b55b7a6da6164e2480bcd81f7f03639caac2bcaefc3477ba89888020701b3ef` |
 | `.agentic/docs/24-STREAM-STARTUP.md` | `2b6555b25742a0036502f5c6812197153e08d19e7dfef46a31746983b3b1db43` |
 | `.agentic/docs/27-MODEL-ROUTING.md` | `3f74c8123df6c12a0f593980d640bc5f7d7457f295e1c8cb4a7e29ac8db05d13` |
@@ -57,12 +57,12 @@ The machine manifest excludes itself and this human-readable file to avoid recur
 | `.agentic/docs/38-PROVIDER-IDENTITY-AND-CREDENTIALS.md` | `bf7523dbd9c50cf007f9bdc55ee00d49b8a807223bf6c13dcab167c5285ae21f` |
 | `.agentic/docs/38-RELEASE-196-QUALIFICATION.md` | `421a32f014fd8cc0671ccdc3bec32e3d77984719f10905b8ae0cbcdde32d76bc` |
 | `.agentic/docs/38-RELEASE-197-QUALIFICATION.md` | `70f0f516b1557d7bb7db2a4d25e4dda2ffaa67d81690d511e94217648c532625` |
-| `.agentic/docs/39-AWF-32-WINDOWS-SMOKE.md` | `ff6df195e544f8fdaaeb867186d03bedd8b77df404a24d16030a9f5ea32822d2` |
+| `.agentic/docs/39-AWF-32-WINDOWS-SMOKE.md` | `d88c11108bcbe987a3eb66788983d3e1d5e8c2db6e8fbc93c55a0d72c0fac240` |
 | `.agentic/docs/39-BUDGETING.md` | `ba7155a9fdf413d13feaaa63d6f9b5ed1d37ff6a162512ff6ac35c051e6d447b` |
 | `.agentic/docs/40-EXTERNAL-RESOURCES.md` | `7b648bc302fa826832162af193a14a6dfd793f8624b5c7cb1990581cb40f866e` |
 | `.agentic/docs/41-WRITER-CRITIC-PROVENANCE.md` | `72d100f6307f672d6fff60758d24775cbd17bbf2f1a9cf4b4f5113db544aebc9` |
 | `.agentic/docs/42-PR-INTEGRATION-QUEUE.md` | `6645b3bc1b5568bcd2539562292f86ef40975e635fae6eb1971c0fded53933e7` |
-| `.agentic/docs/43-MERGE-TRAIN.md` | `f5f5372b9cea52efcb3b12368ddd1d4dd53326345cdd0e624e9ffc6f51fa509d` |
+| `.agentic/docs/43-MERGE-TRAIN.md` | `611c4bf901b02da38b66c4ba92c64932e214c93786ad46776c3f84b0b3d56432` |
 | `.agentic/docs/44-AWF91-DISPATCH-STATE-TEST-PLAN.md` | `9aa3f29e2472ccac2b6cb63441f9a5a37b064ed9680a67b2fb4cfa6eeadb5cc5` |
 | `.agentic/docs/45-AWF117-PROVENANCE-GATE-TEST-PLAN.md` | `418677c77be2703e5dd6a8b133bfc80cbcc2f376708512972dd18c07938e3ba6` |
 | `.agentic/docs/46-AWF55-STATUS-REPORT-TEST-PLAN.md` | `2a4279e3f993012f5b839e825e8f26ccc8b3954e4cd675301ecf8a9590d66511` |

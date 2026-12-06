@@ -90,7 +90,7 @@ observation are runtime prerequisites, never inferred from unmerged source.
 
 ## Owner decisions
 
-Jonathan via DevHead decided:
+The owner via DevHead decided:
 
 1. "Q1=A: a fresh provider-observed exact-head owner review admits a source
    only."
