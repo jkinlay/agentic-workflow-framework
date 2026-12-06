@@ -666,7 +666,7 @@
     ".agentic/tests/test_reference_controller_adapter.py": "e117758b9360596777411c1a0a8ebaa12ea600ac359fa535ce3bb98aaef71457",
     ".agentic/tests/test_reference_controller_adapter_install.py": "ba947c57fdefea14355ef485e6e99dc0f7829e338d4504825963ce561a5d5249",
     ".agentic/tests/test_release_trust.py": "5ee524663da11f15a04ed83c19ffcc7a951f5d89715784610799ce4709c0eed4",
-    ".agentic/tests/test_reporting_adapters.py": "373067ed2b61b1f2d68928f1d9d169adcfa62d6c3f8e21cde91d10dcd987b531",
+    ".agentic/tests/test_reporting_adapters.py": "b92d4b8c6c30d50e682cfad748758e076b60f9f7a34e7e9609e71c842ae47e10",
     ".agentic/tests/test_reporting_boundary.py": "e789557da65104fef979ff8cfa2114c68c54da4754c5166b23bcdbeca27f4bd5",
     ".agentic/tests/test_reporting_chain_index.py": "5180c8df26417e21f3590dac845bcd43fdeba610a08e8066aed4806947087e18",
     ".agentic/tests/test_reporting_delivery.py": "cf7693457680c06d18b66a88f376a52dc6c5da4c8ea9c1d8a99922c59c706c94",
