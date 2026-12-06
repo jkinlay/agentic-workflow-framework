@@ -264,6 +264,10 @@ def transition(state, event, facts=None, resume_state=None, *, budgeting=None, r
     if event == "CAP_EXTEND_ONE_CYCLE" and facts.get("risk_tier") != 2:
         raise ValidationError("CAP_EXTEND_ONE_CYCLE is a Tier 2-only transition; Tier 3 is hard-capped at three rounds")
     if state == "FINAL_REVIEW" and event == "FINAL_GATE_PASSED":
+        from .references import snapshot
+        # Facts can contain trusted host callbacks on other transition routes.
+        # Freeze this route's guards and detach its cited JSON record together.
+        facts = {**facts, "final_gate": snapshot(facts.get("final_gate"))}
         from .review_completion import validate_ready_gate_completion
         validate_ready_gate_completion(facts.get("final_gate"), reference_reader=reference_reader)
     if event == "REVERT_OBSERVED" and state in AFTER_MERGE:

@@ -8,12 +8,66 @@ from __future__ import annotations
 
 from copy import deepcopy
 from functools import lru_cache
+import json
 from pathlib import Path
 from typing import Protocol
 
 from . import ValidationError
 from .canonical import canonical, loads, sha256
 from .contracts import Contracts
+
+
+def snapshot(record):
+    """Detach ordinary JSON from callers through immutable canonical bytes.
+
+    Consumers retain this private copy across verification and subsequent use;
+    neither caller aliases nor the separately detached reader request can edit it.
+    """
+    try:
+        # canonical() already validates the JSON values. This is an internal
+        # round trip, not document ingestion: loads() would impose its file-size
+        # limit again after callers have augmented an accepted input record.
+        return json.loads(canonical(record))
+    except (ValueError, TypeError, RecursionError):
+        pass
+    raise ValidationError("Reference consumer requires canonical JSON") from None
+
+
+def validate_metadata(record):
+    """Refuse the existing host credential grammars in decoded metadata."""
+    from .child_process import (contains_credentials, contains_machine_log_credentials,
+                                sanitize_validation_message)
+    def check(value):
+        if isinstance(value, str):
+            if contains_credentials(value) or contains_machine_log_credentials(value):
+                raise ValidationError("Reference metadata contains refused credentials: " +
+                                      sanitize_validation_message(value))
+        elif isinstance(value, dict):
+            for key, child in value.items():
+                check(key)
+                check(child)
+        elif isinstance(value, list):
+            for child in value:
+                check(child)
+    check(record)
+
+
+def precheck_nested_metadata(record):
+    """Check references at every depth before an enclosing schema can echo them.
+
+    Containers need not be schema-valid to reach this refusal boundary. The
+    canonical value check bounds nesting before this walker is called.
+    """
+    if isinstance(record, dict):
+        if "system" in record and ("identity" in record or "revision" in record):
+            validate_metadata(record)
+        for key, child in record.items():
+            if key == "references":
+                validate_metadata(child)
+            precheck_nested_metadata(child)
+    elif isinstance(record, list):
+        for child in record:
+            precheck_nested_metadata(child)
 
 
 class Reader(Protocol):
@@ -31,7 +85,10 @@ def _shape(name, record):
     try:
         _contracts().validate(name, record)
     except (ValidationError, ValueError, TypeError, RecursionError):
-        raise ValidationError("Invalid " + name + "; required binding or safe form refused") from None
+        pass
+    else:
+        return
+    raise ValidationError("Invalid " + name + "; required binding or safe form refused") from None
 
 
 def validate(record):
@@ -91,7 +148,14 @@ def state_digest(content):
     """SHA-256 of AWF-C14N-1 JSON parsed from protected state record bytes."""
     if not isinstance(content, bytes):
         raise ValidationError("State content must be JSON bytes")
-    return sha256(canonical(loads(content.decode("utf-8"))))
+    text = None
+    try:
+        text = content.decode("utf-8")
+    except UnicodeError:
+        pass
+    if text is None:
+        raise ValidationError("Invalid UTF-8 state record") from None
+    return sha256(canonical(loads(text)))
 
 
 def content_digest(record, content):
@@ -113,7 +177,7 @@ def _result(reason=None):
 
 def verify(record, reader: Reader):
     """Re-read a pinned revision through the port; fail closed without copying."""
-    record = deepcopy(validate(record))
+    record = validate(snapshot(record))
     if record["provisional"] and "adopted_key" not in record:
         return _result("PROVISIONAL_UNADOPTED")
     try:
@@ -140,7 +204,7 @@ def verify(record, reader: Reader):
 
 def require_verified(records, reader: Reader):
     """Block the dependent step if any reference fails; empty input also refuses."""
-    records = list(records)
+    records = [snapshot(record) for record in records]
     if not records:
         raise ValidationError("Dependent step requires verified references")
     results = [verify(record, reader) for record in records]
@@ -187,6 +251,7 @@ def validate_record_references(name, record):
 
 def require_record_references(name, record, reader: Reader):
     """Re-read optional citations before use; absent citations keep the legacy path."""
+    record = snapshot(record)
     if isinstance(record, dict) and "references" in record:
         validate_record_references(name, record)
         require_verified(record["references"], reader)
@@ -195,6 +260,9 @@ def require_record_references(name, record, reader: Reader):
 
 def citation_lines(record):
     """Render already verified identities/revisions, never source content."""
+    record = snapshot(record)
+    for item in record.get("references", []):
+        validate(item)
     return ["Reference: " + item["system"] + " " + canonical(item["identity"]).decode("utf-8")
             + " revision=" + canonical(item["revision"]).decode("utf-8")
             + " sha256=" + item["digest_sha256"] for item in record.get("references", [])]
