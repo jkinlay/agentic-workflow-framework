@@ -127,7 +127,7 @@ The machine manifest excludes itself and this human-readable file to avoid recur
 | `.agentic/lib/agentic/codex_skill.py` | `e48178498d561215482d0c11b5da26d1b7d39912dd40eae96478d4e34a6d3ec9` |
 | `.agentic/lib/agentic/configuration.py` | `d7fcad045d74dd50deb62495c7c4dd7a0ceedbf6779982ee241140b06aa3472f` |
 | `.agentic/lib/agentic/continuation.py` | `4a723d42d4a83d9d9c2784b6196dad0c79c68ddf638893daed6da543d0c8e3db` |
-| `.agentic/lib/agentic/continuous_controller.py` | `1ba022f2486c0a8540b82061741e028b07a2a54f64a20e9508d147bad56ba9e2` |
+| `.agentic/lib/agentic/continuous_controller.py` | `057f8b965fff64490959f5cba5242c232cc83e6b2d3ef8eef2d4d36fe0ca0fe5` |
 | `.agentic/lib/agentic/contracts.py` | `9ba00d3ebc7694c4e94251a54a4224623b0789a8a1d676dc7f54036de24a972a` |
 | `.agentic/lib/agentic/controller_state.py` | `71cf3884ba8a309b049d37c203c5ce3c84b8d14d4ba6078b8b898c0f03eb4b50` |
 | `.agentic/lib/agentic/digest.py` | `8a3ed13e43ad09230b27a45de08afa65655cb7f87a5044123564345fe8ed28d4` |
@@ -473,6 +473,7 @@ The machine manifest excludes itself and this human-readable file to avoid recur
 | `.agentic/tests/test_awf134_recovery_lifecycle.py` | `31aa6618b393e44fba1ac08871e24f8e8a9ba0475d6e885a9662e662b5925985` |
 | `.agentic/tests/test_awf140_marker_validation.py` | `0bf5131678c191b2fc2313db23105656aac8f73e86bb57d8ee034d1f238aea61` |
 | `.agentic/tests/test_awf154_large_file_allowances.py` | `048efba4b4dd7c3509084be2c1066270257c9a7d95104ed2512d40e200097657` |
+| `.agentic/tests/test_awf164_ownership_lock_race.py` | `d8bf6a79d9b9efa82bc05a56da0709aa2fdecf50c27e9a48b6b80a52450379a0` |
 | `.agentic/tests/test_awf238_cleanup_stopgap.py` | `411dfd6ee44f8347c098d3ae916542479ed03eb7aa6fb2d3484395537b9dd1dc` |
 | `.agentic/tests/test_awf238_legacy_receipt.py` | `af3ff8d97463cad05f084d5d650abe17adbe22a8ed967c09d885bc33821c2f5c` |
 | `.agentic/tests/test_awf238_migration_identity.py` | `5afdd9ea0c49298ba729a20d7a836c8901f6c791e573cfc4aa455856d63b4de2` |

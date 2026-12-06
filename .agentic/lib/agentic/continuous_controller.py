@@ -2261,8 +2261,7 @@ def _jira_lock_ownership(store, suffix):
 	descriptor = os.open(path, os.O_RDWR | os.O_CREAT | getattr(os, 'O_NOFOLLOW', 0), 0o600)
 	locked = False
 	try:
-		if os.fstat(descriptor).st_size == 0:
-			os.write(descriptor, b'\0')
+		# Windows byte locks can cover EOF; initialization must not race ownership.
 		os.lseek(descriptor, 0, os.SEEK_SET)
 		try:
 			if os.name == 'nt':
