@@ -51,14 +51,14 @@ class ReceivedRootTests(unittest.TestCase):
         self.assertEqual(runtime.absolute(), gate.call_args.kwargs['repository'])
         self.assertNotIn('canonical_repository', gate.call_args.kwargs)
 
-    def test_doctor_derives_both_spellings_from_received_root(self):
+    def test_doctor_derives_main_spelling_from_received_root(self):
         selected = self.selected_root()
         report = runtime_commands.command_catalog(selected)
-        self.assertEqual(str(selected), report['root'])
+        self.assertEqual(str(selected.resolve()), report['root'])
         self.assertEqual(str(selected.resolve()), report['canonical_root'])
         for command in report['commands']:
-            self.assertIn('--root ' + runtime_commands.powershell_quote(selected), command['command'])
-        self.assertIn('--root ' + runtime_commands.powershell_quote(selected), report['next_action'])
+            self.assertIn('--root ' + runtime_commands.powershell_quote(selected.resolve()), command['command'])
+        self.assertIn('--root ' + runtime_commands.powershell_quote(selected.resolve()), report['next_action'])
 
     def test_provision_recovery_keeps_canonical_root_spelling(self):
         selected = self.selected_root()

@@ -117,7 +117,6 @@ def runtime_backup_warnings(root):
 
 
 def command_catalog(root, *, platform=None):
-    selected_root = Path(root)
     root, interpreter, entry_point = installed_paths(root, platform=platform)
     from . import ValidationError
     from .canonical import load
@@ -154,7 +153,7 @@ def command_catalog(root, *, platform=None):
     return {
         "format": "awf-doctor-1",
         "template_version": VERSION,
-        "root": str(selected_root),
+        "root": str(root),
         "canonical_root": str(root),
         "runtime": {
             "interpreter": str(interpreter),
@@ -166,7 +165,7 @@ def command_catalog(root, *, platform=None):
         "warnings": warnings,
         "commands": [
             {"purpose": purpose,
-             "command": powershell_command(interpreter, entry_point, selected_root, arguments),
+             "command": powershell_command(interpreter, entry_point, root, arguments),
              "expected_exit_codes": [expected]}
             for purpose, arguments, expected in commands
         ],
@@ -180,7 +179,7 @@ def command_catalog(root, *, platform=None):
             "detail": "Activation-blocker aggregation is supplied by status, not this command.",
         },
         "execution_authority": False,
-        "next_action": (_render_provision_command(_provision_host(root), entry_point, selected_root)
+        "next_action": (_render_provision_command(_provision_host(root), entry_point, root)
                         if not interpreter.is_file() else None),
     }
 

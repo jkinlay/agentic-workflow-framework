@@ -1,7 +1,7 @@
 """AWF-282: linked roots retain no-follow checks inside the project.
 
-Keep main's user-supplied Path.absolute() spelling in existing root fields,
-including genuine Windows 8.3 aliases. Resolve only the trusted root for I/O
+Doctor keeps main's canonical path spelling. Other root fields retain main's
+user-supplied Path.absolute() spelling, including genuine Windows 8.3 aliases. Resolve only the trusted root for I/O
 and identity; record canonical_root / canonical_path in additional fields,
 never in place of that spelling. Each callee derives its I/O root once from
 the root it receives; callers cannot supply a second root to redirect I/O.
@@ -93,7 +93,7 @@ class RootBoundaryTests(unittest.TestCase):
         for command in report['commands']:
             self.assertIn('--root ' + powershell_quote(literal), command['command'])
 
-    def test_doctor_retains_selected_spelling_and_canonical_identity(self):
+    def test_doctor_retains_main_spelling_and_canonical_identity(self):
         from agentic.runtime_commands import command_catalog, installed_paths, powershell_quote
         selected = Path('selected-parent') / '..' / 'project'
         absolute = selected.absolute()
@@ -103,10 +103,10 @@ class RootBoundaryTests(unittest.TestCase):
             report = command_catalog(absolute)
         self.assertEqual(absolute, paths.call_args.args[0])
         self.assertEqual(canonical, warnings.call_args.args[0])
-        self.assertEqual(str(absolute), report['root'])
+        self.assertEqual(str(canonical), report['root'])
         self.assertEqual(str(canonical), report['canonical_root'])
         for command in report['commands']:
-            self.assertIn('--root ' + powershell_quote(absolute), command['command'])
+            self.assertIn('--root ' + powershell_quote(canonical), command['command'])
         cli.Contracts(Path(cli.__file__).resolve().parents[2] / 'schemas').validate(
             'doctor-output', report)
 
@@ -190,7 +190,7 @@ class InstalledLinkedRootTests(unittest.TestCase):
             report = invoke(root, 'doctor', '--json')
             self.assertEqual(0, report.returncode, report.stdout + report.stderr)
             self.assertEqual(str(fixture.dest), json.loads(report.stdout)['canonical_root'])
-            expected_root = Path(os.path.abspath(fixture.dest / root))
+            expected_root = fixture.dest.resolve()
             self.assertEqual(str(expected_root), json.loads(report.stdout)['root'])
 
         # This link is BELOW the chosen root and points outside the project.
