@@ -1,7 +1,7 @@
 {
   "template_for": "ticket-contract",
   "status": "UNFILLED",
-  "instructions": "Replace all draft values, extract record, then validate shape AND semantics. This wrapper cannot satisfy a runtime record schema.",
+  "instructions": "Replace all draft values, extract record, then validate shape AND semantics. This wrapper cannot satisfy a runtime record schema. Derive affected tests from the runner's complete suite inventory plus mandatory repository guards and documentation checks; targeted tests never replace required full validation. Before formal review, cover required OS/interpreter cells and run changed install, upgrade or recovery procedures natively on every supported OS family, including accepted adopter qualification targets without identities. Record each step as executable as written or needing inference; gaps remain unverified.",
   "record": {
     "schema_version": 3,
     "contract_id": "00000000-0000-0000-0000-000000000000",

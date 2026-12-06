@@ -1,7 +1,7 @@
 {
   "template_for": "amendment-result",
   "status": "UNFILLED",
-  "instructions": "Replace all draft values, extract record, then validate shape AND semantics. This wrapper cannot satisfy a runtime record schema.",
+  "instructions": "Replace all draft values, extract record, then validate shape AND semantics. This wrapper cannot satisfy a runtime record schema. Before hand-back run whitespace, generated-output and publication-hygiene checks. The publisher makes no content edits: return every content defect, including whitespace, to the writer; refuse undeclared paths or tested-tree mismatches, preserving accepted scope-change procedures. Before tests verify expected head/tree, harness digest, required refs and installed code origins; refuse mismatches. Record resolved, existing, empty, unique run directories. Derive status from observed counts; distinguish verified results, inferred causes, skips and unexecuted coverage. Retain detailed evidence outside upstream using sanitized references; hashes alone prove no immutability.",
   "record": {
     "schema_version": 3,
     "record_id": "00000000-0000-0000-0000-000000000000",

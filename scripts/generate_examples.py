@@ -717,6 +717,24 @@ def generate(output_root, source_root=ROOT):
                     "operating-recommendation"}:
             continue
         draft = {"template_for": name, "status": "UNFILLED", "instructions": "Replace all draft values, extract record, then validate shape AND semantics. This wrapper cannot satisfy a runtime record schema.", "record": sample(schema, schemas)}
+        if name in {"worker-result", "amendment-result"}:
+            draft["instructions"] += (
+                " Before hand-back run whitespace, generated-output and publication-hygiene checks."
+                " The publisher makes no content edits: return every content defect, including whitespace,"
+                " to the writer; refuse undeclared paths or tested-tree mismatches, preserving accepted"
+                " scope-change procedures. Before tests verify expected head/tree, harness digest, required"
+                " refs and installed code origins; refuse mismatches. Record resolved, existing, empty,"
+                " unique run directories. Derive status from observed counts; distinguish verified results,"
+                " inferred causes, skips and unexecuted coverage. Retain detailed evidence outside upstream"
+                " using sanitized references; hashes alone prove no immutability.")
+        if name == "ticket-contract":
+            draft["instructions"] += (
+                " Derive affected tests from the runner's complete suite inventory plus mandatory repository"
+                " guards and documentation checks; targeted tests never replace required full validation."
+                " Before formal review, cover required OS/interpreter cells and run changed install, upgrade"
+                " or recovery procedures natively on every supported OS family, including accepted adopter"
+                " qualification targets without identities. Record each step as executable as written or"
+                " needing inference; gaps remain unverified.")
         if "references" in schema.get("properties", {}):
             draft["instructions"] += (
                 " Optional references: remove the references field when unused; otherwise replace"
