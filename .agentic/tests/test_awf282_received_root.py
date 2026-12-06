@@ -16,7 +16,13 @@ from agentic import cli, gates, handoff, runtime_commands  # noqa: E402
 
 class ReceivedRootTests(unittest.TestCase):
     def selected_root(self):
-        return (Path('selected-parent') / '..' / 'project').absolute()
+        import tempfile
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        base = Path(folder.name)
+        (base / 'selected-parent').mkdir()
+        (base / 'project').mkdir()
+        return (base / 'selected-parent' / '..' / 'project').absolute()
 
     def test_evaluator_resolves_received_repository_once(self):
         selected = self.selected_root()

@@ -9,6 +9,7 @@ import sys
 from pathlib import Path
 
 from . import VERSION
+from .safeio import resolve_received_root
 
 
 _POWERSHELL_QUOTE_TRANSLATION = {
@@ -17,7 +18,7 @@ _POWERSHELL_QUOTE_TRANSLATION = {
 
 
 def installed_paths(root, *, platform=None):
-    root = Path(root).resolve()
+    root = resolve_received_root(root)
     windows = (platform or os.name) == "nt"
     interpreter = (root / ".agentic" / ".venv" /
                    (Path("Scripts") / "python.exe" if windows else Path("bin") / "python"))
@@ -99,7 +100,7 @@ def runtime_backup_warning(path):
 
 def runtime_backup_warnings(root):
     """Observe runtime siblings without traversing or changing retained bytes."""
-    parent = Path(root).resolve() / '.agentic'
+    parent = resolve_received_root(root) / '.agentic'
     try:
         paths = sorted(path for path in parent.iterdir()
                        if path.name.startswith(('.venv.backup-', '.venv.staging-')))
@@ -117,6 +118,7 @@ def runtime_backup_warnings(root):
 
 
 def command_catalog(root, *, platform=None):
+    selected_root = Path(root).absolute()
     root, interpreter, entry_point = installed_paths(root, platform=platform)
     from . import ValidationError
     from .canonical import load
@@ -154,7 +156,7 @@ def command_catalog(root, *, platform=None):
         "format": "awf-doctor-1",
         "template_version": VERSION,
         "root": str(root),
-        "canonical_root": str(root),
+        **({"canonical_root": str(root)} if selected_root != root else {}),
         "runtime": {
             "interpreter": str(interpreter),
             "entry_point": str(entry_point),

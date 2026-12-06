@@ -728,7 +728,8 @@ def evaluate(config, workflow, bundle, contracts, now, *, posting_collector_regi
     # Callers may substitute repositories; a separate pin could select another
     # project's policy. Descendants retain their no-follow I/O checks.
     if repository is not None:
-        repository = Path(repository).resolve()
+        from .safeio import resolve_received_root
+        repository = resolve_received_root(repository)
     # A rootless queue evaluation scopes its registered accepted-policy
     # observation in provenance. Never substitute the installed library root
     # (the later commit-provenance fallback) for owner identity.

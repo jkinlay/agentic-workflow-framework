@@ -40,6 +40,53 @@ _DEFAULT_STDIN_LIMIT = 1024 * 1024
 _SNAPSHOT_SINGLE_READ_MAXIMUM = 1024 * 1024
 
 
+class _ReceivedRoot(type(Path())):
+    """Path-compatible CLI spelling carrying its independently observed identity."""
+
+    __slots__ = ('_canonical_root', '_root_identity')
+
+
+def _root_directory_identity(root):
+    # Pin every canonical ancestor with the existing no-follow implementation.
+    with Tree(root, authenticate_root=False) as tree:
+        handle = tree._dirs[tree.root]
+        if os.name == 'nt':
+            return tuple(windows_directory_identity(handle))
+        metadata = os.fstat(handle)
+        tree.check_parents()
+        return metadata.st_dev, metadata.st_ino
+
+
+def pin_received_root(root):
+    """Observe the CLI's single root input; never accept a caller-supplied pin."""
+    canonical = Path(root).resolve()
+    identity = _root_directory_identity(canonical)
+    received = _ReceivedRoot(Path(root).absolute())
+    received._canonical_root = canonical
+    received._root_identity = identity
+    return received
+
+
+def resolve_received_root(root):
+    """Refuse a changed CLI boundary before a callee performs project I/O.
+
+    Ordinary library paths keep their existing resolve-once behavior. A CLI
+    path carries the original canonical path AND filesystem object identity;
+    neither a retargeted alias nor a new directory at the same name can pass.
+    """
+    try:
+        canonical = Path(root).resolve()
+        if isinstance(root, _ReceivedRoot):
+            if (canonical != root._canonical_root or
+                    _root_directory_identity(canonical) != root._root_identity):
+                raise ValidationError('UNSAFE_PATH: received root identity changed')
+        return canonical
+    except (OSError, ValueError, RuntimeError) as exc:
+        if isinstance(root, _ReceivedRoot):
+            raise ValidationError('UNSAFE_PATH: received root identity changed or unavailable') from exc
+        raise
+
+
 @dataclass(frozen=True, init=False)
 class ChildEnvironmentSnapshot:
     """Immutable child environment with exclusions resolved at capture time.

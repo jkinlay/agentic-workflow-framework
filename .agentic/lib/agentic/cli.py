@@ -13,7 +13,7 @@ from .gates import evaluate
 from .installer import verify_installed
 from .policy import inspect_config, validate_config
 from .output import configure_streams, emit_json, json_text, require_ascii_line
-from .safeio import snapshot_file
+from .safeio import pin_received_root, snapshot_file
 from .child_process import render_bounded_diagnostic
 
 RENDER_INPUT_MAXIMUM = 1_048_576
@@ -281,8 +281,13 @@ def main(argv=None, default_root=None):
         # never resolve descendants: safeio still refuses links below it.
         # Keep the user spelling for public records and the evaluator API;
         # canonical paths are for I/O and additional identity fields only.
-        selected_root = args.root.absolute()
-        root = args.root.resolve()
+        # Callees receiving the original spelling must recheck its attached pin.
+        if args.command in {'doctor', 'handoff', 'evaluate'}:
+            selected_root = pin_received_root(args.root)
+            root = selected_root._canonical_root
+        else:
+            selected_root = args.root.absolute()
+            root = args.root.resolve()
         if args.command in {'verify-installation', 'verify-authorization', 'validate-config', 'doctor'}:
             from .shared_owner_policy import shared_owner_warnings
             try:

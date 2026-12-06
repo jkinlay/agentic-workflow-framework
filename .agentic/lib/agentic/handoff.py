@@ -292,7 +292,8 @@ def build_snapshot(root, *, status=None, now=None, state_path=None):
     source the field is unavailable, regardless of commit messages.
     """
     selected_root = Path(root).absolute()
-    root = Path(root).resolve()
+    from .safeio import resolve_received_root
+    root = resolve_received_root(root)
     now = now or now_text()
     if status is None:
         from .providers.github_status import project_status

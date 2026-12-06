@@ -189,7 +189,9 @@ class InstalledLinkedRootTests(unittest.TestCase):
                         self.assertEqual('CONFIGURED', value['project_state'])
             report = invoke(root, 'doctor', '--json')
             self.assertEqual(0, report.returncode, report.stdout + report.stderr)
-            self.assertEqual(str(fixture.dest), json.loads(report.stdout)['canonical_root'])
+            value = json.loads(report.stdout)
+            self.assertEqual(str(fixture.dest), value.get('canonical_root', value['root']))
+            self.assertEqual(root == linked_root, 'canonical_root' in value)
             expected_root = fixture.dest.resolve()
             self.assertEqual(str(expected_root), json.loads(report.stdout)['root'])
 
