@@ -956,7 +956,7 @@
     "scripts/tests/test_installed_origin_ruling.py": "25c526e8aa336b44138bf71f72c6a8af0c974b4c02392d8c05b06db7829bc87c",
     "scripts/tests/test_installed_platform_rulings.py": "7b93760b01f530629147626f8f1a15456d82f1ddca1361e5af7ea265d5f8cdbd",
     "scripts/tests/test_installed_root_boundaries.py": "daafe53fcfaf9ac1296206db763655ecf4ec6a654fe1e742c69a86e54f8bba48",
-    "scripts/tests/test_installed_self_test.py": "3a94222d1fb8ec74762f5c88c75aae8532d05ac16b36216c4b2ce2607b029adc",
+    "scripts/tests/test_installed_self_test.py": "5e65cd8cc8bd1750451cf4a9c92c7a67afb9aed4438aaa2c2fb635aaaffd40f4",
     "scripts/tests/test_installed_self_test_shards.py": "61d9e38c7a3f4071009fa171c10db8f334ff3d348386e0cd260f2ec53cae21d1",
     "scripts/tests/test_installed_shard_review_regressions.py": "edf6f618242cebe45484047d49e583a6d7fe40b48e8c8e07caf815c2428d71c6",
     "scripts/tests/test_linux_installed_self_test_shards.py": "92b899791c0919781b828db6418b32ccec1d1d483cac197fdbfbeb43753862c5",
