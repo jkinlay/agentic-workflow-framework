@@ -933,7 +933,7 @@ The machine manifest excludes itself and this human-readable file to avoid recur
 | `scripts/run_windows_unittests.py` | `790cfede2bd1d69481e2d9621edda5736a45cac63d34c63e4af721f46b9c3a6f` |
 | `scripts/safe_materialize.py` | `a84f61708ae40b03d917320582e2e34c4b54f8b94e783504f0cf11850eddba4a` |
 | `scripts/self_test.py` | `b7f1385556fc00cc4ee2d0e78053825a94dd2cb0e193a42a62e5a06df5879496` |
-| `scripts/tests/path_mutation_allowlist.json` | `382b9e33c108cc45fd043e214efbdbd88905e5e8a570391be7788dfb4eac88c4` |
+| `scripts/tests/path_mutation_allowlist.json` | `19a3140361f59647f8551c3b4ff6796f94c1878ea513cc9e1c15e457727fd4e2` |
 | `scripts/tests/test_ac42_e2e.py` | `040f5937b831ed1a297443fba40e2b6d7a1dce16a1cc9204a9d1ff09b9548d84` |
 | `scripts/tests/test_adoptable_source.py` | `3dbf4c3bab4a051d1c9bf3eed64f260d3fbd4918913504cbf42575bb60834178` |
 | `scripts/tests/test_autocrlf_scope.py` | `d2f82a1fc0e913bc36f7074fda2d43517e6eb81a37cf1cf53b2b471c767bfee3` |
@@ -979,7 +979,7 @@ The machine manifest excludes itself and this human-readable file to avoid recur
 | `scripts/tests/test_publish_catalog.py` | `8819957e524f852093bd483db2f92098e371b9ff0281bfefc764c8e3b06a1492` |
 | `scripts/tests/test_publish_release.py` | `53e65843e9c38a319d841a498d9541016ddb5fd16e2e7788154edc8d6bb0fc6c` |
 | `scripts/tests/test_qualify_upgrade.py` | `8c2c284a84ad7029a99f35fa2540267fe209eaed89dcbca2217cf8f3a53d6384` |
-| `scripts/tests/test_qualify_upgrade_r1.py` | `bae57f2874ef72d39848505eaf5d3e4268ac3ad5de61f85787976c090710e014` |
+| `scripts/tests/test_qualify_upgrade_r1.py` | `419339cc24ee740b4c93faeff9eb1dee78bac19e73df5194bfbee9cc49ed095d` |
 | `scripts/tests/test_qualify_upgrade_r2.py` | `f1b154531349b270b89669a9af301b4985acdcbfe4f2e8730038b550867b0972` |
 | `scripts/tests/test_release_hygiene.py` | `758d2bf6303658ac5de3652b9d14df93d42c1cb6383835bd1f9311ae21ed4c49` |
 | `scripts/tests/test_release_review.py` | `83e200b350b22ec835a2386215ec2586ee0a671da3fc822a786021c943d09b26` |
