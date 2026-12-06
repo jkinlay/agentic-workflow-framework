@@ -1556,6 +1556,31 @@ def catalog(*, include_ticket_plan=True):
     # snapshot; historical records can remain absent/null, never relabelled.
     for name in ("work-dispatch", "specialist-dispatch"):
         schemas[name]["properties"]["operating_hash"] = nullable(DIGEST)
+    schemas["test-integrity-report"] = obj({
+        "format": const("awf-test-integrity-report-1"),
+        "status": enum("COMPLETED", "PARTIAL"),
+        "base_sha": OBJECT_ID, "head_sha": OBJECT_ID, "merge_base_sha": OBJECT_ID,
+        "empty": BOOL, "execution_authority": FALSE,
+        "entries": arr(obj({
+            "kind": enum("test_file_deleted", "test_file_renamed", "test_removed",
+                         "assertions_reduced", "skip_marker_added"),
+            "path": text(), "line": integer(1), "revision": enum("merge_base", "head"),
+            "symbol": text(0), "before": nullable(integer()), "after": nullable(integer()),
+            "old_path": nullable(text()),
+        })),
+        "limitations": arr(obj({
+            "path": text(), "line": integer(1), "revision": enum("merge_base", "head"), "reason": text(),
+        })),
+        "unsupported": arr(obj({
+            "path": text(), "line": integer(1), "revision": enum("merge_base", "head"),
+            "reason": text(), "framework": text(),
+        })),
+        "collection": obj({
+            "method": text(), "before": nullable(integer()), "after": nullable(integer()),
+            "delta": nullable({"type": "integer"}),
+            "before_definitions": integer(), "after_definitions": integer(),
+        }),
+    })
     schemas.update(reference_schemas())
     schemas.update(status_report_schemas())
     schemas.update(usage_schemas())

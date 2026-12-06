@@ -1,0 +1,25 @@
+{
+  "template_for": "test-integrity-report",
+  "status": "UNFILLED",
+  "instructions": "Replace all draft values, extract record, then validate shape AND semantics. This wrapper cannot satisfy a runtime record schema.",
+  "record": {
+    "format": "awf-test-integrity-report-1",
+    "status": "COMPLETED",
+    "base_sha": "0000000000000000000000000000000000000000",
+    "head_sha": "0000000000000000000000000000000000000000",
+    "merge_base_sha": "0000000000000000000000000000000000000000",
+    "empty": false,
+    "execution_authority": false,
+    "entries": [],
+    "limitations": [],
+    "unsupported": [],
+    "collection": {
+      "method": "UNFILLED",
+      "before": null,
+      "after": null,
+      "delta": null,
+      "before_definitions": 0,
+      "after_definitions": 0
+    }
+  }
+}
