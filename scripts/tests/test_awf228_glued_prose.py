@@ -286,5 +286,43 @@ class GluedProseTests(unittest.TestCase):
                     hygiene.check_release(root)
 
 
+
+    def test_round_three_mixed_dash_edges_fail_release_check(self):
+        root = self.release_root()
+        chain = 'owner-reviewer-critic-gate-owner'
+        for dash in ('\u2014', '\u2013', '\uff0d', '\u2212'):
+            for body in (chain + '.' + dash, dash + '.' + chain,
+                         dash + '.' + chain + '.' + dash):
+                with self.subTest(body=ascii(body)):
+                    (root / 'README.md').write_text('# Guide\n' + body, encoding='utf-8')
+                    with self.assertRaisesRegex(ValidationError, r'README.md:2: GLUED_HYPHEN_PROSE'):
+                        hygiene.check_release(root)
+
+    def test_every_single_and_double_unicode_edge_combination(self):
+        from itertools import chain, product
+        categories = {'Pe', 'Pf', 'Pi', 'Ps', 'Po', 'Pd'}
+        edges = [chr(value) for value in range(sys.maxunicode + 1)
+                 if unicodedata.category(chr(value)) in categories]
+        edges.extend(['\u2212', '*', '_', '~'])
+        self.assertTrue({'\u2014', '\u2013', '\uff0d', '\u2212'} <= set(edges))
+        core = 'owner-reviewer-critic-gate-owner'
+        expected = [(1, 'GLUED_HYPHEN_PROSE')]
+        controls = ('3\u20135 2024\uff0d2026 owner \u2212 reviewer',
+                    core + '.md', 'owner,reviewer.csv', 'v1.9.6-rc1',
+                    'https://example.invalid/' + core,
+                    'owner_review_id,critic_id', 'ownerReviewer,criticGate',
+                    '`' + core + '.`', '--' + core)
+        for characters in chain(product(edges, repeat=1), product(edges, repeat=2)):
+            edge = ''.join(characters)
+            self.assertEqual(expected, hygiene.glued_prose(core + edge), ascii(edge))
+            # Check both ends independently of explicit command-line exemptions.
+            token = edge + core + edge
+            self.assertEqual(core, hygiene.prose_token_core(
+                hygiene.re.match(r'\S+', token)).strip(), ascii(edge))
+            # Every edge pair also surrounds a positive technical/prose control.
+            control = controls[sum(map(ord, edge)) % len(controls)]
+            self.assertEqual([], hygiene.glued_prose(edge + control + edge),
+                             ascii(edge + control + edge))
+
 if __name__ == '__main__':
     unittest.main()

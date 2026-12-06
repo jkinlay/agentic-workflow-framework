@@ -55,12 +55,13 @@ PROSE_CODE = (
     r"|^[ \t]{0,3}(?P<tildes>~{3,})[^\n]*\n.*?(?:^[ \t]{0,3}(?P=tildes)~*[ \t]*(?:\n|$)|\Z)"
     r"|(?P<ticks>`+)(?:(?!(?P=ticks)).)*?(?P=ticks)"
 )
+PROSE_OPTION = r"(?<!\w)--[A-Za-z][A-Za-z0-9_-]*(?:=[^\s`<>]+)?"
 PROSE_TECHNICAL = re.compile(
     PROSE_CODE
     + r"|(?<=\]\()[^\s)]+"
     r"|\b[a-zA-Z][a-zA-Z0-9+.-]*://[^\s`<>]+"
-    r"|(?<!\w)--[A-Za-z][A-Za-z0-9_-]*(?:=[^\s`<>]+)?"
-    r"|(?<![\w/])(?:[A-Za-z0-9_@,.-]+/)*[A-Za-z0-9_@,-]+\.[A-Za-z][A-Za-z0-9.]*\b"
+    + "|" + PROSE_OPTION
+    + r"|(?<![\w/])(?:[A-Za-z0-9_@,.-]+/)*[A-Za-z0-9_@,-]+\.[A-Za-z][A-Za-z0-9.]*\b"
     r"|\b[A-Za-z][A-Za-z0-9]*(?:_[A-Za-z0-9]+)+\b"
     r"|\b[a-z]+(?:[A-Z][a-z0-9]*)+\b"
     r"|\bv?\d+(?:[.,]\d+)*(?:-[A-Za-z0-9]+(?:\.[A-Za-z0-9]+)*)?\b",
@@ -68,19 +69,23 @@ PROSE_TECHNICAL = re.compile(
 )
 # Normalize only the classification view; source bytes and word counts stay intact.
 PROSE_COMMAS = {',', '\uff0c', '\ufe50', '\u3001', '\u060c'}
-TOKEN_EDGE_CATEGORIES = {'Pe', 'Pf', 'Pi', 'Ps', 'Po'}
+TOKEN_EDGE_CATEGORIES = {'Pe', 'Pf', 'Pi', 'Ps', 'Po', 'Pd'}
 
 
-def prose_token_core(match):
+def prose_token_core(match, *, mask_options=False):
     """Blank punctuation/formatting edges while preserving source offsets."""
     token = match.group()
     start, end = 0, len(token)
 
     def edge(character):
         return (unicodedata.category(character) in TOKEN_EDGE_CATEGORIES
-                or character in '*_~')
+                or character in '*_~\u2212')
 
     while start < end and edge(token[start]):
+        if mask_options:
+            option = re.match(PROSE_OPTION, token[start:])
+            if option:
+                return ' ' * (start + option.end()) + token[start + option.end():]
         start += 1
     while end > start and edge(token[end - 1]):
         end -= 1
@@ -107,6 +112,9 @@ def glued_prose(body):
     prose = ''.join('-' if unicodedata.category(character) == 'Pd' or character in '-\u2212'
                     else ',' if character in PROSE_COMMAS else character
                     for character in prose)
+    # Mask explicit options through mixed punctuation/Markdown edges before
+    # their leading dashes are stripped. Then trim every remaining edge.
+    prose = re.sub(r'\S+', lambda m: prose_token_core(m, mask_options=True), prose)
     prose = re.sub(r'\S+', prose_token_core, prose)
     prose = PROSE_TECHNICAL.sub(lambda m: re.sub(r'[^\n]', ' ', m.group()), prose)
     findings = set()
