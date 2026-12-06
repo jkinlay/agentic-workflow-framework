@@ -34,12 +34,12 @@
             "namespace": {
               "type": "string",
               "minLength": 1,
-              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}\\Z"
             },
             "key": {
               "type": "string",
               "minLength": 1,
-              "pattern": "^[A-Z][A-Z0-9_]*-[1-9][0-9]*$"
+              "pattern": "^[A-Z][A-Z0-9_]*-[1-9][0-9]*\\Z"
             }
           }
         },
@@ -54,12 +54,12 @@
             "namespace": {
               "type": "string",
               "minLength": 1,
-              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}\\Z"
             },
             "id": {
               "type": "string",
               "minLength": 1,
-              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}\\Z"
             }
           }
         },
@@ -73,7 +73,7 @@
             "repository": {
               "type": "string",
               "minLength": 1,
-              "pattern": "^(?!\\.+/)(?![^/]+/\\.+$)[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"
+              "pattern": "^(?!\\.+/)(?![^/]+/\\.+\\Z)[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+\\Z"
             }
           }
         },
@@ -87,7 +87,7 @@
             "uri": {
               "type": "string",
               "minLength": 1,
-              "pattern": "^(?:https://[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)+(?::[0-9]+)?/[A-Za-z0-9_-][A-Za-z0-9_.-]*(?:/[A-Za-z0-9_-][A-Za-z0-9_.-]*)*|urn:awf:evidence:[A-Za-z0-9_-][A-Za-z0-9_.-]*|urn:sha256:[0-9a-f]{64})$"
+              "pattern": "^(?:https://[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)+(?::[0-9]+)?/[A-Za-z0-9_-][A-Za-z0-9_.-]*(?:/[A-Za-z0-9_-][A-Za-z0-9_.-]*)*|urn:awf:evidence:[A-Za-z0-9_-][A-Za-z0-9_.-]*|urn:sha256:[0-9a-f]{64})\\Z"
             }
           }
         },
@@ -101,7 +101,7 @@
             "path": {
               "type": "string",
               "minLength": 1,
-              "pattern": "^records/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+\\.json$"
+              "pattern": "^records/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+\\.json\\Z"
             }
           }
         },
@@ -115,7 +115,7 @@
             "provisional_id": {
               "type": "string",
               "minLength": 1,
-              "pattern": "^urn:awf:provisional:[A-Za-z0-9_-]+$"
+              "pattern": "^urn:awf:provisional:[A-Za-z0-9_-]+\\Z"
             }
           }
         }
@@ -134,7 +134,7 @@
             "id": {
               "type": "string",
               "minLength": 1,
-              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}\\Z"
             },
             "field_set": {
               "type": "array",
@@ -177,12 +177,12 @@
             "commit": {
               "type": "string",
               "minLength": 1,
-              "pattern": "^[0-9a-f]{40}$"
+              "pattern": "^[0-9a-f]{40}\\Z"
             },
             "tree": {
               "type": "string",
               "minLength": 1,
-              "pattern": "^[0-9a-f]{40}$"
+              "pattern": "^[0-9a-f]{40}\\Z"
             }
           }
         },
@@ -196,7 +196,7 @@
             "sha256": {
               "type": "string",
               "minLength": 1,
-              "pattern": "^[0-9a-f]{64}$"
+              "pattern": "^[0-9a-f]{64}\\Z"
             }
           }
         }
@@ -205,7 +205,7 @@
     "digest_sha256": {
       "type": "string",
       "minLength": 1,
-      "pattern": "^[0-9a-f]{64}$"
+      "pattern": "^[0-9a-f]{64}\\Z"
     },
     "retrieved_at": {
       "type": "string",
@@ -215,7 +215,7 @@
     "observer": {
       "type": "string",
       "minLength": 1,
-      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}\\Z"
     },
     "provisional": {
       "type": "boolean"
@@ -236,12 +236,12 @@
             "namespace": {
               "type": "string",
               "minLength": 1,
-              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}\\Z"
             },
             "key": {
               "type": "string",
               "minLength": 1,
-              "pattern": "^[A-Z][A-Z0-9_]*-[1-9][0-9]*$"
+              "pattern": "^[A-Z][A-Z0-9_]*-[1-9][0-9]*\\Z"
             }
           }
         },
@@ -256,12 +256,12 @@
             "namespace": {
               "type": "string",
               "minLength": 1,
-              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}\\Z"
             },
             "id": {
               "type": "string",
               "minLength": 1,
-              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}\\Z"
             }
           }
         },
@@ -275,7 +275,7 @@
             "repository": {
               "type": "string",
               "minLength": 1,
-              "pattern": "^(?!\\.+/)(?![^/]+/\\.+$)[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"
+              "pattern": "^(?!\\.+/)(?![^/]+/\\.+\\Z)[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+\\Z"
             }
           }
         },
@@ -289,7 +289,7 @@
             "uri": {
               "type": "string",
               "minLength": 1,
-              "pattern": "^(?:https://[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)+(?::[0-9]+)?/[A-Za-z0-9_-][A-Za-z0-9_.-]*(?:/[A-Za-z0-9_-][A-Za-z0-9_.-]*)*|urn:awf:evidence:[A-Za-z0-9_-][A-Za-z0-9_.-]*|urn:sha256:[0-9a-f]{64})$"
+              "pattern": "^(?:https://[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)+(?::[0-9]+)?/[A-Za-z0-9_-][A-Za-z0-9_.-]*(?:/[A-Za-z0-9_-][A-Za-z0-9_.-]*)*|urn:awf:evidence:[A-Za-z0-9_-][A-Za-z0-9_.-]*|urn:sha256:[0-9a-f]{64})\\Z"
             }
           }
         },
@@ -303,7 +303,7 @@
             "path": {
               "type": "string",
               "minLength": 1,
-              "pattern": "^records/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+\\.json$"
+              "pattern": "^records/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+\\.json\\Z"
             }
           }
         }
@@ -335,7 +335,7 @@
               "id": {
                 "type": "string",
                 "minLength": 1,
-                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}\\Z"
               },
               "field_set": {
                 "type": "array",
@@ -364,12 +364,12 @@
               "namespace": {
                 "type": "string",
                 "minLength": 1,
-                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}\\Z"
               },
               "key": {
                 "type": "string",
                 "minLength": 1,
-                "pattern": "^[A-Z][A-Z0-9_]*-[1-9][0-9]*$"
+                "pattern": "^[A-Z][A-Z0-9_]*-[1-9][0-9]*\\Z"
               }
             }
           }
@@ -395,7 +395,7 @@
                     "provisional_id": {
                       "type": "string",
                       "minLength": 1,
-                      "pattern": "^urn:awf:provisional:[A-Za-z0-9_-]+$"
+                      "pattern": "^urn:awf:provisional:[A-Za-z0-9_-]+\\Z"
                     }
                   }
                 }
@@ -414,12 +414,12 @@
                     "namespace": {
                       "type": "string",
                       "minLength": 1,
-                      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"
+                      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}\\Z"
                     },
                     "key": {
                       "type": "string",
                       "minLength": 1,
-                      "pattern": "^[A-Z][A-Z0-9_]*-[1-9][0-9]*$"
+                      "pattern": "^[A-Z][A-Z0-9_]*-[1-9][0-9]*\\Z"
                     }
                   }
                 }
@@ -472,12 +472,12 @@
               "namespace": {
                 "type": "string",
                 "minLength": 1,
-                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}\\Z"
               },
               "id": {
                 "type": "string",
                 "minLength": 1,
-                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}\\Z"
               }
             }
           }
@@ -503,7 +503,7 @@
                     "provisional_id": {
                       "type": "string",
                       "minLength": 1,
-                      "pattern": "^urn:awf:provisional:[A-Za-z0-9_-]+$"
+                      "pattern": "^urn:awf:provisional:[A-Za-z0-9_-]+\\Z"
                     }
                   }
                 }
@@ -522,12 +522,12 @@
                     "namespace": {
                       "type": "string",
                       "minLength": 1,
-                      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"
+                      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}\\Z"
                     },
                     "id": {
                       "type": "string",
                       "minLength": 1,
-                      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"
+                      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}\\Z"
                     }
                   }
                 }
@@ -566,12 +566,12 @@
               "commit": {
                 "type": "string",
                 "minLength": 1,
-                "pattern": "^[0-9a-f]{40}$"
+                "pattern": "^[0-9a-f]{40}\\Z"
               },
               "tree": {
                 "type": "string",
                 "minLength": 1,
-                "pattern": "^[0-9a-f]{40}$"
+                "pattern": "^[0-9a-f]{40}\\Z"
               }
             }
           },
@@ -585,7 +585,7 @@
               "repository": {
                 "type": "string",
                 "minLength": 1,
-                "pattern": "^(?!\\.+/)(?![^/]+/\\.+$)[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"
+                "pattern": "^(?!\\.+/)(?![^/]+/\\.+\\Z)[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+\\Z"
               }
             }
           }
@@ -611,7 +611,7 @@
                     "provisional_id": {
                       "type": "string",
                       "minLength": 1,
-                      "pattern": "^urn:awf:provisional:[A-Za-z0-9_-]+$"
+                      "pattern": "^urn:awf:provisional:[A-Za-z0-9_-]+\\Z"
                     }
                   }
                 }
@@ -629,7 +629,7 @@
                     "repository": {
                       "type": "string",
                       "minLength": 1,
-                      "pattern": "^(?!\\.+/)(?![^/]+/\\.+$)[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"
+                      "pattern": "^(?!\\.+/)(?![^/]+/\\.+\\Z)[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+\\Z"
                     }
                   }
                 }
@@ -667,7 +667,7 @@
               "sha256": {
                 "type": "string",
                 "minLength": 1,
-                "pattern": "^[0-9a-f]{64}$"
+                "pattern": "^[0-9a-f]{64}\\Z"
               }
             }
           },
@@ -681,7 +681,7 @@
               "uri": {
                 "type": "string",
                 "minLength": 1,
-                "pattern": "^(?:https://[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)+(?::[0-9]+)?/[A-Za-z0-9_-][A-Za-z0-9_.-]*(?:/[A-Za-z0-9_-][A-Za-z0-9_.-]*)*|urn:awf:evidence:[A-Za-z0-9_-][A-Za-z0-9_.-]*|urn:sha256:[0-9a-f]{64})$"
+                "pattern": "^(?:https://[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)+(?::[0-9]+)?/[A-Za-z0-9_-][A-Za-z0-9_.-]*(?:/[A-Za-z0-9_-][A-Za-z0-9_.-]*)*|urn:awf:evidence:[A-Za-z0-9_-][A-Za-z0-9_.-]*|urn:sha256:[0-9a-f]{64})\\Z"
               }
             }
           }
@@ -707,7 +707,7 @@
                     "provisional_id": {
                       "type": "string",
                       "minLength": 1,
-                      "pattern": "^urn:awf:provisional:[A-Za-z0-9_-]+$"
+                      "pattern": "^urn:awf:provisional:[A-Za-z0-9_-]+\\Z"
                     }
                   }
                 }
@@ -725,7 +725,7 @@
                     "uri": {
                       "type": "string",
                       "minLength": 1,
-                      "pattern": "^(?:https://[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)+(?::[0-9]+)?/[A-Za-z0-9_-][A-Za-z0-9_.-]*(?:/[A-Za-z0-9_-][A-Za-z0-9_.-]*)*|urn:awf:evidence:[A-Za-z0-9_-][A-Za-z0-9_.-]*|urn:sha256:[0-9a-f]{64})$"
+                      "pattern": "^(?:https://[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)+(?::[0-9]+)?/[A-Za-z0-9_-][A-Za-z0-9_.-]*(?:/[A-Za-z0-9_-][A-Za-z0-9_.-]*)*|urn:awf:evidence:[A-Za-z0-9_-][A-Za-z0-9_.-]*|urn:sha256:[0-9a-f]{64})\\Z"
                     }
                   }
                 }
@@ -763,7 +763,7 @@
               "sha256": {
                 "type": "string",
                 "minLength": 1,
-                "pattern": "^[0-9a-f]{64}$"
+                "pattern": "^[0-9a-f]{64}\\Z"
               }
             }
           },
@@ -777,7 +777,7 @@
               "path": {
                 "type": "string",
                 "minLength": 1,
-                "pattern": "^records/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+\\.json$"
+                "pattern": "^records/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+\\.json\\Z"
               }
             }
           }
@@ -803,7 +803,7 @@
                     "provisional_id": {
                       "type": "string",
                       "minLength": 1,
-                      "pattern": "^urn:awf:provisional:[A-Za-z0-9_-]+$"
+                      "pattern": "^urn:awf:provisional:[A-Za-z0-9_-]+\\Z"
                     }
                   }
                 }
@@ -821,7 +821,7 @@
                     "path": {
                       "type": "string",
                       "minLength": 1,
-                      "pattern": "^records/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+\\.json$"
+                      "pattern": "^records/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+\\.json\\Z"
                     }
                   }
                 }

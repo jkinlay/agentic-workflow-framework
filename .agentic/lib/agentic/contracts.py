@@ -19,6 +19,10 @@ from .canonical import load, timestamp, validate_value
 class _SanitizedSchemaError(SchemaError, ValidationError):
     """Retain both schema and AWF refusal interfaces without owner contents."""
 
+    def __init__(self, message):
+        from .child_process import sanitize_validation_message
+        super().__init__(sanitize_validation_message(message))
+
 
 def schema_inventory(schema_dir: Path):
     """Return generated schema names from the on-disk closed catalog."""
@@ -107,12 +111,14 @@ class Contracts:
         self.schemas = {}
         resources = []
         for path in sorted(schema_dir.glob("*.schema.json")):
+            error = None
             try:
                 value = load(path)
                 _check_schema(value)
             except (ValueError, OSError, SchemaError) as exc:
                 error = _SanitizedSchemaError if isinstance(exc, SchemaError) else ValidationError
-                # Parser/validator causes can contain rejected owner contents.
+            if error is not None:
+                # Leave the handler so neither cause nor context retains owner contents.
                 raise error('Invalid schema: .agentic/schemas/' + path.name +
                     '; preserve the owner file externally, correct its JSON/schema or move it outside '
                     '.agentic/schemas, then rerun the plan') from None
@@ -131,6 +137,10 @@ class Contracts:
             walker(value)
         else:
             validate_value(value)
+        from .references import precheck_nested_metadata, validate_metadata
+        if name in {"reference-record", "acceptance-decision"}:
+            validate_metadata(value)
+        precheck_nested_metadata(value)
         if name not in self.schemas:
             raise ValidationError(f"Unknown contract {name}")
         validator = Draft202012Validator(self.schemas[name], registry=self.registry,

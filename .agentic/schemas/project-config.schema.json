@@ -1519,6 +1519,85 @@
           "maxItems": 256
         }
       }
+    },
+    "document_evidence": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "document",
+        "evidence",
+        "responsible_reviewer_ids",
+        "signoff_ttl_seconds"
+      ],
+      "properties": {
+        "document": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "enabled",
+            "adapter_id"
+          ],
+          "properties": {
+            "enabled": {
+              "type": "boolean",
+              "default": false
+            },
+            "adapter_id": {
+              "oneOf": [
+                {
+                  "type": "string",
+                  "minLength": 1,
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          }
+        },
+        "evidence": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "enabled",
+            "adapter_id"
+          ],
+          "properties": {
+            "enabled": {
+              "type": "boolean",
+              "default": false
+            },
+            "adapter_id": {
+              "oneOf": [
+                {
+                  "type": "string",
+                  "minLength": 1,
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          }
+        },
+        "responsible_reviewer_ids": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "minItems": 0,
+          "uniqueItems": true
+        },
+        "signoff_ttl_seconds": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 900
+        }
+      }
     }
   },
   "$schema": "https://json-schema.org/draft/2020-12/schema",

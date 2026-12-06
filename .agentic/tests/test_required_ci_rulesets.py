@@ -101,6 +101,23 @@ class RequiredCIRulesetTests(unittest.TestCase):
                 result = self.decide(config, with_checks(observation(["squash"]), supplied))
                 self.assertEqual(expected, result["observed_rules_state"])
 
+    def test_duplicate_observed_contexts_refuse_ambiguous_app_bindings(self):
+        correct = {"context": "unit-tests", "integration_id": 42}
+        for duplicate in (correct, {"context": "unit-tests", "integration_id": 43},
+                          {"context": "unit-tests"}, {"context": "unit-tests", "integration_id": None}):
+            for checks in ([correct, duplicate], [duplicate, correct]):
+                with self.subTest(checks=checks):
+                    result = self.decide(accepted_config(), with_checks(observation(["squash"]), checks))
+                    self.assertEqual("UNOBSERVED", result["observed_rules_state"])
+                    self.assertEqual("BLOCKED", result["status"])
+                    self.assertTrue(result["observed_rules"]["adoption_allowed"])
+                    post = with_checks(observation(["squash"], observed_at=AFTER), checks)
+                    result = self.decide(accepted_config(), observation(),
+                                         owner_outcome="APPLIED", post_observation=post)
+                    self.assertEqual("UNOBSERVED", result["post_action_observation"]["state"])
+                    self.assertEqual("MISSING", result["final_rules_state"])
+                    self.assertEqual("BLOCKED", result["status"])
+
     @skip_unless_source_repo()
     def test_adoption_output_offers_project_checks_without_a_rules_precondition(self):
         from agentic import adoption_config, installer

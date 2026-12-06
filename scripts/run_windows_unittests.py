@@ -1,15 +1,16 @@
 #!/usr/bin/env python3
-"""Run one of twelve deterministic Windows unittest shards.
+"""Run one of fourteen deterministic Windows unittest shards.
 
 From the repository root: python -B scripts/run_windows_unittests.py --shard 0
 Add --list to guard all allocations and print this shard without importing tests.
 Paths are repository-relative POSIX strings. Measured heavy modules have fixed
 owners in HEAVY_MODULE_SHARDS; every other module uses the unsigned big-endian
-SHA-256 of its UTF-8 path modulo twelve. Adding a path cannot move existing paths.
+SHA-256 of its UTF-8 path modulo twelve. New measured owners use shards 12 and 13;
+adding a path cannot move existing paths.
 Each shard's paths are sorted by Unicode code point. Modules in WINDOWS_CASE_SPLITS
 are the only exceptions to whole-module
 sharding: each is selected in both of its shards, and each shard runs a fixed,
-disjoint half of its test methods (the named first half, or everything else).
+disjoint half of its test cases (the named first half, or everything else).
 Each suite uses a fresh interpreter, the repository cwd and its Linux CI
 discovery top-level contract. Selection is logged before any child is launched;
 discovery and completed module-suite records must match it exactly.
@@ -32,7 +33,9 @@ import unittest
 SUITES = ('.agentic/tests', 'scripts/tests', 'global/awf/tests',
           'global/awf-portable/tests')
 EXPLICIT_TOP = frozenset(SUITES[:2])
-SHARDS = (0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11)
+SHARDS = (0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13)
+# Preserve the existing hash allocation; extra shards have measured fixed owners.
+HASH_SHARD_COUNT = 12
 # test_upgrade_matrix exceeded the Windows job budget on Python 3.13.
 # Split it by test method: shard 1 runs UPGRADE_MATRIX_FIRST_HALF and shard 8 runs the rest
 # (about 943 s and 922 s of the 1865 s measured on 3.13 locally;
@@ -65,58 +68,85 @@ SPLIT_MODULES = {UPGRADE_MATRIX: ((1, 8), UPGRADE_MATRIX_FIRST_HALF)}
 INSTALLED_ADOPTER_CONFIGURATION = 'scripts/tests/test_installed_adopter_configuration.py'
 # Keep Windows unit-case splits separate from SPLIT_MODULES: the installed
 # self-test planner consumes that shared table with its own nine-shard policy.
+# Owner decision, 4 December: split Jira owner-policy methods across two shards
+# and relocate an existing shard-8 split portion. No per-case elapsed times were
+# recorded: name the first 37 sorted class-qualified cases; the complement
+# contains the other 37, including tests inherited by distinct classes.
+# Move only the O3 adopter half from 8 to 12; upgrade halves remain on 1 and 8.
+JIRA_OWNER_POLICY = '.agentic/tests/test_awf307_jira_owner_policy.py'
+JIRA_OWNER_POLICY_FIRST_HALF = frozenset({
+    'JiraBatchClosurePolicyTests.test_a_contract_and_keyword_both_required',
+    'JiraBatchClosurePolicyTests.test_adapter_without_controller_context_keeps_refusal',
+    'JiraBatchClosurePolicyTests.test_ambiguous_multiple_worktrees_cannot_choose_policy',
+    'JiraBatchClosurePolicyTests.test_b_complete_latest_actor_and_provider_time_required',
+    'JiraBatchClosurePolicyTests.test_both_opt_outs_coexist_without_rootless_global_lift',
+    'JiraBatchClosurePolicyTests.test_both_opt_outs_preserve_instrumented_non_done_history',
+    'JiraBatchClosurePolicyTests.test_c_readable_complete_identity_bound_journal_required',
+    'JiraBatchClosurePolicyTests.test_callback_cannot_substitute_the_shared_closure_provider',
+    'JiraBatchClosurePolicyTests.test_d_attempted_or_unknown_batch_intent_keeps_hold',
+    'JiraBatchClosurePolicyTests.test_d_batch_held_before_write_does_not_block_owner_closure',
+    'JiraBatchClosurePolicyTests.test_different_controller_account_refuses',
+    'JiraBatchClosurePolicyTests.test_drift_refuses',
+    'JiraBatchClosurePolicyTests.test_e_inflight_ordinary_claim_keeps_ticket_held',
+    'JiraBatchClosurePolicyTests.test_e_live_issue_writer_cannot_be_reconciled',
+    'JiraBatchClosurePolicyTests.test_empty_history_refuses_shared_actor_but_preserves_distinct_owner',
+    'JiraBatchClosurePolicyTests.test_epics_never_transition_under_opt_out',
+    'JiraBatchClosurePolicyTests.test_explicit_host_root_supports_multiple_worktrees',
+    'JiraBatchClosurePolicyTests.test_feature_ref_cannot_enable_exception',
+    'JiraBatchClosurePolicyTests.test_missing_operation_history_stays_held',
+    'JiraBatchClosurePolicyTests.test_null_preserves_distinct_owner_closure',
+    'JiraBatchClosurePolicyTests.test_null_preserves_same_actor_refusal_message',
+    'JiraBatchClosurePolicyTests.test_policy_drift_after_adapter_read_refuses_before_retention',
+    'JiraBatchClosurePolicyTests.test_recovery_abandoned_intent_never_counts_as_owner_closure',
+    'JiraBatchClosurePolicyTests.test_recovery_never_counts_an_attempted_or_unknown_done',
+    'JiraBatchClosurePolicyTests.test_retained_adapter_reobserves_same_complete_history',
+    'JiraBatchClosurePolicyTests.test_returned_annotation_cannot_mutate_the_accepted_policy_pin',
+    'JiraBatchClosurePolicyTests.test_supplied_working_feature_policy_never_enables',
+    'JiraBatchClosurePolicyTests.test_unenrolled_host_policy_root_refuses',
+    'JiraBatchClosurePolicyTests.test_working_file_cannot_enable_default_policy_exception',
+    'JiraConfigurationTests.test_exact_account_warns_without_authority',
+    'JiraConfigurationTests.test_invalid_accounts_refuse',
+    'JiraConfigurationTests.test_null_and_absent_keep_reports',
+    'JiraControllerPolicyTests.test_a_contract_and_keyword_both_required',
+    'JiraControllerPolicyTests.test_adapter_without_controller_context_keeps_refusal',
+    'JiraControllerPolicyTests.test_ambiguous_multiple_worktrees_cannot_choose_policy',
+    'JiraControllerPolicyTests.test_b_complete_latest_actor_and_provider_time_required',
+    'JiraControllerPolicyTests.test_both_opt_outs_coexist_without_rootless_global_lift',
+})
 WINDOWS_CASE_SPLITS = {
     **SPLIT_MODULES,
-    INSTALLED_ADOPTER_CONFIGURATION: ((9, 8), frozenset({
+    JIRA_OWNER_POLICY: ((10, 13), JIRA_OWNER_POLICY_FIRST_HALF),
+    INSTALLED_ADOPTER_CONFIGURATION: ((9, 12), frozenset({
         'test_installed_tests_pass_with_non_default_adopter_configuration',
     })),
 }
-# Rebalance using 30 November STYLE suite-wall/module times and 1 December
-# nonnegative hosted medians. The local machine had five concurrent writers.
-# Hosted seconds = local seconds * median hosted shard minutes * 60 / summed
-# local unittest suite-wall seconds. Factors for shards 0-11 (rounded here):
-# 0.440774112, 0.357350248, 0.598924769, 0.468557177, 0.496011203, 0.301926379,
-# 0.361557227, 0.481024436, 0.301248231, 0.186904026, 0.580291772, 0.222983148.
-# Moves (local seconds -> hosted seconds, using unrounded original factors):
-# test_awf243_review_regressions: 4->1, 1759.242 -> 872.604 s.
-# test_awf242_pre_a7: 1->0, 273.513 -> 97.740 s.
-# test_ac42_e2e: 10->4, 714.707 -> 414.739 s.
-# test_reporting_policy_review: 10->11, 568.874 -> 330.113 s.
-# test_awf238_pre_review: 10->11, 326.798 -> 189.638 s.
-# test_awf244_controller_wiring: 8->7, 1121.355 -> 337.806 s.
-# test_awf244_recovery: 8->11, 603.963 -> 181.943 s.
-# test_awf307_jira_whole_repository: 8->3, 208.412 -> 62.784 s.
-# test_review_policy: 8->3, 139.589 -> 42.051 s.
-# Retain slowest nonnegative hosted totals as baselines; subtract/add each
-# moved module's estimate. Reserve 25 extra minutes on shard 8 for PR 317's
-# O3 installed-isolation case (about 2170 local s, 22-25 hosted minutes).
-# The original adopter case remains on shard 9; upgrade halves stay fixed.
-# Slice 2 uses PR 323 run 46636306069's slowest Python 3.11-3.13 job
-# minutes as the baseline, retaining the S1b scaling factors above.
-# Further whole-module moves (local seconds -> estimated hosted seconds):
-# test_reporting_e9_regressions: 4->1, 585.456 -> 290.393 s.
-# test_ac42_e2e: 4->8, 714.707 -> 414.739 s.
-# test_upgrade_195: 2->1, 330.182 -> 197.754 s.
-# test_awf242_pre_a4: 10->0, 374.232 -> 217.164 s.
-# Slowest-version minutes for shards 0-11 before these moves:
-# 38, 31, 47, 42, 54, 39, 41, 42, 11, 44, 46, 41.
-# Estimated minutes after these moves, rounded upward to two decimals:
-# 41.62, 39.14, 43.71, 42.00, 42.25, 39.00, 41.00, 42.00, 17.92, 44.00, 42.39, 41.00.
-# Reserve 25 extra minutes on shard 8 for PR 317's O3 installed-isolation
-# case (about 2170 local s, 22-25 hosted minutes): shard 8 becomes 42.92.
-# The original adopter case remains on shard 9; upgrade halves stay fixed.
-# The overall slowest estimate is 44.00 minutes both before and after O3.
-# All four moved modules are below 500 hosted seconds. Preserve existing
-# heavy owners; retained shard 2 tension remains settings-second-look
-# 586.138 s and publish-release 660.329 s, without adding another heavy pair.
-# Whole-module hashing covers all unpinned paths. Estimates are planning
-# evidence; fresh hosted validation remains needed for runner load, Python
-# versions and newer unmeasured modules. The 60-minute limit is unchanged.
-# Installed/release self-tests retain their fixed nine-shard allocation in
-# plan_installed_self_test.py; changes here must not move installed selections.
+# AWF-327: measured rebalance from PR 322 run 47143119495 (3 December).
+# For each original shard, scale hosted 3.11 module_result seconds to the
+# slowest supplied job duration or its full logged elapsed time (rounded up
+# to seconds), including job overhead.
+# Shards 5/6 have no hosted events: use their relative Windows module times
+# from the same candidate's full local run, scaled to 2908/3605 hosted seconds.
+# Local runs were loaded: use other local timings only as relative crosschecks.
+# The supplied main comparison log contains selection only, no elapsed events.
+# Ignore PR-only modules for assignment, reserving their measured 32.32 minutes
+# on their unchanged hash owners for roughly 174 incoming tests.
+# Before, slowest-version estimated minutes for shards 0-11 (base modules):
+# 38.50, 49.68, 44.97, 49.79, 53.54, 45.64, 44.58, 43.22, 58.82, 49.81, 56.14, 49.02.
+# Total 583.67 minutes cannot fit 12*45. Thirteen leaves only 1.33 minutes,
+# insufficient for the incoming tests; fourteen preserves their headroom.
+# After, estimated base minutes for shards 0-13:
+# 44.77, 34.42, 43.61, 43.65, 44.54, 41.23, 28.72, 44.73, 44.29, 42.17, 43.29, 41.30, 44.35, 42.65.
+# Including the incoming reserve (not assigned on this base):
+# 44.77, 43.85, 43.91, 43.65, 44.54, 44.06, 44.23, 44.73, 44.29, 43.85, 43.52, 43.65, 44.35, 42.65.
+# Maximum falls from 58.82 to 44.77 minutes (rounded upward); total headroom
+# below 45 minutes is 46.34 minutes, 14.02 after the incoming reserve.
+# Estimates require fresh hosted confirmation: cancelled shard 6 is censored,
+# load/version effects vary, and the Jira split is balanced by case count.
+# Keep the unchanged 60-minute timeout and installed nine-shard planner.
 HEAVY_MODULE_SHARDS = {
     '.agentic/tests/test_adoption_status.py': 5,
     '.agentic/tests/test_awf117_provenance_gate.py': 6,
+    '.agentic/tests/test_awf238_legacy_receipt.py': 10,
     '.agentic/tests/test_awf238_migration_identity.py': 7,
     '.agentic/tests/test_awf238_owner_boundary.py': 2,
     '.agentic/tests/test_awf238_pre_f3.py': 9,
@@ -128,16 +158,18 @@ HEAVY_MODULE_SHARDS = {
     '.agentic/tests/test_awf242_pre_a10.py': 0,
     '.agentic/tests/test_awf242_pre_a4.py': 0,
     '.agentic/tests/test_awf242_pre_a7.py': 0,
+    '.agentic/tests/test_awf242_pre_a9.py': 7,
+    '.agentic/tests/test_awf242_refresh_review.py': 6,
     '.agentic/tests/test_awf242_settings_pr.py': 1,
     '.agentic/tests/test_awf242_settings_second_look.py': 2,
     '.agentic/tests/test_awf243_operator_recovery.py': 11,
-    '.agentic/tests/test_awf243_review_regressions.py': 1,
+    '.agentic/tests/test_awf243_review_regressions.py': 8,
     '.agentic/tests/test_awf244_controller_wiring.py': 7,
     '.agentic/tests/test_awf244_policy_rules.py': 11,
     '.agentic/tests/test_awf244_recovery.py': 11,
-    '.agentic/tests/test_awf244_settings_pr.py': 6,
+    '.agentic/tests/test_awf244_settings_pr.py': 13,
     '.agentic/tests/test_awf244_window_regressions.py': 11,
-    '.agentic/tests/test_awf307_authorization_owner_policy.py': 4,
+    '.agentic/tests/test_awf307_authorization_owner_policy.py': 10,
     '.agentic/tests/test_awf307_combined_visibility.py': 10,
     '.agentic/tests/test_awf307_controller_owner_policy.py': 3,
     '.agentic/tests/test_awf307_excluded_refusal_proofs.py': 4,
@@ -145,22 +177,24 @@ HEAVY_MODULE_SHARDS = {
     '.agentic/tests/test_awf307_jira_owner_policy.py': 10,
     '.agentic/tests/test_awf307_jira_production_counts.py': 1,
     '.agentic/tests/test_awf307_jira_whole_repository.py': 3,
-    '.agentic/tests/test_awf307_o1c_regressions.py': 11,
+    '.agentic/tests/test_awf307_o1c_regressions.py': 8,
     '.agentic/tests/test_awf307_queue_owner_policy.py': 2,
     '.agentic/tests/test_awf307_review_completion_owner_policy.py': 7,
-    '.agentic/tests/test_bootstrap_configuration.py': 9,
+    '.agentic/tests/test_awf307_sync2_regressions.py': 1,
+    '.agentic/tests/test_bootstrap_configuration.py': 0,
     '.agentic/tests/test_continuous_controller_planning.py': 3,
     '.agentic/tests/test_controller_switches_195.py': 9,
     '.agentic/tests/test_five_slot_acceleration.py': 7,
+    '.agentic/tests/test_heavy_validation.py': 8,
     '.agentic/tests/test_host_process.py': 6,
     '.agentic/tests/test_integration_queue.py': 4,
-    '.agentic/tests/test_module_import_isolation.py': 5,
+    '.agentic/tests/test_module_import_isolation.py': 12,
     '.agentic/tests/test_provenance.py': 11,
     '.agentic/tests/test_provision_runtime.py': 0,
     '.agentic/tests/test_publication.py': 6,
     '.agentic/tests/test_reference_controller_adapter_install.py': 0,
     '.agentic/tests/test_reporting_boundary.py': 2,
-    '.agentic/tests/test_reporting_e10_regressions.py': 3,
+    '.agentic/tests/test_reporting_e10_regressions.py': 11,
     '.agentic/tests/test_reporting_e11_regressions.py': 3,
     '.agentic/tests/test_reporting_e12_regressions.py': 7,
     '.agentic/tests/test_reporting_e13_regressions.py': 1,
@@ -242,7 +276,7 @@ def allocate(modules):
             else:
                 shard = HEAVY_MODULE_SHARDS.get(path)
                 if shard is None:
-                    shard = int.from_bytes(hashlib.sha256(path.encode('utf-8')).digest(), 'big') % len(SHARDS)
+                    shard = int.from_bytes(hashlib.sha256(path.encode('utf-8')).digest(), 'big') % HASH_SHARD_COUNT
                 shards[shard].append(path)
         allocation[suite] = {shard: sorted(paths) for shard, paths in shards.items()}
     return allocation
@@ -291,17 +325,23 @@ def split_cases(path, tests, shard):
     if any(type(case).__module__ == 'unittest.loader' for case in cases):
         # Import errors and module-level skips stay visible in both shards.
         return tests
-    names = [getattr(case, '_testMethodName', None) for case in cases]
+    names = [f'{type(case).__qualname__}.{case._testMethodName}' for case in cases]
     if len(names) != len(set(names)):
         raise ValueError(f'{path}: split test names are not unique')
-    absent = sorted(first_half - set(names))
+    # Legacy upgrade/adopter selectors stay method-only so the installed
+    # planner and their shard assignments remain unchanged. Resolve them to
+    # qualified identities before partitioning; Jira selectors are qualified.
+    methods = [case._testMethodName for case in cases]
+    qualified_first_half = {name for name, method in zip(names, methods)
+                            if name in first_half or method in first_half}
+    absent = sorted(first_half - set(names) - set(methods))
     if absent:
         raise ValueError(f'{path}: split names not discovered: {absent}')
-    if not set(names) - first_half:
+    if not set(names) - qualified_first_half:
         raise ValueError(f'{path}: split second half is empty')
     first = shards.index(shard) == 0
     return unittest.TestSuite([case for case, name in zip(cases, names)
-                               if (name in first_half) == first])
+                               if (name in qualified_first_half) == first])
 
 
 def reconcile(selected, executed):

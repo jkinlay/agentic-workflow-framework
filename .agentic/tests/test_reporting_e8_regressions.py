@@ -2,6 +2,7 @@ from test_reporting_fixtures import reporting_policy_snapshot
 """Pre-E8: production controller/outbox, synthetic network and observations only."""
 from copy import deepcopy
 from datetime import timedelta
+import math
 import os
 from pathlib import Path
 import subprocess
@@ -15,7 +16,109 @@ import test_reporting_e6_regressions as e6
 from test_reporting_e5_regressions import legacy_intent
 from agentic import ValidationError
 from agentic.canonical import timestamp
+import agentic.reporting.bounded as bounded
 from agentic.reporting.delivery import DeliveryOutbox
+import agentic.reporting.runtime as runtime
+
+
+def bounded_stage(turn):
+    """Run one controller turn and time its documented 45-second stage.
+
+    The stage is anchored on entry to the first DeliveryBudget constructor, whose own
+    deadlines are DESTINATION_SECONDS and then HTTP_TIMEOUT_SECONDS later. It
+    covers candidate checks, delivery, cancellation and joins up to the last
+    drain. Storage and host work outside the budget are excluded, as documented.
+    """
+    created, ended = [], []
+    original_init, original_drain = bounded.DeliveryBudget.__init__, runtime.drain
+
+    def init(budget, *args, **kwargs):
+        created.append(time.monotonic())
+        original_init(budget, *args, **kwargs)
+
+    def drain(*args, **kwargs):
+        try:
+            return original_drain(*args, **kwargs)
+        finally:
+            ended.append(time.monotonic())
+
+    with patch.object(bounded.DeliveryBudget, '__init__', init), patch.object(runtime, 'drain', drain):
+        turn()
+    if not created or not ended:
+        return None
+    if not all(math.isfinite(anchor) for anchor in created + ended):
+        raise AssertionError('bounded_stage: non-finite timing anchor')
+    start = min(created)
+    if any(end < start for end in ended):
+        raise AssertionError('bounded_stage: drain ended before first budget')
+    stage = max(ended) - start
+    if not math.isfinite(stage) or stage < 0:
+        raise AssertionError('bounded_stage: invalid stage duration')
+    return stage
+
+
+class BoundedStageTests(unittest.TestCase):
+    def test_constructor_entry_includes_time_before_budget_deadline(self):
+        clock = [100.0]
+        original_init = bounded.DeliveryBudget.__init__
+
+        def delayed_init(budget):
+            clock[0] += 46
+            original_init(budget)
+
+        def turn():
+            budget = bounded.DeliveryBudget()
+            self.assertEqual(budget.stage_deadline, 191)
+            clock[0] += .01
+            runtime.drain()
+
+        with patch.object(bounded.DeliveryBudget, '__init__', delayed_init), \
+                patch.object(bounded, 'monotonic', lambda: clock[0]), \
+                patch.object(time, 'monotonic', lambda: clock[0]), \
+                patch.object(runtime, 'drain', lambda: None):
+            stage = bounded_stage(turn)
+        self.assertIsNotNone(stage)
+        self.assertAlmostEqual(stage, 46.01)
+        self.assertGreater(stage, bounded.DESTINATION_SECONDS + bounded.HTTP_TIMEOUT_SECONDS)
+
+    def test_any_drain_before_first_budget_is_rejected(self):
+        for later_drain in (False, True):
+            with self.subTest(later_drain=later_drain):
+                clock = [100.0]
+
+                def turn():
+                    runtime.drain()
+                    clock[0] = 101
+                    bounded.DeliveryBudget()
+                    if later_drain:
+                        clock[0] = 102
+                        runtime.drain()
+
+                with patch.object(time, 'monotonic', lambda: clock[0]), \
+                        patch.object(runtime, 'drain', lambda: None), \
+                        self.assertRaisesRegex(AssertionError, 'drain ended before first budget'):
+                    bounded_stage(turn)
+
+    def test_nonfinite_anchors_are_rejected(self):
+        for start, end in ((float('nan'), 101), (100, float('nan')),
+                           (float('-inf'), 101), (100, float('inf'))):
+            with self.subTest(start=start, end=end), \
+                    patch.object(time, 'monotonic', side_effect=[start, end]), \
+                    patch.object(runtime, 'drain', lambda: None), \
+                    self.assertRaisesRegex(AssertionError, 'non-finite timing anchor'):
+                bounded_stage(lambda: (bounded.DeliveryBudget(), runtime.drain()))
+
+    def test_nonfinite_stage_from_finite_anchors_is_rejected(self):
+        with patch.object(time, 'monotonic', side_effect=[-1e308, 1e308]), \
+                patch.object(runtime, 'drain', lambda: None), \
+                self.assertRaisesRegex(AssertionError, 'invalid stage duration'):
+            bounded_stage(lambda: (bounded.DeliveryBudget(), runtime.drain()))
+
+    def test_missing_budget_or_drain_returns_none(self):
+        with patch.object(runtime, 'drain', lambda: None):
+            for turn in (lambda: None, bounded.DeliveryBudget, runtime.drain):
+                with self.subTest(turn=turn):
+                    self.assertIsNone(bounded_stage(turn))
 
 
 class E8ControllerTests(unittest.TestCase):
@@ -75,9 +178,7 @@ class E8ControllerTests(unittest.TestCase):
         self.helper.listed = []
         self.network.before_call = None
         slow = True
-        started = time.monotonic()
-        self.cycle('2026-11-10T10:00:01Z')
-        elapsed = time.monotonic() - started
+        stage = bounded_stage(lambda: self.cycle('2026-11-10T10:00:01Z'))
         alive = [t for t in threading.enumerate() if t.name.startswith('awf-report-')]
         states = deepcopy(self.status()['deliveries'])
         posts = deepcopy(self.network.posts)
@@ -87,7 +188,13 @@ class E8ControllerTests(unittest.TestCase):
         late_states = self.status()['deliveries'] != states
         for thread in alive:
             thread.join(60)
-        self.assertLess(elapsed, 45)
+        # Time the documented budget stage rather than the whole turn, and check
+        # the product's own non-quiescence record.
+        self.assertIsNotNone(stage)
+        self.assertLess(stage, bounded.DESTINATION_SECONDS + bounded.HTTP_TIMEOUT_SECONDS)
+        with self.helper.store.connection() as db:
+            self.assertEqual([], db.execute(
+                "SELECT key FROM controller_meta WHERE key LIKE 'reporting-worker-timeout:%'").fetchall())
         self.assertTrue(observations)
         self.assertEqual(alive, [])
         self.assertFalse(late_posts)

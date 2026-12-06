@@ -322,7 +322,7 @@
         "workflow_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
         "min_tests_executed": 1,
         "verifies_history": false,
-        "workflow_blob_sha": "67e1bc1feaf13df39eb09079444d797b17549186"
+        "workflow_blob_sha": "1e119e66a2d2d800c98b72ae782403c87594018e"
       }
     ],
     "max_evidence_age_seconds": 1800,

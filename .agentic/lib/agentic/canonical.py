@@ -22,7 +22,8 @@ def _pairs(items):
     result = {}
     for key, value in items:
         if key in result:
-            raise ValidationError(f"Duplicate mapping key: {key}")
+            from .child_process import sanitize_validation_message
+            raise ValidationError("Duplicate mapping key: " + sanitize_validation_message(key))
         result[key] = value
     return result
 
@@ -42,8 +43,12 @@ def validate_value(value: Any, depth=0):
     elif isinstance(value, str):
         try:
             value.encode("utf-8", errors="strict")
-        except UnicodeError as exc:
-            raise ValidationError("Invalid Unicode scalar value") from exc
+        except UnicodeError:
+            pass
+        else:
+            return
+        # Raising outside the handler drops both the raw cause and context.
+        raise ValidationError("Invalid Unicode scalar value") from None
     elif value is None or isinstance(value, bool):
         pass
     elif isinstance(value, int):
@@ -53,21 +58,63 @@ def validate_value(value: Any, depth=0):
         raise ValidationError("Only JSON values with integer numbers are supported")
 
 
+def _check_json_nesting(text: str):
+    # Bound parser recursion independently of the Python JSON implementation.
+    # A root container is depth zero; 65 containers can end in an empty leaf.
+    depth = 0
+    quoted = escaped = False
+    for character in text:
+        if quoted:
+            if escaped:
+                escaped = False
+            elif character == "\\":
+                escaped = True
+            elif character == '"':
+                quoted = False
+        elif character == '"':
+            quoted = True
+        elif character in "[{":
+            depth += 1
+            if depth > 65:
+                raise ValidationError("Document nesting exceeds 64 levels")
+        elif character in "]}":
+            depth -= 1
+
+
 def loads(text: str):
-    if len(text.encode("utf-8")) > MAX_DOCUMENT_BYTES:
+    encoded = None
+    try:
+        encoded = text.encode("utf-8")
+    except UnicodeError:
+        pass
+    if encoded is None:
+        raise ValidationError("Invalid Unicode scalar value") from None
+    if len(encoded) > MAX_DOCUMENT_BYTES:
         raise ValidationError("Document exceeds 8 MiB")
+    _check_json_nesting(text)
     try:
         value = json.loads(text, object_pairs_hook=_pairs)
+    except ValidationError:
+        raise
+    except (ValueError, RecursionError):
+        pass
+    else:
         validate_value(value)
         return value
-    except (ValueError, RecursionError) as exc:
-        raise ValidationError(f"Invalid JSON: {exc}") from exc
+    raise ValidationError("Invalid JSON document") from None
 
 
 def load(path: Path):
     data = snapshot_file(path, maximum=MAX_DOCUMENT_BYTES).data
     if path.suffix.lower() == ".json":
-        return loads(data.decode("utf-8"))
+        text = None
+        try:
+            text = data.decode("utf-8")
+        except UnicodeError:
+            pass
+        if text is None:
+            raise ValidationError("Invalid UTF-8 JSON document") from None
+        return loads(text)
     return load_yaml(data)
 
 
@@ -89,10 +136,14 @@ def load_yaml(data):
     StrictLoader.add_constructor(yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, mapping)
     try:
         value = yaml.load(data.decode("utf-8"), Loader=StrictLoader)
+    except ValidationError:
+        raise
+    except (yaml.YAMLError, UnicodeError, RecursionError):
+        pass
+    else:
         validate_value(value)
         return value
-    except (yaml.YAMLError, UnicodeError, RecursionError) as exc:
-        raise ValidationError(f"Invalid YAML: {exc}") from exc
+    raise ValidationError("Invalid YAML document") from None
 
 
 def canonical(value) -> bytes:
@@ -147,8 +198,9 @@ def timestamp(value: str) -> datetime:
         raise ValidationError("Timestamp must be RFC3339 with explicit timezone")
     try:
         return datetime.fromisoformat(value.replace("Z", "+00:00")).astimezone(timezone.utc)
-    except ValueError as exc:
-        raise ValidationError(f"Invalid timestamp: {value}") from exc
+    except ValueError:
+        pass
+    raise ValidationError("Invalid timestamp value") from None
 
 
 def jira_timestamp(value: str) -> datetime:

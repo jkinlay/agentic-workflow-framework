@@ -14,9 +14,68 @@ from .installer import verify_installed
 from .policy import inspect_config, validate_config
 from .output import configure_streams, emit_json, json_text, require_ascii_line
 from .safeio import snapshot_file
-from .child_process import render_bounded_diagnostic
+from .child_process import render_bounded_diagnostic, sanitize_validation_message
+
+
+class _DiagnosticParser(argparse.ArgumentParser):
+    def error(self, message):
+        super().error(sanitize_validation_message(message))
+
+
+def _sanitize_cli_diagnostics(value, *, preserve_context=False):
+    """Cover exception fields, warning values and keys before JSON escaping."""
+    if isinstance(value, str):
+        return sanitize_validation_message(value, preserve_context=preserve_context)
+    if isinstance(value, dict):
+        return {_sanitize_cli_diagnostics(key, preserve_context=preserve_context):
+                _sanitize_cli_diagnostics(child, preserve_context=preserve_context)
+                for key, child in value.items()}
+    if isinstance(value, list):
+        return [_sanitize_cli_diagnostics(child, preserve_context=preserve_context) for child in value]
+    return value
+
 
 RENDER_INPUT_MAXIMUM = 1_048_576
+
+
+def _register_jira_plan_commands(sub):
+    parser = sub.add_parser('jira-plan', help='Reviewed specification planning; only apply dispatches Jira writes')
+    commands = parser.add_subparsers(dest='jira_plan_command', required=True)
+    p = commands.add_parser('apply', help='Apply a plan using its retained verified owner comment')
+    p.add_argument('--plan', required=True)
+    p.add_argument('--approval', required=True)
+    p.add_argument('--adapter-module', type=Path, help='Absolute reviewed controller adapter path')
+    p.add_argument('--adapter-sha256', help='Reviewed adapter SHA-256 pin')
+    p.add_argument('--adapter-config', type=Path, help='Controller host adapter configuration')
+    p = commands.add_parser('propose', help='Validate proposal; create new sealed JSON plan and Markdown preview')
+    p.add_argument('--spec', required=True, help='Accepted specification, relative to --root; acceptance is a caller prerequisite')
+    p.add_argument('--proposal', required=True)
+    p.add_argument('--config', default='.agentic/PROJECT_CONFIG.yaml', help='Reviewed planning configuration JSON, relative to --root')
+    p.add_argument('--output', help='New plan path; default PROPOSAL.plan.json')
+    p.add_argument('--preview', help='New Markdown path; default PROPOSAL.preview.md')
+    p = commands.add_parser('check', help='Run mechanical checker; retain bound reviews in protected controller state')
+    for name in ('spec', 'proposal', 'config', 'plan', 'existing', 'review'):
+        p.add_argument('--' + name)
+    p.add_argument('--previous', action='append', default=[])
+    p.add_argument('--ticket', help='Controller ticket key; required for review admission')
+    for name in ('approve-request', 'review-decision-request', 'verify-approval'):
+        p = commands.add_parser(name, help={
+            'approve-request': 'Emit pre-issued owner request after retained PASS',
+            'review-decision-request': 'Request owner permission for one review after the failed cap',
+            'verify-approval': 'Verify owner comment through the host provider adapter; consume once'}[name])
+        for field in ('plan', 'spec', 'review', 'config'):
+            p.add_argument('--' + field, required=True, help='Explicit relative input path')
+        p.add_argument('--now', help='Explicit offline UTC time override, as for verify-authorization')
+        if name != 'verify-approval':
+            p.add_argument('--actor', required=True, type=int, help='Configured trusted owner ID')
+            p.add_argument('--ticket', required=True, help='Controller ticket key for retained review history')
+            p.add_argument('--number', required=True, type=int, help='Project GitHub issue or PR number')
+            p.add_argument('--target-kind', choices=('issue', 'pr'), default='pr')
+            p.add_argument('--previous', action='append', default=[])
+            p.add_argument('--output', required=True, help='New immutable request file, relative to --root')
+        else:
+            p.add_argument('--request', required=True)
+            p.add_argument('--approval', required=True)
 
 
 def local_semantics(name, value):
@@ -130,9 +189,10 @@ def _load_cli_disposition_context(config, workflow, contracts, bundle_path,
 
 def main(argv=None, default_root=None):
     configure_streams()
-    parser = argparse.ArgumentParser(description=f"Agentic Workflow {VERSION} offline evidence tools; native streams use the host's delegation tools and PR automation uses review_loop.py")
+    parser = _DiagnosticParser(description=f"Agentic Workflow {VERSION} offline evidence tools; native streams use the host's delegation tools and PR automation uses review_loop.py")
     parser.add_argument("--root", type=Path, default=default_root or Path.cwd())
     sub = parser.add_subparsers(dest="command", required=True)
+    _register_jira_plan_commands(sub)
     sub.add_parser("verify-installation")
     reporting_parser = sub.add_parser('reporting-status', help='Read effective reporting settings, channel delivery and coverage; no providers or writes')
     reporting_parser.add_argument('--state', type=Path, required=True)
@@ -277,6 +337,9 @@ def main(argv=None, default_root=None):
     visibility = []
     try:
         root = args.root.absolute()
+        if args.command == 'jira-plan':
+            from .jira_plan_commands import run_command
+            return run_command(args)
         if args.command in {'verify-installation', 'verify-authorization', 'validate-config', 'doctor'}:
             from .shared_owner_policy import shared_owner_warnings
             try:
@@ -693,5 +756,6 @@ def main(argv=None, default_root=None):
         if diagnostic_warnings:
             output['warnings'] = diagnostic_warnings
         output = with_jira_owner_warnings(output, visibility)
-        emit_json(output, stream=sys.stderr)
+        emit_json(_sanitize_cli_diagnostics(
+            output, preserve_context=args.command == "validate-record"), stream=sys.stderr)
         return 2

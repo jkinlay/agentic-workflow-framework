@@ -38,11 +38,18 @@ class RoundOneTests(unittest.TestCase):
         before = owner.stat().st_mode
         original = qualification._named_streams
         substituted = []
+        pinned = []
 
         def capture(probe):
             result = original(probe)
             try:
                 probe.rename(probe.with_name(probe.name + '-original'))
+            except PermissionError as error:
+                self.assertEqual('nt', os.name, 'only Windows pinning may prevent substitution')
+                self.assertIn(error.winerror, (5, 32), 'expected Windows deny-delete sharing')
+                self.assertTrue(probe.exists(), 'the pinned original must remain present')
+                pinned.append(probe)
+            else:
                 if directory:
                     probe.mkdir()
                     (probe / 'owner').write_bytes(b'OWNER DATA')
@@ -51,16 +58,17 @@ class RoundOneTests(unittest.TestCase):
                 else:
                     probe.write_bytes(b'OWNER DATA')
                 substituted.append(probe)
-            except PermissionError:
-                pass  # Native Windows deny-delete sharing pins the original.
             return result
 
-        with patch.object(qualification, '_named_streams', capture):
+        with patch.object(qualification, '_named_streams', side_effect=capture) as seam:
             try:
                 qualification._creation_state(project, 'new/leaf' + ('/' if directory else ''),
                                               directory=directory)
             except (ValueError, OSError):
                 pass
+        seam.assert_called_once()
+        self.assertEqual(1, len(substituted) + len(pinned),
+                         'expected a successful substitution or observed Windows pinning')
         self.assertEqual(b'OWNER DATA', owner.read_bytes())
         self.assertEqual(before, owner.stat().st_mode)
         for probe in substituted:

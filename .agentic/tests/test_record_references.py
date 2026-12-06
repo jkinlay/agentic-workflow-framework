@@ -79,6 +79,9 @@ class RecordReferenceTests(unittest.TestCase):
             return validate_closeout(value, ROOT, self.contracts, reference_reader=reader)
 
     def test_matching_references_pass_and_never_grant_authority(self):
+        self.state.update(head_sha=self.ready_gate["candidate"]["head_sha"],
+                          tree_sha=self.ready_gate["candidate"]["head_tree_sha"],
+                          base_sha=self.ready_gate["candidate"]["target_base_sha"])
         self.closeout["references"] = [reference(self.artifact)]
         self.ready_gate["references"] = [reference(self.artifact)]
         self.state["references"] = [state_reference(self.state)]
@@ -103,6 +106,152 @@ class RecordReferenceTests(unittest.TestCase):
         self.ready_gate["references"] = [reference(self.artifact)]
         with self.assertRaisesRegex(ValidationError, "UNVERIFIED"):
             validate_ready_gate_completion(self.ready_gate)
+
+    def test_cited_gate_binds_every_displayed_candidate_field_in_both_statuses(self):
+        for conclusion in ("NOT_READY", "READY_FOR_OWNER_AUTHORIZATION"):
+            gate = deepcopy(self.ready_gate)
+            gate.update(conclusion=conclusion, references=[reference(self.artifact)])
+            candidate = gate["candidate"]
+            current = dict(self.state, head_sha=candidate["head_sha"],
+                tree_sha=candidate["head_tree_sha"], base_sha=candidate["target_base_sha"],
+                pr_number=candidate["pr_number"], repository=candidate["repository"],
+                risk_tier=gate["risk_tier"])
+            self.contracts.validate("final-gate", gate)
+            self.assertIn("Reference:", render(current, gate=gate, reference_reader=self.reader))
+            changes = dict(head_sha="f" * 40, tree_sha="f" * 40, base_sha="f" * 40,
+                           pr_number=99, repository="other/project", risk_tier=3)
+            for field, value in changes.items():
+                for missing in (False, True) if field != "repository" else (False,):
+                    changed = deepcopy(current)
+                    if missing:
+                        changed.pop(field)
+                    else:
+                        changed[field] = value
+                    calls = []
+                    def reader(item):
+                        calls.append(item)
+                        return self.reader(item)
+                    with self.subTest(conclusion=conclusion, field=field, missing=missing):
+                        with self.assertRaises(ValidationError):
+                            render(changed, gate=gate, reference_reader=reader)
+                        self.assertEqual([], calls)
+
+    def test_matching_cited_gate_preserves_output_bytes_for_both_statuses(self):
+        from agentic.digest import footer
+        from agentic.references import citation_lines
+        for conclusion in ("NOT_READY", "READY_FOR_OWNER_AUTHORIZATION"):
+            gate = deepcopy(self.ready_gate)
+            gate["conclusion"] = conclusion
+            candidate = gate["candidate"]
+            current = dict(self.state, head_sha=candidate["head_sha"],
+                tree_sha=candidate["head_tree_sha"], base_sha=candidate["target_base_sha"])
+            legacy = render(current, gate=gate)
+            gate["references"] = [reference(self.artifact)]
+            expected = legacy.replace("\n\n" + footer(),
+                "\n" + "\n".join(citation_lines(gate)) + "\n\n" + footer())
+            with self.subTest(conclusion=conclusion):
+                self.assertEqual(expected, render(current, gate=gate, reference_reader=self.reader))
+
+    def test_authorization_refuses_every_candidate_mismatch_with_cited_gate(self):
+        from agentic.authorization import verify_record
+        (state, bundle, gate, request, authorization, delta, config, contracts,
+         registry, delta_registry, mode_registry) = queue_fixture.trusted_readiness()
+        content = bundle["review_round_receipts"][0]["result_json"].encode("utf-8")
+        gate["references"] = [reference(content)]
+        reader = lambda item: dict(identity=item["identity"], revision=item["revision"], content=content)
+        request = make_request(gate, contracts, queue_fixture.GATE_NOW, reference_reader=reader)
+        for key in ("request_id", "gate_id", "gate_hash", "candidate", "binding", "expires_at"):
+            authorization[key] = deepcopy(request[key])
+        for conclusion in ("NOT_READY", "READY_FOR_OWNER_AUTHORIZATION"):
+            cited = dict(gate, conclusion=conclusion)
+            for field, value in gate["candidate"].items():
+                changed = deepcopy(request)
+                changed["candidate"][field] = value + 1 if type(value) is int else (
+                    "f" * len(value) if field.endswith(("sha", "sha256")) else
+                    {"host": "https://other.example", "repository": "other/project",
+                     "target_base_branch": "other", "merge_method": "rebase"}[field])
+                signed = deepcopy(authorization)
+                signed["candidate"] = deepcopy(changed["candidate"])
+                reason = ("Gate/request candidate or policy mismatch" if conclusion ==
+                          "READY_FOR_OWNER_AUTHORIZATION" else "Final gate is not ready")
+                with self.subTest(conclusion=conclusion, field=field), self.assertRaisesRegex(ValidationError, reason):
+                    verify_record(signed, changed, cited, config, contracts,
+                        queue_fixture.GATE_NOW, reference_reader=reader)
+
+    def test_queue_refuses_cited_gate_with_changed_header_candidate_fields(self):
+        (state, bundle, gate, request, authorization, delta, config, contracts,
+         registry, delta_registry, mode_registry) = queue_fixture.trusted_readiness()
+        content = bundle["review_round_receipts"][0]["result_json"].encode("utf-8")
+        gate["references"] = [reference(content)]
+        reader = lambda item: dict(identity=item["identity"], revision=item["revision"], content=content)
+        for conclusion in ("NOT_READY", "READY_FOR_OWNER_AUTHORIZATION"):
+            for field, value in dict(head_sha="f" * 40, head_tree_sha="f" * 40,
+                    target_base_sha="f" * 40, pr_number=99, repository="other/project", risk_tier=3).items():
+                changed = deepcopy(gate)
+                changed["conclusion"] = conclusion
+                if field == "risk_tier":
+                    changed[field] = value
+                else:
+                    changed["candidate"][field] = value
+                result = queue_fixture.integration_status(state, 7, bundle, changed,
+                    request, authorization, delta, config=config, contracts=contracts,
+                    posting_collector_registry=registry, delta_review_observer_registry=delta_registry,
+                    mode_observer_registry=mode_registry, now=queue_fixture.GATE_NOW,
+                    reference_reader=reader)
+                with self.subTest(conclusion=conclusion, field=field):
+                    self.assertEqual("pending", result["status"])
+                    self.assertIn("does not match current framework evaluation", result["reason"])
+
+    def test_closeout_refuses_changed_candidate_under_old_authenticated_record(self):
+        case = closeout_fixture.IntegrationQueueCloseoutTests(methodName="runTest")
+        case.setUpClass()
+        self.addCleanup(case.tearDownClass)
+        record = case.record()
+        record["references"] = [reference(b"value = 2\n")]
+        arguments = case.gate(record, case.reconciliation(), return_args=True)
+        reader = lambda item: dict(identity=item["identity"], revision=item["revision"], content=b"value = 2\n")
+        for field, value in dict(pr_number=99, reviewed_head_sha="f" * 40, base_sha="f" * 40,
+                merge_commit_sha="f" * 40, merge_tree_sha="f" * 40,
+                gate_record_id="10000000-0000-0000-0000-000000000099", repository_id=999).items():
+            changed = deepcopy(record)
+            if field == "repository_id":
+                changed["binding"][field] = value
+            else:
+                changed[field] = value
+            with self.subTest(field=field), self.assertRaises(ValidationError):
+                require_jira_reconciliation_before_counts(**dict(arguments, closeout_record=changed),
+                    reference_reader=reader)
+
+    def test_stale_not_ready_gate_citation_refuses_each_new_candidate_component(self):
+        gate = deepcopy(self.ready_gate)
+        gate["conclusion"] = "NOT_READY"
+        gate["references"] = [reference(self.artifact)]
+        candidate = gate["candidate"]
+        current = dict(self.state, head_sha=candidate["head_sha"], tree_sha=candidate["head_tree_sha"],
+                       base_sha=candidate["target_base_sha"])
+        self.assertIn("Reference:", render(current, gate=gate, reference_reader=self.reader))
+        for field in ("head_sha", "tree_sha"):
+            changed = dict(current, **{field: "f" * 40})
+            with self.subTest(field=field), self.assertRaises(ValidationError):
+                render(changed, gate=gate, reference_reader=self.reader)
+
+    def test_closeout_uses_the_verified_snapshot_after_reader_replacement(self):
+        self.closeout["references"] = [reference(self.artifact)]
+        expected = render_markdown(deepcopy(self.closeout), reference_reader=self.reader)
+        def replace_caller(item):
+            self.closeout["merge_commit_sha"] = "a" * 40
+            self.closeout["references"][0]["identity"] = {"uri": "urn:awf:evidence:unread"}
+            return self.reader(item)
+        self.assertEqual(expected, render_markdown(self.closeout, reference_reader=replace_caller))
+
+    def test_authorization_uses_gate_snapshot_after_reader_replacement(self):
+        self.ready_gate["references"] = [reference(self.artifact)]
+        expected_candidate = deepcopy(self.ready_gate["candidate"])
+        def replace_caller(item):
+            self.ready_gate["candidate"]["head_sha"] = "f" * 40
+            return self.reader(item)
+        request = make_request(self.ready_gate, self.contracts, fixture.NOW, reference_reader=replace_caller)
+        self.assertEqual(expected_candidate, request["candidate"])
 
     def test_mismatched_existing_digest_binding_is_refused(self):
         for name, value in (("closeout-record", self.closeout), ("final-gate", self.ready_gate)):
@@ -247,6 +396,36 @@ class CommentReferenceBindingTests(unittest.TestCase):
             self.contracts.validate("comment-digest-input", self.state)
         with self.assertRaises(ValidationError):
             render(self.state, audience="jira", reference_reader=self.reader)
+
+    def test_reader_replacement_cannot_change_verified_citation_or_header(self):
+        expected = render(deepcopy(self.state), audience="jira", reference_reader=self.reader)
+        calls = []
+        def replace_caller(item):
+            calls.append(deepcopy(item))
+            self.item["revision"] = dict(commit="c" * 40, tree="d" * 40)
+            self.item["digest_sha256"] = git_digest(self.item["revision"])
+            self.state.update(head_sha="c" * 40, tree_sha="d" * 40)
+            return self.reader(item)
+        self.assertEqual(expected, render(self.state, audience="jira", reference_reader=replace_caller))
+        self.assertEqual(1, len(calls))
+        self.assertEqual("b" * 40, calls[0]["revision"]["commit"])
+
+    def test_valid_citations_preserve_the_existing_golden_bytes(self):
+        expected = (ROOT / ".agentic/examples/digest-jira-references.md").read_text(encoding="utf-8")
+        self.assertEqual(expected, render(self.state, audience="jira", reference_reader=self.reader))
+
+    def test_token_segment_is_refused_before_reader_and_citation_rendering(self):
+        from agentic.references import citation_lines
+        self.item["identity"]["repository"] = "example/" + "".join(("gh", "p_", "x" * 36))
+        calls = []
+        def reader(item):
+            calls.append(item)
+            return self.reader(item)
+        with self.assertRaises(ValidationError):
+            render(self.state, audience="jira", reference_reader=reader)
+        self.assertEqual([], calls)
+        with self.assertRaises(ValidationError):
+            citation_lines(self.state)
 
     def test_reviewer_reproduction_refuses_another_commit_and_repository(self):
         self.item.update(identity={"repository": "other/repo"},
