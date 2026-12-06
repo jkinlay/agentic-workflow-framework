@@ -2,8 +2,9 @@
 """Print advisory test-integrity JSON for a pinned head against its merge base.
 
 Usage: test_integrity.py --root . --base <target-ref> --expected-head <full-sha>
-Exit 0 records COMPLETED (including empty) or PARTIAL; 2 means no report was
-produced. Flags and unsupported coverage never produce a verdict or refusal of
+Exit 0 records COMPLETED (including empty), PARTIAL, or the explicit
+REFUSED_REPORT_TOO_LARGE analysis refusal with the entry count; 2 means no
+record was produced. Flags and unsupported coverage never produce a verdict or refusal of
 review. Save stdout as the report; a missing file is not an empty report.
 """
 from pathlib import Path

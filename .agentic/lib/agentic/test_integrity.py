@@ -5,9 +5,12 @@ A completed empty report is explicit; absence of a report means not run. PARTIAL
 means changed-source coverage limitations, never a pass. Unchanged-source
 limitations are summarized without locations and still make exact collection
 unknown. COMPLETED is analysis completion, not a collection or review verdict.
-Reports retain sorted prefixes within 64 KiB of ASCII pretty JSON (including
-CRLF and the final newline); omitted counts preserve the full analysis totals
-and never clear changed-source PARTIAL status. require_head voids stale-head reuse.
+Reports retain every entry within 64 KiB of ASCII pretty JSON (including
+CRLF and the final newline); only limitations and summaries may be truncated.
+Entries that cannot fit produce REFUSED_REPORT_TOO_LARGE with their count,
+not an incomplete report. Added files exempt only assertion aliases outside
+local counting scope: assertion reductions require a base counterpart. Skip
+and discovery uncertainty remain. require_head voids stale-head reuse.
 
 Python defaults: test*.py / *_test.py; top-level test functions, Test* pytest
 classes and unittest TestCase methods (including locally resolvable subclasses).
@@ -182,7 +185,7 @@ def _assertion_count(node, aliases):
 
 
 
-def _callable_limitations(tree, aliases, path, revision, limitations):
+def _callable_limitations(tree, aliases, path, revision, limitations, *, has_base=True):
     """Conservative lexical coverage inventory, never a control-flow proof.
 
     Resolve only simple name/attribute aliases. Unpacking, dynamic lookup,
@@ -210,7 +213,9 @@ def _callable_limitations(tree, aliases, path, revision, limitations):
             self.conditional = 0
             self.in_function = False
 
-        def problem(self, node, detail):
+        def problem(self, node, detail, *, reduction_only=False):
+            if reduction_only and not has_base:
+                return
             limitations.append(_problem(path, node.lineno, revision,
                 "Unresolved assertion/skip callable: " + detail))
 
@@ -229,7 +234,8 @@ def _callable_limitations(tree, aliases, path, revision, limitations):
                 if self.conditional:
                     self.problem(node, "conditional binding")
                 elif assertion(name) and not self.in_function:
-                    self.problem(node, "assertion alias outside local counting scope")
+                    self.problem(node, "assertion alias outside local counting scope",
+                                 reduction_only=True)
                 elif name in MARKERS:
                     # Marker comparison currently resolves imports, not local
                     # assignment aliases. Retain coverage uncertainty explicitly.
@@ -419,7 +425,7 @@ def _scope_definitions(nodes):
             yield from _scope_definitions(ast.iter_child_nodes(node))
 
 
-def _analyze(path, source, revision, limitations, unsupported, *, inspect_aliases=False):
+def _analyze(path, source, revision, limitations, unsupported, *, inspect_aliases=False, has_base=True):
     try:
         raw = source.encode("utf-8") if isinstance(source, str) else source
         encoding, _ = tokenize.detect_encoding(io.BytesIO(raw).readline)
@@ -452,7 +458,7 @@ def _analyze(path, source, revision, limitations, unsupported, *, inspect_aliase
                 (item.name[:1].isupper() and item.name != "TestCase") for item in node.names):
             limitations.append(_problem(path, node.lineno, revision, "Imported cases may alter discovery"))
     if inspect_aliases:
-        _callable_limitations(tree, aliases, path, revision, limitations)
+        _callable_limitations(tree, aliases, path, revision, limitations, has_base=has_base)
     functions = (ast.FunctionDef, ast.AsyncFunctionDef)
     classes = {node.name: node for node in tree.body if isinstance(node, ast.ClassDef)}
     unittest_classes = set()
@@ -520,16 +526,16 @@ def _analyze(path, source, revision, limitations, unsupported, *, inspect_aliase
 
 
 def _bound_report(report):
-    """Keep sorted prefixes within the ASCII pretty-JSON byte bound, even on Windows.
+    """Keep every entry or explicitly refuse a report that cannot fit.
 
+    Only located limitations and unchanged summaries may lose sorted suffixes.
     Include the final newline and CRLF expansion; LF serialization also fits.
-    Omission counts preserve the full analysis, status and empty flag. Prefer
-    located findings and unchanged summary counts over changed-source detail.
+    A refusal has no findings array and makes no analysis-completion claim.
     """
     omitted = {key: 0 for key in ("entries", "limitations", "unsupported",
                                 "unchanged_limitations", "unchanged_unsupported")}
     report["truncation"] = dict(byte_limit=MAX_REPORT_BYTES, omitted=omitted,
-        note="Sorted prefixes retained; nonzero omitted counts denote deterministic truncation.")
+        note="All entries retained; limitation and summary prefixes use deterministic truncation.")
 
     def fits():
         body = json.dumps(report, ensure_ascii=True, sort_keys=True, indent=2)
@@ -539,8 +545,7 @@ def _bound_report(report):
             (report, "unsupported", "unsupported", False),
             (report, "limitations", "limitations", False),
             (report["unchanged"], "unsupported", "unchanged_unsupported", True),
-            (report["unchanged"], "limitations", "unchanged_limitations", True),
-            (report, "entries", "entries", False)):
+            (report["unchanged"], "limitations", "unchanged_limitations", True)):
         if fits():
             return report
         rows = container[key]
@@ -566,7 +571,12 @@ def _bound_report(report):
         keep(low)
         return report
     if not fits():
-        raise ValidationError("TEST_INTEGRITY_REPORT_LIMIT")
+        count = len(report["entries"])
+        return dict(format=report["format"], status="REFUSED_REPORT_TOO_LARGE",
+                    base_sha=report["base_sha"], head_sha=report["head_sha"],
+                    merge_base_sha=report["merge_base_sha"], entry_count=count,
+                    reason=f"Report is too large to be complete within {MAX_REPORT_BYTES} bytes; entry count: {count}.",
+                    execution_authority=False)
     return report
 
 
@@ -610,7 +620,7 @@ def compare_snapshots(before, after, *, base_sha, head_sha, merge_base_sha, rena
             if _test_path(path) or parts.name == "conftest.py":
                 tests[path], markers[path] = _analyze(
                     path, source, revision, limitations, unsupported,
-                    inspect_aliases=path not in unchanged)
+                    inspect_aliases=path not in unchanged, has_base=path in before)
             body = raw.decode("utf-8", errors="replace")
             if parts.name in {"pytest.ini", "pyproject.toml", "setup.cfg", "tox.ini", "conftest.py"} and (
                     "pytest" in body or parts.name in {"pytest.ini", "conftest.py"}):

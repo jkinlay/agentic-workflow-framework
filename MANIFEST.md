@@ -233,7 +233,7 @@ The machine manifest excludes itself and this human-readable file to avoid recur
 | `.agentic/lib/agentic/status_report_store.py` | `5d34fa6d9dc356650dd6c16753edccf05018e87b2c78efd99984563f4861c7f4` |
 | `.agentic/lib/agentic/store.py` | `9b2af868fa3bad2b8b45118dff58b200b406d59fa07f6b6e91aee0a2db71f6d7` |
 | `.agentic/lib/agentic/streams.py` | `3e32f3c84f5e8e7ec7e461475a96c309d2f5ab7a79869d7c8c95ef8c18c2c942` |
-| `.agentic/lib/agentic/test_integrity.py` | `671a94b6ccd595c406eeeb938691ed582105e62484caca47d24f97b845175098` |
+| `.agentic/lib/agentic/test_integrity.py` | `a0c8bfdc67a609f811dc6235588f88b2e2e870fab883c2edeab6313023dc5f7d` |
 | `.agentic/lib/agentic/token_limiter.py` | `7635aecb034faafed2f63ee80024396eeb2b95844c2aacc470dc3a49cd45c423` |
 | `.agentic/lib/agentic/upgrade.py` | `687ec3a8cf6f6c327dbaa79168c78c3c9df0adb3a883db96081d29e5f2d8ff0b` |
 | `.agentic/prompts/amendment.md` | `3c4e677a63693f40356b43507c4f2457bf8caeb48db3233f8a38fc8c8ada9d6f` |
@@ -318,7 +318,7 @@ The machine manifest excludes itself and this human-readable file to avoid recur
 | `.agentic/schemas/specification-review.schema.json` | `a3cad25546d4db24b2a5ea5bb22e1d7750731fb9c21efc7ff8d6bff51c03a405` |
 | `.agentic/schemas/status-report-input.schema.json` | `ea93dd0929e516522ea38b085af24f8bea8e2b3e430efe628aff0b4939d2d83b` |
 | `.agentic/schemas/status-report.schema.json` | `3ee8fc3689169080eacded874c4164845f200dec918e74da41ad8b9ae0f15c3b` |
-| `.agentic/schemas/test-integrity-report.schema.json` | `76e2b8bd11ccc60f3eddcdd7e6f25126cd1c3cda24793b5ac50f50755d41b0c9` |
+| `.agentic/schemas/test-integrity-report.schema.json` | `5d77327112b9b51a167702c4d33ad9d130d3acb40e361d5342de9f09b5e67519` |
 | `.agentic/schemas/ticket-attribution-observation.schema.json` | `566e5df19594ec7810959cadc7ae6c12c76f4b354125f1aebecf0457cf3d5c59` |
 | `.agentic/schemas/ticket-contract.schema.json` | `fb5df776a4b8ff57620eefed2f0697ffa556695330981c7b657852901c9b3596` |
 | `.agentic/schemas/ticket-estimate.schema.json` | `7bd44781e3abb348ceb0f35541eb5782438657cee7bba8f070da213d56350707` |
@@ -351,7 +351,7 @@ The machine manifest excludes itself and this human-readable file to avoid recur
 | `.agentic/scripts/run_heavy_validation.py` | `3b5b3f571a2c4443ade9967b3326cb0adfa7d59320c32e748367dd1cb7a136f7` |
 | `.agentic/scripts/scheduled_tick.py` | `7640ea8ab2f5df439bf112ed1f53ca16c5cfbf61500364425af28ab0daa210f1` |
 | `.agentic/scripts/self_test.py` | `5f06ad2e414ca95b86ebc9d54293d92669084e2bbfede1f3d4a0519e6391bbee` |
-| `.agentic/scripts/test_integrity.py` | `cfe64ff0e53a859613b9baeae453f4b0bf8e68f2e93463dad2f63a6b643b3263` |
+| `.agentic/scripts/test_integrity.py` | `68f87fd1c6ee4ee25b2607303c0dedf7eea6d6d341ebc1707e04949633c5c3b2` |
 | `.agentic/scripts/token_report.py` | `a1209dd0658b7f85213887bde731c14f560815c9111700f07a0d8238f000b04f` |
 | `.agentic/scripts/validate_config.py` | `527a8c219ec19f1c7b669476788a50dcc4bce829050c63eba297df6d74b86fc7` |
 | `.agentic/scripts/workflow.py` | `e8d524754425b6f45eaf51b5bb270c1dd3ef08cf6bebfb1c96ea2a922a23f10d` |
@@ -735,6 +735,7 @@ The machine manifest excludes itself and this human-readable file to avoid recur
 | `.agentic/tests/test_store_regressions.py` | `340df570120f78d77ef33c3e9c8f315ec72b0a3e49bd7e053a5a5ef24679111f` |
 | `.agentic/tests/test_streams.py` | `e9dac314ccfc8b2e58841a193588b0de2edda193d19cf55c8f568c3bb647299d` |
 | `.agentic/tests/test_test_integrity.py` | `d660df03be86693f1f39ee6fb7caf23bded7a8c716a022f8ccf5179d6f9076c3` |
+| `.agentic/tests/test_test_integrity_completeness.py` | `89170b83f0596025c5bbad07cfe1a58092b1b3ce07405ac1f49e80b9d515b630` |
 | `.agentic/tests/test_test_integrity_partial_aliases.py` | `8770710fd317b4ef5cf9b7ef396d18b73bc4eb3c49cda787f5d857618c2314e3` |
 | `.agentic/tests/test_test_integrity_scoping.py` | `7293ea7811dd66bcf5b168aa5f49eab0ee2ee4f6cacc7b3b51a5bd6a9c5ccd34` |
 | `.agentic/tests/test_test_integrity_second_look.py` | `8c2749a5c200c58f15c6a9d237672a968e759dfb27b707d2236e49371f0f0993` |
@@ -907,7 +908,7 @@ The machine manifest excludes itself and this human-readable file to avoid recur
 | `scripts/build_release.py` | `a3e2265cfc66506305fca098c8148db0e9297e458fa9f05602d2b76da5fa6ce6` |
 | `scripts/build_skill_distribution.py` | `4deacc432d525694fcd2f1c17956c6053b9b15e5665af292702477a127439a46` |
 | `scripts/check_installed_self_test_shards.py` | `3eff232f5ae37ddf6aba008bcfaaa58d7bd09349135eca4b54ddf4e58af930dc` |
-| `scripts/generate_contracts.py` | `00ff34a8be8bcee8e12a7952b929a49ea0abc2e630147b740e103d981f61b82f` |
+| `scripts/generate_contracts.py` | `5f6e9c56205702c18d95b2d20ee1cb1b09345f84d39960af920bf8e49658261e` |
 | `scripts/generate_examples.py` | `770537e77b2d791f19d9a884781d522b27c390eecb61d080e7608b39721c32ee` |
 | `scripts/generate_interaction.py` | `5067de4cd3cbc313122739db16ee43374a5e5fbea65787303ded251716d379cb` |
 | `scripts/generate_prompts.py` | `27f7023e321b441bf267d26e6521d110b7efe60b0b0541b2917d6d4533116c1f` |

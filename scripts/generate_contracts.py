@@ -1590,6 +1590,13 @@ def catalog(*, include_ticket_plan=True):
             "omitted": obj({name: integer() for name in ("entries", "limitations",
                 "unsupported", "unchanged_limitations", "unchanged_unsupported")})}),
     })
+    # Refusals are distinct from reports: no partial findings array or empty claim.
+    schemas["test-integrity-report"] = {"oneOf": [schemas["test-integrity-report"], obj({
+        "format": const("awf-test-integrity-report-1"),
+        "status": const("REFUSED_REPORT_TOO_LARGE"),
+        "base_sha": OBJECT_ID, "head_sha": OBJECT_ID, "merge_base_sha": OBJECT_ID,
+        "entry_count": integer(1), "reason": text(), "execution_authority": FALSE,
+    })]}
     schemas.update(reference_schemas())
     schemas.update(status_report_schemas())
     schemas.update(usage_schemas())
