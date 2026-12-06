@@ -33,8 +33,8 @@ Anomalies carry cause, evidence, scope and next action:
 
 - Verdict-file edit: byte hash differs for the same retained artifact identity.
 - Force-push: old head is not current head's ancestor; missing ancestry is unknown.
-- Untagged commit: new commit lacks the configured ticket/contract association.
-- Idle lane: WORKING exceeds approved no-progress threshold; pauses retain reasons.
+- Untagged commit: each `reachable(candidate_head)-reachable(accepted_base)` commit requires one final-paragraph `AWF-Association: T@C` line byte-matching accepted ticket-ID T/contract-SHA256 C; duplicates flag, incomplete ancestry=unknown.
+- Idle lane: WORKING exceeds threshold since first FRESH baseline/latest FRESH authenticated unseen candidate-tree/bound-success-result. Heartbeats/replays never reset. Persist elapsed/cursors across restarts; pauses/non-FRESH gaps freeze accrual, retain reasons.
 - CI/gate failure: current-candidate check fails or existing gate refuses.
 - Run failure: authenticated terminal failure or lost run heartbeat.
 - ETA slip: recorded forecast exceeds approved deadline/tolerance; missing estimates remain unknown.
@@ -45,7 +45,7 @@ Owner: authority/integrity conflict, exhausted recovery or anomaly requiring dis
 
 One configurable authenticated hook uses `deliver_status`. Batch routine events at existing digest cadence; urgent anomalies/owner items request immediate delivery. Render stream reason/next_action/activity/verification_gate and delivery prose; preserve closed schemas and review-batching semantics. Controller alone journals validated CONTROL events using payload_hash/evidence and existing hash chain; evidence comments retain digest_sha256.
 
-Deduplication keys bind configuration, source/object, rule, candidate, old/new semantic hashes and occurrence sequence. Atomically persist outbox, digest delivery_id, acknowledgements and checkpoint before sending. Retry uncertain delivery with the same key; receiver deduplication supports at-least-once delivery. Restart verifies chains, resumes delivery, re-observes sources and reports gaps without replaying actions. Independently monitored durable heartbeat exposes instance/sequence, last cycle, coverage and delivery age. External supervision signals MISSED_HEARTBEAT after its approved deadline even when watcher/hook stops.
+Keys: configuration/source/object/rule/candidate/old-new-semantic-hashes/occurrence-sequence. PENDING: persist outbox/payload/stable delivery_id before send; recovery sends. Persist pre-transport attempt. UNCERTAIN: sent/outcome unknown; unacknowledged-attempt recovery retries identical ID/bytes. ACKNOWLEDGED: persist received authenticated ID/payload-bound acknowledgement before checkpoint. After-ack/pre-checkpoint crash: use durable receipt, else UNCERTAIN. Receiver atomically persists ID/payload/receipt; mismatches refuse, duplicates re-acknowledge. Restart verifies chains/re-observes/reports gaps; actions never replay. Independently monitored durable heartbeat exposes instance/sequence, last cycle, coverage and delivery age. External supervision signals MISSED_HEARTBEAT after its approved deadline even when watcher/hook stops.
 
 ## Bounded trial
 
@@ -57,3 +57,4 @@ Explicit owner approval is required before any live run. Pin configuration, sour
 2. Which trusted sources supply local run status?
 3. What inbound interface does the lead accept?
 4. What default polling, digest, freshness and heartbeat intervals apply?
+5. Approve association/base bindings/idle thresholds; implementation blocked.
