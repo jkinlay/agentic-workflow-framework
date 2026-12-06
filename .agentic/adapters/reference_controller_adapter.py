@@ -6,10 +6,12 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from email.utils import parsedate_to_datetime
 import hashlib
 import inspect
+import io
 import json
 import os
 from pathlib import Path
 import re
+import stat
 import subprocess
 import sys
 import tempfile
@@ -21,7 +23,7 @@ from urllib.error import URLError
 from agentic import ValidationError
 from agentic.canonical import canonical, fingerprint, load_yaml, now_text, sha256, timestamp, jira_timestamp
 from agentic.continuous_controller import validate_ticket_record, JiraTransitionNotAttempted
-from agentic.safeio import require_record_bytes
+from agentic.safeio import Tree, require_record_bytes
 from agentic.providers.codex_token_limiter import codex_usage_complete
 MAX_OUTPUT = 1024 * 1024
 MAX_PAGES = 20
@@ -456,25 +458,13 @@ def _managed_codex_config(windows_sandbox):
 	return ('approval_policy = "never"\n\n[sandbox_workspace_write]\nnetwork_access = false\n\n[windows]\nsandbox = "' + windows_sandbox + '"\n').encode('utf-8')
 
 def _write_private(path, data):
-	temporary = path.with_name('.' + path.name + '.' + uuid.uuid4().hex + '.tmp')
-	descriptor = None
+	# First-use configuration/intent is never allowed to replace an owner leaf.
 	try:
-		descriptor = os.open(str(temporary), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 384)
-		with os.fdopen(descriptor, 'wb') as stream:
-			descriptor = None
-			stream.write(data)
-			stream.flush()
-			os.fsync(stream.fileno())
-		os.replace(temporary, path)
+		with Tree(path.parent) as tree:
+			tree.write_exclusive(path.name, data, mode=0o600)
 	except OSError as exc:
 		raise ValidationError('AWF isolated Codex config could not be made durable') from exc
-	finally:
-		if descriptor is not None:
-			os.close(descriptor)
-		try:
-			temporary.unlink()
-		except OSError:
-			pass
+
 
 def _prepare_codex_home(home, windows_sandbox):
 	_require(home.is_dir() and (not home.is_symlink()), 'codex.isolated_home must be an existing dedicated directory')
@@ -534,14 +524,177 @@ def _read_record(path):
 	_require(isinstance(value, dict), 'Detached run record is not an object')
 	return value
 
+def _rename_record_noreplace(tree, source, destination):
+	"""Move one sibling without ever replacing an occupied destination.
+
+	Windows parents are held against deletion by Tree. POSIX always uses the
+	pinned directory descriptor, including when its pathname has been replaced.
+	Unsupported kernels refuse rather than emulate this with check-then-rename.
+	"""
+	parent, handle, source_name = tree.parent(source)
+	_, target_handle, target_name = tree.parent(destination)
+	_require(handle == target_handle, 'Detached record publication must stay in one directory')
+	if os.name == 'nt':
+		os.rename(parent / source_name, parent / target_name)
+	else:
+		import ctypes
+		library = ctypes.CDLL(None, use_errno=True)
+		if sys.platform == 'darwin':
+			rename = getattr(library, 'renameatx_np', None)
+		else:
+			rename = getattr(library, 'renameat2', None)
+		_require(rename is not None, 'Atomic no-replace record publication is unavailable')
+		rename.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint]
+		rename.restype = ctypes.c_int
+		# Keep RENAME_EXCL / RENAME_NOREPLACE inside the inventoried rename call:
+		# removing either flag must invalidate its reviewed AST fingerprint.
+		if rename(handle, os.fsencode(source_name), handle, os.fsencode(target_name), 4 if sys.platform == 'darwin' else 1):
+			code = ctypes.get_errno()
+			raise OSError(code, os.strerror(code), destination)
+		os.fsync(handle)
+
+
 def _write_record(path, value):
 	data = require_record_bytes(canonical(value) + b'\n')
-	temporary = path.with_suffix('.tmp')
 	try:
-		temporary.write_bytes(data)
-		os.replace(temporary, path)
+		# The watcher publishes only the identical LAUNCHED handoff; sibling
+		# proofs do not authenticate this leaf or require a directory snapshot.
+		with Tree(path.parent, authenticate_root=False) as tree:
+			parent, handle, name = tree.parent(path.name)
+			def identity(leaf):
+				# A concurrent identical publication can expose transient leaf
+				# metadata. Re-read at most three times, without sleeping or
+				# accepting unsafe metadata; persistent unsafe leaves still refuse.
+				for attempt in range(3):
+					try:
+						info = (os.lstat(parent / leaf) if os.name == 'nt' else
+							os.stat(leaf, dir_fd=handle, follow_symlinks=False))
+					except FileNotFoundError:
+						return None
+					try:
+						_require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1
+							and not getattr(info, 'st_file_attributes', 0) & 0x400,
+							'Detached run record is not a regular unlinked leaf')
+					except ValidationError:
+						if attempt == 2:
+							raise
+						continue
+					# Rename can change ctime; object, size and mtime must survive.
+					return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns)
+			def read(leaf):
+				if os.name != 'nt':
+					return tree.read(leaf, maximum=MAX_OUTPUT)
+				# Read only a changed occupant, with all sharing allowed. The
+				# known watcher has finished its sole handoff rename by then.
+				import msvcrt
+				from agentic.safeio import win_open, kernel
+				raw = win_open(parent / leaf, shared_write=True)
+				try:
+					fd = msvcrt.open_osfhandle(raw, os.O_RDONLY | os.O_BINARY)
+				except BaseException:
+					kernel.CloseHandle(raw)
+					raise
+				with os.fdopen(fd, 'rb') as stream:
+					result = require_record_bytes(stream.read(MAX_OUTPUT + 1))
+					info = os.fstat(stream.fileno())
+					_require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1,
+						'Detached run record read is not a regular unlinked leaf')
+					return result
+			expected = identity(name)
+			key = sha256(name.encode('utf-8'))
+			temporary_prefix = '.awf-record-' + key + '-'
+			prior_prefix = '.awf-prior-' + key + '-'
+			def binding(prior):
+				# Filesystem IDs/nanoseconds may exceed canonical JSON's integer
+				# range; decimal strings preserve every bit without raising its cap.
+				return sha256(canonical(dict(prior=[str(part) for part in prior] if prior is not None else None,
+					proposal_sha256=sha256(data))))
+			temporary = None
+			if expected is None:
+				# A crash in an update must not turn a missing record into a new
+				# dispatch. Pair each prior with its own durable proposal, never
+				# an unrelated failed temporary. Completed proposals were consumed.
+				# Multiple incomplete transactions are ambiguous and fail closed.
+				with os.scandir(parent if os.name == 'nt' else handle) as entries:
+					names = {entry.name for entry in entries if
+						entry.name.startswith((temporary_prefix, prior_prefix))}
+				priors = [leaf for leaf in names if leaf.startswith(prior_prefix)]
+				if priors:
+					if identity(name) is not None:
+						_require(read(name) == data, 'Detached run record changed during recovery; replacement retained')
+						if os.name != 'nt':
+							os.fsync(handle)
+						return
+					pending = [(prior, temporary_prefix + prior[len(prior_prefix):] + '.tmp')
+						for prior in priors if temporary_prefix + prior[len(prior_prefix):] + '.tmp' in names]
+					_require(len(pending) == 1, 'Detached run record update interrupted; ambiguous prior/proposal; owner recovery required')
+					previous, temporary = pending[0]
+					transaction = previous[len(prior_prefix):]
+					retained = identity(previous)
+					_require(retained is not None and re.fullmatch('[0-9a-f]{32}-[0-9a-f]{64}', transaction)
+						and transaction[33:] == binding(retained),
+						'Detached run record update interrupted; transaction binding mismatch; owner recovery required')
+					_require(tree.read(temporary, maximum=MAX_OUTPUT) == data,
+						'Detached run record update interrupted; proposal mismatch; owner recovery required')
+
+			# Exclusive descriptor-relative creation, write and file/directory
+			# fsync; Windows Tree directory handles deny parent redirection.
+			if temporary is None:
+				# Both names carry the transaction ID and the prior/proposal binding
+				# before the record name can be vacated. Recovery consumes this leaf.
+				transaction = uuid.uuid4().hex + '-' + binding(expected)
+				temporary = temporary_prefix + transaction + '.tmp'
+				tree.write_exclusive(temporary, data)
+			created = identity(temporary)
+			tree.check_parents()
+			if identity(name) != expected:
+				_require(read(name) == data,
+					'Detached run record changed before publication; replacement retained')
+				if os.name != 'nt':
+					os.fsync(handle)
+				return
+			if expected is not None:
+				# Portable rename has no compare-and-swap. Retain the old leaf,
+				# then verify what was actually displaced BEFORE publishing bytes.
+				# Readers may observe absence until the no-replace publication.
+				previous = prior_prefix + transaction
+				_rename_record_noreplace(tree, name, previous)
+				if identity(previous) != expected:
+					identical = read(previous) == data
+					try:
+						_rename_record_noreplace(tree, previous, name)
+					except FileExistsError:
+						pass  # Never replace a later arrival, even during recovery.
+					_require(identical, 'Detached run record changed during displacement; replacement retained: ' + previous)
+					_require(read(name) == data,
+						'Detached run record changed during recovery; replacement retained')
+					return
+			tree.check_parents()
+			if identity(temporary) is None:
+				# A concurrent bound completion consumed our proposal. Accept its
+				# identical result without replacing it or creating another proposal.
+				_require(read(name) == data, 'Detached run record completion changed; replacement retained')
+				if os.name != 'nt':
+					os.fsync(handle)
+				return
+			tree.check_entry(temporary, tree._authenticated[temporary])
+			try:
+				_rename_record_noreplace(tree, temporary, name)
+			except FileExistsError:
+				pass  # Verify the arrival below without replacing it or reopening twice.
+			tree.check_parents()
+			# Avoid opening our own published leaf: on Windows even a shared
+			# read can deny the watcher's MoveFileEx replacement. If the watcher
+			# won already, its sole identical handoff write is finished.
+			observed = identity(name)
+			_require(observed is not None and (observed == created or read(name) == data),
+				'Detached run record changed at or after publication; replacement retained')
+			if os.name != 'nt':
+				os.fsync(handle)
+			# Failed/new temporaries and displaced prior records remain evidence.
 	except OSError as exc:
 		raise ValidationError('Detached run record could not be made durable') from exc
+
 
 def _validated_dispatch_payload(payload, *, observation=False):
 	_require(isinstance(payload, dict), 'Dispatch payload is missing')
@@ -842,11 +995,14 @@ def _build(config):
 			arguments['samples'] = usage_services.measured_samples()
 			prepared = usage_services.creation.prepare(**arguments)
 		try:
-			fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-			with os.fdopen(fd, 'wb') as stream:
-				stream.write(canonical(dict(status='INTENT', request_digest=digest)) + b'\n')
-				stream.flush()
-				os.fsync(stream.fileno())
+			# Detached watchers also publish here; exclusive intent creation needs
+			# pinned parents, not a snapshot of their transient sibling files.
+			with Tree(record_dir, authenticate_root=False) as tree:
+				# Immutable creation fence survives every later record update,
+				# including a crash while its mutable name is temporarily absent.
+				intent = canonical(dict(status='INTENT', request_digest=digest)) + b'\n'
+				tree.write_exclusive(path.name + '.intent', intent, mode=0o600)
+				tree.write_exclusive(path.name, intent, mode=0o600)
 		except FileExistsError:
 			raise ValidationError('Ticket creation intent already exists; reconcile without another POST') from None
 		response = jira_json('POST', '/rest/api/3/issue', dict(fields=fields))
@@ -1760,29 +1916,28 @@ def _build(config):
 		delivery_id = digest['delivery_id']
 		row = {'delivery_id': delivery_id, 'digest_sha256': fingerprint('controller-delivery', digest), 'digest': digest, 'observed_at': _clock_text(clock)}
 		raw = require_record_bytes((json.dumps(row, sort_keys=True, separators=(',', ':')) + '\n').encode('utf-8'))
-		outbox_dir.mkdir(parents=True, exist_ok=True)
 		path = outbox_dir / 'controller-status.jsonl'
 		found = None
 		try:
-			with path.open('a+b') as stream:
-				stream.seek(0)
-				while True:
-					line = require_record_bytes(stream.readline(MAX_OUTPUT + 1))
-					if not line:
-						break
-					if line.strip():
-						retained = json.loads(line.decode('utf-8'))
-						if retained.get('delivery_id') == delivery_id:
-							found = retained
+			# One controller owns this managed outbox. Authenticate the snapshot
+			# and pin its parents through publication; doc 38 quiescence applies.
+			with Tree(outbox_dir, create=True, mutation_authority='managed') as tree:
+				info = tree.inspect(path.name)
+				previous = b'' if info is None else tree.read(path.name, maximum=max(1, info.st_size))
+				with io.BytesIO(previous) as stream:
+					while True:
+						line = require_record_bytes(stream.readline(MAX_OUTPUT + 1))
+						if not line:
 							break
+						if line.strip():
+							retained = json.loads(line.decode('utf-8'))
+							if retained.get('delivery_id') == delivery_id:
+								found = retained
+								break
 				if found is None:
-					stream.seek(0, 2)
-					position = stream.tell()
-					stream.write(raw)
-					stream.flush()
-					stream.seek(position)
-					encoded = require_record_bytes(stream.readline(MAX_OUTPUT + 1))
-					found = json.loads(encoded.decode('utf-8'))
+					tree.write(path.name, previous + raw)
+					encoded = tree.read(path.name, maximum=len(previous) + len(raw))[len(previous):]
+					found = json.loads(require_record_bytes(encoded).decode('utf-8'))
 					_require(found == row, 'Status outbox readback differs from the appended record')
 		except (OSError, ValueError, UnicodeError) as exc:
 			raise ValidationError('Status outbox write or readback failed') from exc

@@ -349,6 +349,8 @@ _HISTORICAL_SELF_REFERENCES = {
         "ea5c29fff19b3b7d9d8cc9d2294be41f89f0f53be4ee5d2ecb45dd2f5dc82648",
         "7c129d4878ad82e1fd584b056fa349e720f13ade67b3ce53eacb81a780e79892",
         "410126ed9da9c7049076e0a20d94fefb4757e9297a30faf947a7d1b6f30ad4e4",
+        # AWF-304: .agentic/adapters/reference_controller_adapter.py gh_json_etag call.
+        "3fd149655c9634222f5c4b3c5055b5ee97a06e4518b6213c800b6beb15ef8cec",
     }),
 }
 
