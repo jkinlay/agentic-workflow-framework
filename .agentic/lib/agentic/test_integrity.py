@@ -6,8 +6,9 @@ means coverage limitations, never a pass. require_head voids stale-head reuse.
 
 Python defaults: test*.py / *_test.py; top-level test functions, Test* pytest
 classes and unittest TestCase methods (including locally resolvable subclasses).
-Assertions are AST assert statements and self/cls.assert* calls, excluding nested
-helpers. Counts are syntactic, not semantic: a pure rename flags the old tests;
+Assertions are AST assert statements, pytest.raises and self/cls.assert* calls
+(including local callable aliases), excluding nested helpers. Counts are syntactic,
+not semantic: a pure rename flags the old tests;
 assertions moved into helpers still flag a reduction. A critic should inspect
 both revisions and record an explained rename/helper disposition against the
 exact head, or request restoration; the generator never decides that outcome.
@@ -44,8 +45,12 @@ MAX_AST_NODES = 200000
 MAX_SECONDS = 60
 OID = re.compile(r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")
 MARKERS = {"pytest.mark.skip", "pytest.mark.skipif", "pytest.mark.xfail",
-           "pytest.skip", "pytest.xfail", "unittest.skip", "unittest.skipIf",
+           "pytest.skip", "pytest.xfail", "pytest.importorskip",
+           "self.skipTest", "cls.skipTest", "unittest.TestCase.skipTest",
+           "unittest.skip", "unittest.skipIf",
            "unittest.skipUnless", "unittest.expectedFailure", "unittest.SkipTest"}
+COLLECTION_SWITCHES = {"__test__", "__unittest_skip__", "__unittest_skip_why__",
+                       "collect_ignore", "collect_ignore_glob", "pytest_plugins"}
 METHOD = ("Static default-discovery definition counts, not executed collection; "
           "null when parameters, hooks, configuration, imports or dynamic discovery prevent exact counting.")
 SIGNATURES = {"nose": "nose", "nose2": "nose2", "hypothesis": "hypothesis",
@@ -100,13 +105,82 @@ def _dotted(node, aliases):
     return ""
 
 
-def _direct_nodes(node):
-    # Count executable assertion syntax in this test, never a nested helper/class.
-    for child in ast.iter_child_nodes(node):
-        if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)):
-            continue
-        yield child
-        yield from _direct_nodes(child)
+def _assertion_count(node, aliases):
+    """Count assertion syntax once, resolving local callable assignment aliases.
+
+    This is lexical inventory, not control-flow evaluation. Unknown rebindings
+    clear aliases; nested helpers/classes never contribute assertions.
+    """
+    class CounterVisitor(ast.NodeVisitor):
+        def __init__(self):
+            self.bindings = dict(aliases)
+            self.count = 0
+
+        def visit_Call(self, item):
+            name = _dotted(item.func, self.bindings)
+            if name == "pytest.raises" or name.startswith(("self.assert", "cls.assert")):
+                self.count += 1
+            self.generic_visit(item)
+
+        def visit_Assert(self, item):
+            self.count += 1
+            self.generic_visit(item)
+
+        def bind(self, target, value):
+            if isinstance(target, ast.Name):
+                self.bindings[target.id] = _dotted(value, self.bindings)
+            elif isinstance(target, (ast.Tuple, ast.List)):
+                for child in target.elts:
+                    self.bind(child, None)
+
+        def visit_Assign(self, item):
+            self.visit(item.value)
+            for target in item.targets:
+                self.bind(target, item.value)
+
+        def visit_AnnAssign(self, item):
+            if item.value is not None:
+                self.visit(item.value)
+                self.bind(item.target, item.value)
+
+        def visit_NamedExpr(self, item):
+            self.visit(item.value)
+            self.bind(item.target, item.value)
+
+        def visit_AugAssign(self, item):
+            self.visit(item.value)
+            self.bind(item.target, None)
+
+        def visit_FunctionDef(self, item):
+            self.bindings[item.name] = ""
+
+        visit_AsyncFunctionDef = visit_FunctionDef
+        visit_ClassDef = visit_FunctionDef
+
+        def visit_Lambda(self, item):
+            pass
+
+    visitor = CounterVisitor()
+    for statement in node.body:
+        visitor.visit(statement)
+    return visitor.count
+
+
+def _collection_switch(node, aliases):
+    """Locate collection controls without guessing framework/runtime semantics."""
+    if isinstance(node, (ast.Assign, ast.AnnAssign, ast.NamedExpr, ast.AugAssign)):
+        targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+        for target in targets:
+            for item in ast.walk(target):
+                name = item.id if isinstance(item, ast.Name) else item.attr if isinstance(item, ast.Attribute) else None
+                if isinstance(item, ast.Subscript) and isinstance(item.slice, ast.Constant):
+                    name = item.slice.value
+                if isinstance(name, str) and name in COLLECTION_SWITCHES:
+                    yield name
+    elif (isinstance(node, ast.Call) and _dotted(node.func, aliases) in {"setattr", "builtins.setattr"}
+          and len(node.args) >= 2 and isinstance(node.args[1], ast.Constant)
+          and isinstance(node.args[1].value, str) and node.args[1].value in COLLECTION_SWITCHES):
+        yield node.args[1].value
 
 
 def _scope_definitions(nodes):
@@ -162,10 +236,7 @@ def _analyze(path, source, revision, limitations, unsupported):
     def add_test(symbol, node):
         if symbol in tests:
             limitations.append(_problem(path, node.lineno, revision, "Duplicate test definition shadows another"))
-        assertions = sum(isinstance(item, ast.Assert) or
-            (isinstance(item, ast.Call) and isinstance(item.func, ast.Attribute) and
-             isinstance(item.func.value, ast.Name) and item.func.value.id in {"self", "cls"} and
-             item.func.attr.startswith("assert")) for item in _direct_nodes(node))
+        assertions = _assertion_count(node, aliases)
         tests[symbol] = (node.lineno, assertions)
         for deco in node.decorator_list:
             target = deco.func if isinstance(deco, ast.Call) else deco
@@ -193,6 +264,9 @@ def _analyze(path, source, revision, limitations, unsupported):
                         if isinstance(item, functions) and item.name.startswith("test"):
                             add_test(node.name + "." + item.name, item)
         for node in nodes:
+            for switch in _collection_switch(node, aliases):
+                limitations.append(_problem(path, node.lineno, revision,
+                    "Collection switch " + switch + " can alter discovery; exact collection requires runtime"))
             if ((isinstance(node, functions) and (node.name == "load_tests" or node.name.startswith("pytest_"))) or
                     isinstance(node, (ast.If, ast.For, ast.AsyncFor, ast.While, ast.Try)) and
                     any(isinstance(item, functions) and item.name.startswith("test") for item in ast.walk(node))):
