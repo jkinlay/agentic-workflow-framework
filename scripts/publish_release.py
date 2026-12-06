@@ -603,12 +603,30 @@ def default_validations(source, output, env):
     # Installation/setup keep their existing fixture budgets; each self-test
     # child gets the same 3600 seconds as a source child, never a whole-suite cap.
     installed_report = output / "installed-self-test.json"
-    with tempfile.TemporaryDirectory(prefix="awf-release-installed-") as raw:
-        project = Path(raw) / 'project'
-        interpreter = prepare_project(source, project, run=subprocess.run, env=child_env(env))
-        assert_unborn_head(project, run=subprocess.run, env=child_env(env))
-        installed = run_self_test(source, installed_report, timeout=3600, env=env,
-                                  installed_root=project, interpreter=interpreter)
+    preparation_failure = None
+    try:
+        with contextlib.ExitStack() as fixture:
+            fixture_step = "temporary directory"
+            try:
+                raw = fixture.enter_context(tempfile.TemporaryDirectory(prefix="awf-release-installed-"))
+                project = Path(raw) / 'project'
+                fixture_step = "prepare_project"
+                interpreter = prepare_project(source, project, run=subprocess.run, env=child_env(env))
+                fixture_step = "assert_unborn_head"
+                assert_unborn_head(project, run=subprocess.run, env=child_env(env))
+            except (subprocess.SubprocessError, AssertionError, OSError, ValueError, KeyError):
+                # Fixture diagnostics can contain command output and private paths.
+                # Keep the step, but never interpolate the underlying exception.
+                preparation_failure = ReleaseError(
+                    f"Installed self-test fixture preparation failed at {fixture_step}; details redacted.")
+                raise preparation_failure from None
+            installed = run_self_test(source, installed_report, timeout=3600, env=env,
+                                      installed_root=project, interpreter=interpreter)
+    except OSError:
+        if preparation_failure is None:
+            raise
+        # ExitStack cleanup must not replace the bounded preparation rejection.
+        raise preparation_failure from None
     coverage = reconcile_installed_acceptance(aggregate, installed)
     hygiene = run([sys.executable, "-B", str(source / "scripts/release_hygiene.py")], cwd=source, env=env)
     suites = {}
