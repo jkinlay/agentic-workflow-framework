@@ -147,49 +147,47 @@ def driver_command():
     return command + " %O %A %B %P"
 
 
-def _inspect_interrupted_repository(deadline):
-    """Read-only, bounded diagnosis; never reset/abort an interrupted operation.
+def _collect_interrupted_repository(deadline):
+    """Collect filesystem observations without launching nested process sessions.
 
-    Git status verifies the index against HEAD/worktree. Locks, merge state and
-    manifest parse/pair integrity are reported separately. Any unavailable
-    observation stays UNVERIFIED; this function cannot authorize a push.
+    The parent independently bounds Git status. Locks, merge state and manifest
+    parse/pair integrity are read here under its owned inspection process.
+    Unavailable observations stay UNVERIFIED and cannot authorize a push.
     """
-    report = {'index_worktree': 'UNVERIFIED', 'manifest': 'UNVERIFIED', 'incomplete': []}
+    report = {'index_worktree': 'UNVERIFIED', 'manifest': 'UNVERIFIED', 'incomplete': 'UNVERIFIED'}
     phase = 'repository'
     try:
+        def check_deadline():
+            if time.monotonic() >= deadline:
+                raise ValueError('inspection deadline exhausted')
+
+        check_deadline()
         root = Path.cwd()
         while not (root / '.git').exists():
+            check_deadline()
             if root == root.parent:
                 raise ValueError('repository marker unavailable')
             root = root.parent
         marker = root / '.git'
         git_dir = marker
         if marker.is_file():
+            check_deadline()
             pointer = marker.read_text(encoding='utf-8').strip()
             if not pointer.startswith('gitdir: '):
                 raise ValueError('repository marker invalid')
             git_dir = (root / pointer[8:]).resolve()
+        incomplete = []
         for name in ('index.lock', 'HEAD.lock', 'MERGE_HEAD', 'MERGE_MSG',
                      'MERGE_MODE', 'AUTO_MERGE'):
+            check_deadline()
             if (git_dir / name).exists():
-                report['incomplete'].append('git-state/' + name)
-        # Optional locks are disabled by an invocation option, not an environment
-        # override. No repair, mutation or retry occurs on unknown outcomes.
-        phase = 'index_worktree'
-        status = run_bounded(
-            ['git', '--no-optional-locks', 'status', '--porcelain=v1', '-z',
-             '--untracked-files=all'], cwd=root, env=child_env(),
-            timeout=GIT_OPERATION_SECONDS, deadline=deadline)
-        if status.returncode:
-            report['index_worktree'] = 'UNVERIFIED: git status exit ' + str(status.returncode)
-        else:
-            entries = status.stdout.decode('utf-8', errors='replace').split('\0')
-            report['index_worktree'] = [entry for entry in entries if entry] or 'CLEAN'
-        if time.monotonic() >= deadline:
-            raise ValueError('inspection deadline exhausted')
+                incomplete.append('git-state/' + name)
+        report['incomplete'] = incomplete
+        check_deadline()
         phase = 'MANIFEST.json'
         machine = load_machine(root / 'MANIFEST.json')
         phase = 'MANIFEST.md'
+        check_deadline()
         version, files = load_advisory(root / 'MANIFEST.md')
         if time.monotonic() >= deadline:
             raise ValueError('inspection deadline exhausted')
@@ -198,6 +196,43 @@ def _inspect_interrupted_repository(deadline):
     except (ValidationError, OSError, ValueError, TypeError, subprocess.SubprocessError) as exc:
         # Include the incomplete observation, never absolute filesystem paths.
         report['inspection_error'] = {'phase': phase, 'type': type(exc).__name__}
+    print('AWF manifest interrupted state: ' + render_diagnostic(
+        json.dumps(report, sort_keys=True)), file=sys.stderr)
+    return report
+
+
+def _inspect_interrupted_repository(deadline):
+    """Bound sibling Git and filesystem workers by the original deadline."""
+    # A nested runner starts a new POSIX session, which could outlive its
+    # inspection parent. Keep both owned launches here; the worker only reads.
+    index_worktree = 'UNVERIFIED'
+    try:
+        status = run_bounded(
+            ['git', '--no-optional-locks', 'status', '--porcelain=v1', '-z',
+             '--untracked-files=all'], env=child_env(),
+            timeout=GIT_OPERATION_SECONDS, deadline=deadline)
+        if status.returncode:
+            index_worktree = 'UNVERIFIED: git status exit ' + str(status.returncode)
+        else:
+            entries = status.stdout.decode('utf-8', errors='replace').split('\0')
+            index_worktree = [entry for entry in entries if entry] or 'CLEAN'
+    except (ValidationError, OSError, subprocess.SubprocessError) as exc:
+        index_worktree = 'UNVERIFIED: ' + type(exc).__name__
+    try:
+        completed = run_bounded(
+            [sys.executable, '-B', str(Path(__file__).resolve()),
+             '--inspect-interrupted', str(deadline)],
+            env=child_env(), timeout=GIT_OPERATION_SECONDS, deadline=deadline)
+        if completed.returncode:
+            raise ValueError('inspection child failed')
+        report = json.loads(completed.stdout)
+        if not isinstance(report, dict):
+            raise ValueError('inspection result invalid')
+    except (ValidationError, OSError, ValueError, subprocess.SubprocessError) as exc:
+        report = {'index_worktree': 'UNVERIFIED', 'manifest': 'UNVERIFIED',
+                  'incomplete': 'UNVERIFIED',
+                  'inspection_error': {'phase': 'inspection_child', 'type': type(exc).__name__}}
+    report['index_worktree'] = index_worktree
     print('AWF manifest interrupted state: ' + render_diagnostic(
         json.dumps(report, sort_keys=True)), file=sys.stderr)
     return report
@@ -273,6 +308,9 @@ def sync_ref(reference, push_branch):
 
 def main(argv=None):
     arguments = list(sys.argv[1:] if argv is None else argv)
+    if len(arguments) == 2 and arguments[0] == '--inspect-interrupted':
+        print(json.dumps(_collect_interrupted_repository(float(arguments[1])), sort_keys=True))
+        return 0
     if len(arguments) == 2 and arguments[0] == "--merge-ref":
         return merge_ref(arguments[1])
     if (len(arguments) == 4 and arguments[0] == "--sync-ref"

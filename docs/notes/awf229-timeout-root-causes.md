@@ -1,4 +1,4 @@
-# AWF-229 timeout root causes, slices 1-2
+# AWF-229 timeout root causes, slices 1-3
 
 Comparison `819990fea643100543433f48bd1323a137196ddf`, Python 3.13.3,
 Windows: neither historical failure reproduces. Git evidence is diagnostic:
@@ -56,6 +56,17 @@ this attribution of the particular historical runs is inferred. The exact
 heads/traces for the cited extreme and Git timeout remain unavailable; the
 retained run is a comparison, not attribution of those measurements.
 
+## Evidence needed to confirm incident inferences
+
+External-resource extreme: exact source head, original command/environment,
+module/test timings, child start/wait/exit trace and catalog profile accounting
+for 1,586 seconds and distinguishing stalls from repeated work.
+
+Git timeout: exact head, command/environment, per-test/Git timings, process-tree
+trace and timeout/cleanup outcome demonstrating whether checkout work,
+contention or nested Git exhausted the deadline. Comparison runs confirm
+neither incident.
+
 ## Repair and interruption contract
 
 The driver shares an absolute monotonic twenty-second deadline: three seconds
@@ -71,7 +82,10 @@ must signal, including real descendants born during termination. The previous
 
 Interrupted Git always fails and prevents push. Read-only inspection reports
 index/worktree status, residual locks/merge files and manifest parse/pair state, naming failed inspection phases.
-Unavailable observations say UNVERIFIED; no reset, abort or success is attempted.
+Inspection I/O and parsing run in an owned child under the same deadline.
+Cleanup failure directly terminates the leader, bounds subsequent waits and
+surfaces the original error. Unavailable observations say UNVERIFIED;
+no reset, abort or success is attempted.
 A real Git merge killed inside its driver leaves an index lock and malformed
 manifest: the regression detects both. Slow-launch/cleanup and late-child
 regressions fail on slice 1 and pass with the repair.

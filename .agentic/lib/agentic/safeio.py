@@ -298,20 +298,26 @@ def run_bounded(argv, *, stdin=None, cwd=None, env=None, timeout=60,
     if shared_deadline is None:
         run_deadline = time.monotonic() + timeout
     tree_cleanup_attempted = False
+    cleanup_error = None
+    cleanup_deadline = shared_deadline if shared_deadline is not None else run_deadline
 
     def terminate_tree():
-        nonlocal tree_cleanup_attempted
+        nonlocal tree_cleanup_attempted, cleanup_error
         tree_cleanup_attempted = True
-        if shared_deadline is None:
-            _terminate_owned_tree(process, job)
-        else:
-            _terminate_owned_tree(process, job, deadline=shared_deadline)
+        try:
+            if shared_deadline is None:
+                _terminate_owned_tree(process, job)
+            else:
+                _terminate_owned_tree(process, job, deadline=shared_deadline)
+        except BaseException as exc:
+            cleanup_error = exc
+            raise
 
     def wait_leader():
-        if shared_deadline is None:
+        if shared_deadline is None and cleanup_error is None:
             process.wait()
         else:
-            process.wait(timeout=max(0, shared_deadline - time.monotonic()))
+            process.wait(timeout=max(0, cleanup_deadline - time.monotonic()))
 
     reason = None
     try:
@@ -365,17 +371,39 @@ def run_bounded(argv, *, stdin=None, cwd=None, env=None, timeout=60,
                     reason = "watch"
     finally:
         try:
-            if process.poll() is None:
-                if not tree_cleanup_attempted:
+            try:
+                if process.poll() is None and not tree_cleanup_attempted:
                     terminate_tree()
-                wait_leader()
+            finally:
+                if cleanup_error is not None:
+                    # Tree cleanup is fallible. Directly kill the held leader,
+                    # close the Job before waiting, and preserve the first error.
+                    try:
+                        if process.poll() is None:
+                            process.kill()
+                    except OSError:
+                        pass
+                    finally:
+                        if job is not None:
+                            job.close()
+                    try:
+                        wait_leader()
+                    except (OSError, subprocess.TimeoutExpired):
+                        pass
+                elif process.poll() is None:
+                    wait_leader()
             joins = ([input_thread] if input_thread_started else []) + started_threads
             for thread in joins:
-                thread.join(timeout=(5 if shared_deadline is None else
-                                     max(0, shared_deadline - time.monotonic())))
-            if shared_deadline is not None and any(thread.is_alive() for thread in joins):
+                thread.join(timeout=(5 if shared_deadline is None and cleanup_error is None else
+                                     max(0, cleanup_deadline - time.monotonic())))
+            undrained = any(thread.is_alive() for thread in joins)
+            if shared_deadline is not None and undrained and cleanup_error is None:
                 raise ValidationError("SUBPROCESS_TREE_CLEANUP: pipe threads did not drain")
-            for stream in (process.stdin, process.stdout, process.stderr):
+            # Closing a buffered pipe with a live reader can block on its lock.
+            # After failed cleanup, daemon readers retain their own pipe handles.
+            streams = () if cleanup_error is not None and undrained else (
+                process.stdin, process.stdout, process.stderr)
+            for stream in streams:
                 if stream is not None:
                     try:
                         stream.close()

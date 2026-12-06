@@ -377,10 +377,16 @@ class ManifestTimeoutTests(unittest.TestCase):
             root = Path(temporary)
             (root / '.git').mkdir()
             (root / 'MANIFEST.json').write_text('null', encoding='utf-8')
+            bootstrap = ("import sys,subprocess; "
+                         f"sys.path.insert(0, {str(ROOT / 'scripts')!r}); "
+                         "import manifest_merge_driver as d; "
+                         "d.run_bounded=lambda *a,**k: subprocess.CompletedProcess([],0,b'',b''); "
+                         "raise SystemExit(d.main(sys.argv[1:]))")
             try:
                 os.chdir(root)
-                with (patch.object(driver, 'run_bounded', return_value=
-                                   subprocess.CompletedProcess([], 0, b'', b'')),
+                with (patch.object(driver, 'run_bounded', side_effect=lambda argv, **kw:
+                                   subprocess.CompletedProcess([], 0, b'', b'') if argv[0] == 'git'
+                                   else safeio.run_bounded([sys.executable, '-B', '-c', bootstrap, *argv[3:]], **kw)),
                       redirect_stderr(io.StringIO())):
                     report = driver._inspect_interrupted_repository(time.monotonic() + 20)
                 self.assertEqual(report['index_worktree'], 'CLEAN')
@@ -449,6 +455,153 @@ class ManifestTimeoutTests(unittest.TestCase):
                         self.assertEqual(real_wait(handle, 2000), 0)
                     finally:
                         safeio.kernel.CloseHandle(handle)
+
+
+
+    def test_slow_manifest_read_is_inside_inspection_deadline(self):
+        with tempfile.TemporaryDirectory(prefix='awf229-slow-') as temporary:
+            root = Path(temporary)
+            (root / '.git').mkdir()
+            ready = root / 'reading'
+            bootstrap = ("import sys,time,subprocess; from pathlib import Path; "
+                         f"sys.path.insert(0, {str(ROOT / 'scripts')!r}); "
+                         "import manifest_merge_driver as d; "
+                         "d.run_bounded=lambda *a,**k: subprocess.CompletedProcess([],0,b'',b''); "
+                         f"d.load_machine=lambda p: (Path({str(ready)!r}).write_text('reading'),time.sleep(10))[1]; "
+                         "raise SystemExit(d.main(sys.argv[1:]))")
+            real_run = safeio.run_bounded
+            held = []
+            real_popen = subprocess.Popen
+
+            def capture(*args, **kwargs):
+                process = real_popen(*args, **kwargs)
+                held.append(process)
+                return process
+
+            def run(argv, **kwargs):
+                if argv[0] == 'git':
+                    return subprocess.CompletedProcess([], 0, b'', b'')
+                return real_run([sys.executable, '-B', '-c', bootstrap, *argv[3:]], **kwargs)
+
+            def slow_read(path):
+                ready.write_text('reading')
+                time.sleep(10)
+                raise ValueError('slow read completed')
+
+            previous = Path.cwd()
+            try:
+                os.chdir(root)
+                started = time.monotonic()
+                with (patch.object(driver, 'run_bounded', side_effect=run),
+                      patch.object(driver, 'load_machine', side_effect=slow_read),
+                      patch.object(safeio.subprocess, 'Popen', side_effect=capture),
+                      redirect_stderr(io.StringIO())):
+                    report = driver._inspect_interrupted_repository(started + 3)
+                self.assertLess(time.monotonic() - started, 3.5)
+                self.assertTrue(ready.exists(), 'probe must reach the slow manifest read')
+                self.assertEqual(report['manifest'], 'UNVERIFIED')
+                self.assertEqual(report['incomplete'], 'UNVERIFIED')
+                self.assertIn('inspection_error', report)
+                self.assertTrue(all(p.poll() is not None for p in held))
+            finally:
+                os.chdir(previous)
+
+    def test_tree_termination_failure_bounds_all_waits_and_kills_leader(self):
+        for explicit in (False, True):
+            with self.subTest(explicit_deadline=explicit):
+                clock, waits, kills = [100.0], [], []
+                class Process:
+                    stdin = None
+                    stdout = io.BytesIO()
+                    stderr = io.BytesIO()
+                    returncode = None
+                    def poll(self):
+                        return self.returncode
+                    def kill(self):
+                        kills.append(True)
+                    def wait(self, timeout=None):
+                        waits.append(timeout)
+                        if timeout is None:
+                            raise AssertionError('unbounded wait after tree termination failure')
+                        clock[0] += timeout
+                        raise subprocess.TimeoutExpired(['child'], timeout)
+                class Thread:
+                    def __init__(self, **kwargs):
+                        pass
+                    def start(self):
+                        pass
+                    def join(self, timeout=None):
+                        self_test.assertIsNotNone(timeout)
+                        clock[0] += timeout
+                    def is_alive(self):
+                        return False
+                self_test = self
+                def tick(*args):
+                    clock[0] += 1
+                    return False
+                with (patch.object(safeio.time, 'monotonic', side_effect=lambda: clock[0]),
+                      patch.object(safeio.subprocess, 'Popen', return_value=Process()),
+                      patch.object(safeio, '_WindowsJob', return_value=SimpleNamespace(
+                          creationflags=0, attach_and_resume=lambda p: None, close=lambda: None)),
+                      patch.object(safeio.threading, 'Thread', Thread),
+                      patch.object(safeio.threading.Event, 'wait', side_effect=tick),
+                      patch.object(safeio, '_terminate_owned_tree', side_effect=ValidationError('injected cleanup failure')),
+                      self.assertRaisesRegex(ValidationError, 'injected cleanup failure')):
+                    safeio.run_bounded(['child'], timeout=20, **({'deadline': 120} if explicit else {}))
+                self.assertTrue(kills, 'fallback must directly terminate the held leader')
+                self.assertTrue(waits)
+                self.assertNotIn(None, waits)
+                self.assertLessEqual(clock[0], 120)
+
+
+
+    def test_real_cleanup_failure_reaps_live_leader_within_deadline(self):
+        for explicit in (False, True):
+            with self.subTest(explicit_deadline=explicit):
+                held = []
+                real_popen = subprocess.Popen
+                def capture(*args, **kwargs):
+                    child = real_popen(*args, **kwargs)
+                    held.append(child)
+                    return child
+                def fail_tree(child, job, **kwargs):
+                    self.assertIsNone(child.poll(), 'fault must occur with a live leader')
+                    raise ValidationError('injected tree cleanup failure')
+                started = time.monotonic()
+                with (patch.object(safeio.subprocess, 'Popen', side_effect=capture),
+                      patch.object(safeio, '_terminate_owned_tree', side_effect=fail_tree),
+                      self.assertRaisesRegex(ValidationError, 'injected tree cleanup failure')):
+                    safeio.run_bounded(
+                        [sys.executable, '-B', '-c',
+                         'import sys,time; print("overflow",flush=True); time.sleep(60)'],
+                        timeout=3, stdout_limit=0,
+                        **({'deadline': started + 3} if explicit else {}))
+                self.assertLess(time.monotonic() - started, 3.5)
+                self.assertEqual(len(held), 1)
+                self.assertIsNotNone(held[0].poll())
+                self.assertTrue(held[0].stdout.closed)
+                self.assertTrue(held[0].stderr.closed)
+
+
+
+    def test_filesystem_inspection_worker_never_launches_a_child(self):
+        with tempfile.TemporaryDirectory(prefix='awf229-inspect-') as temporary:
+            root = Path(temporary)
+            (root / '.git').mkdir()
+            (root / 'MANIFEST.json').write_bytes(driver.render_machine({
+                'format': 'awf-manifest-1', 'template_version': '1.9.6', 'files': {}}))
+            (root / 'MANIFEST.md').write_bytes(driver.render_advisory('1.9.6', {}))
+            previous = Path.cwd()
+            try:
+                os.chdir(root)
+                with (patch.object(driver, 'run_bounded', side_effect=AssertionError('nested child escapes POSIX session')) as run,
+                      redirect_stderr(io.StringIO())):
+                    report = driver._collect_interrupted_repository(time.monotonic() + 20)
+                run.assert_not_called()
+                self.assertEqual(report['manifest'], 'PAIR_VALID')
+                self.assertEqual(report['index_worktree'], 'UNVERIFIED')
+            finally:
+                os.chdir(previous)
 
 
 if __name__ == '__main__':
