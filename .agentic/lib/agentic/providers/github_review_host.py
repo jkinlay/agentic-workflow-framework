@@ -1235,6 +1235,11 @@ class HostDriver:
             '-C',str(checkout),*args], binary=binary, stdin=input_bytes)
         return value.strip() if strip else value
 
+    def rendered_pull_request(self, candidate):
+        """Read the candidate's provider-rendered body with bounded transport."""
+        from .github_rendered_verdict import read_rendered_pull_request
+        return read_rendered_pull_request(self, candidate)
+
     def api(self, suffix, *, operation_budget=None):
         endpoint = f'repos/{self.c["repository"]}'
         if suffix:

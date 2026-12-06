@@ -7,6 +7,18 @@ and pull-request body through the enrolled review-host provider.
 The pull-request body must carry this literal line outside code and comments:
 <a id="review-verdict-<round>-<record_id>"></a>
 The only other accepted form is ``<a name="review-verdict-<round>-<record_id>"></a>``.
+Additionally, the enrolled review_host fetches GitHub REST
+GET /repos/{owner}/{repo}/pulls/{number} with Accept:
+application/vnd.github.full+json. Its body_html must contain an <a> whose id or
+name is exactly user-content-review-verdict-<round>-<record_id>, outside
+<code>/<pre>, parsed with html.parser (never an HTML regex). The exact repository,
+PR and returned head SHA must match the candidate; both reads must share body
+bytes. The existing bounded provider runner caps the bytes read, and body_html
+is capped at 1 MiB UTF-8. Coded POSTING_RENDERED_* refusals distinguish provider
+unavailable, missing body_html, stripped/missing anchor, head mismatch and
+oversize (plus identity mismatch). Source checks remain mandatory. Tests inject
+only a fake review_host; no environment switch or production fixture fallback
+exists.
 """
 from __future__ import annotations
 
@@ -23,6 +35,9 @@ from .gates import (overcap_approval_collector_receipt_sha256,
                     posting_collector_receipt_sha256)
 from .policy import parse_overcap_approval
 from .providers.github_review_host import HostDriver, load_config
+from .providers.github_rendered_verdict import (
+    RenderedVerdictRefusal, verify_rendered_verdict_anchor,
+)
 
 
 COLLECTOR_ID = "github-production-posting-collector"
@@ -124,7 +139,7 @@ def _gate_entry(registration):
 
 
 def _provider_response(comment_id, comment_url, comment_body, pr_body,
-                       owner_approval=None):
+                       owner_approval=None, rendered_pull=None):
     # Retain only the provider fields used by the gate.  This deliberately
     # excludes actor profiles, headers and other unrelated provider data.
     response = {
@@ -133,6 +148,8 @@ def _provider_response(comment_id, comment_url, comment_body, pr_body,
         "comment_body": comment_body,
         "pr_body": pr_body,
     }
+    if rendered_pull is not None:
+        response["rendered_pull"] = rendered_pull
     if owner_approval is not None:
         response["owner_approval"] = owner_approval
     return canonical(response)
@@ -483,11 +500,16 @@ def collect_posting_observation(review_host, *, candidate, verdict,
         _mismatch("POSTING_ANCHOR_MISMATCH",
                   "live pull request body omits the exact verdict anchor")
 
+    try:
+        rendered_pull = verify_rendered_verdict_anchor(review_host, candidate, fragment, body)
+    except RenderedVerdictRefusal as exc:
+        _mismatch(exc.code, exc.detail)
+
     owner_approval = (_formal_owner_approval(
         review_host, candidate, owner_review, pull
     ) if owner_review is not None else None)
     provider_response = _provider_response(
-        comment_id, comment["html_url"], comment["body"], body, owner_approval
+        comment_id, comment["html_url"], comment["body"], body, owner_approval, rendered_pull
     )
     registration = _registration(release_sha256, candidate["repository_id"])
     observation = {
