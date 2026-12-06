@@ -214,10 +214,15 @@ def prepare_child(root, target, evidence, shard, env, cancelled, interpreter):
                  'local', 'config', 'cache', 'data', 'runtime', 'codex', 'coverage'):
         (home / name).mkdir(mode=0o700)
     environment = child_env(env)
+    def writable_name(key):
+        # Windows names ignore case. On POSIX pip accepts an exact PIP_ prefix
+        # with case-insensitive option suffixes; other consumers use exact names.
+        return key.upper() if os.name == 'nt' or key.startswith('PIP_') else key
+    supplied_names = {writable_name(key) for key in environment}
     locations = {**WRITABLE_LOCATIONS, **{key: value for key, value in
-        OPTIONAL_WRITABLE_LOCATIONS.items() if key in environment}}
+        OPTIONAL_WRITABLE_LOCATIONS.items() if key in supplied_names}}
     for key in tuple(environment):
-        if key.upper() in locations:
+        if writable_name(key) in locations or writable_name(key) in {'HOMEDRIVE', 'HOMEPATH'}:
             environment.pop(key)
     environment.update({key: str(home / value) for key, value in locations.items()})
     environment.update(HOMEDRIVE=home.drive,
