@@ -348,7 +348,7 @@ The machine manifest excludes itself and this human-readable file to avoid recur
 | `.agentic/scripts/rules_activation.py` | `2469e22c85fc6e96958f1f6fe595dc21cc74db89ae029ecaa983677181873b63` |
 | `.agentic/scripts/run_heavy_validation.py` | `3b5b3f571a2c4443ade9967b3326cb0adfa7d59320c32e748367dd1cb7a136f7` |
 | `.agentic/scripts/scheduled_tick.py` | `7640ea8ab2f5df439bf112ed1f53ca16c5cfbf61500364425af28ab0daa210f1` |
-| `.agentic/scripts/self_test.py` | `5f06ad2e414ca95b86ebc9d54293d92669084e2bbfede1f3d4a0519e6391bbee` |
+| `.agentic/scripts/self_test.py` | `8315fef824e2d4cf7c86b2e49bd62b71832fc8122af5543cd11d2614609ff7fe` |
 | `.agentic/scripts/token_report.py` | `a1209dd0658b7f85213887bde731c14f560815c9111700f07a0d8238f000b04f` |
 | `.agentic/scripts/validate_config.py` | `527a8c219ec19f1c7b669476788a50dcc4bce829050c63eba297df6d74b86fc7` |
 | `.agentic/scripts/workflow.py` | `e8d524754425b6f45eaf51b5bb270c1dd3ef08cf6bebfb1c96ea2a922a23f10d` |
@@ -918,12 +918,13 @@ The machine manifest excludes itself and this human-readable file to avoid recur
 | `scripts/prompt_templates/specification-critic.md` | `7021b2bea6bbe778a2efbd26e96c00f290bbe96a731267865e545f91a8572426` |
 | `scripts/prompt_templates/worker.md` | `6f4306e5fb1c7c75c272237c7b08da95a2f9f45e16f55b3741d4949a12465a37` |
 | `scripts/publish_catalog.py` | `08ac16f70f87960dc3a90f7532788d40eef28becb9283687c7591c8d50908dd9` |
-| `scripts/publish_release.py` | `1536f82082e2d6c218b8cd7070a29e867b8eddf70f68f86c9c1feda89bc59765` |
+| `scripts/publish_release.py` | `ea7d5ba1e2f4463813340b01f6470e3d8a7baade811e947f705d97eeafd1bee4` |
 | `scripts/qualify_upgrade.py` | `3bc8dfd1f1e582f3cc09338097360438c1dc64a64abe6335a7c4c9209761ce83` |
 | `scripts/release_hygiene.py` | `7ec0b1985008de272d82a3ee4da089a158d825679c659187887617c628d18877` |
 | `scripts/release_modes.py` | `826010f26b85c40e4e63668b872263e829daf63357ac6a2538ad2628b2921c50` |
 | `scripts/release_review.py` | `e2b452f19c52a4f61671bd6b47342d3385f98e109e5663a1d4162f577d95e089` |
-| `scripts/release_self_test.py` | `818561228860328189506a488f0af1bb9ccf524a6ba95c16ba4aeccdf4c85c38` |
+| `scripts/release_self_test.py` | `140eef5230f639a9345b17ea1c10c10dbc90f2d6692cd17bdc09bfd30ff88874` |
+| `scripts/release_shard_pool.py` | `095563e203eabc5c279783e15108a513b5302fc055cd9a8187c03474a7a80ebc` |
 | `scripts/run_installed_self_test_shard.py` | `afee6d98210a2858e6af8527c605489d0dafc1b3b8c81075ffa210246781467d` |
 | `scripts/run_publication_pre_controller.py` | `592af31aa46c110c24c5439e3e9d702756bad15544ff650aeb37a415801d9d81` |
 | `scripts/run_windows_unittests.py` | `d507dc0d2aa779715d5843b4d636d7496ffbfb9f71d095628332662f4de043da` |
@@ -948,6 +949,7 @@ The machine manifest excludes itself and this human-readable file to avoid recur
 | `scripts/tests/test_ci_suite_coverage.py` | `23d90897946a0bb4a64ab351eeffda4fbc82ef8ece43fe59e2e105a6d77b76f6` |
 | `scripts/tests/test_ci_windows_final_candidate.py` | `bd0f50e1ca432f8ba910db61c680d4b7259dd17dddb1e151379b836fea47203f` |
 | `scripts/tests/test_cli_failure_paths.py` | `60fa00c32750cc958885bbfc26f4b53b3e18bda8fa61752b5498a4ee8c1d1da8` |
+| `scripts/tests/test_concurrent_release_shards.py` | `0d680a41da6283e2b4b5e0984cf08d20eec506a79195d164058dc254d67aa02e` |
 | `scripts/tests/test_fresh_bootstrap.py` | `b771b24f25dd5a2212d33296240d751e3d569479842a99af50f96f00e8a696a2` |
 | `scripts/tests/test_generate_contracts_status_report.py` | `19460ce0be0e6c96ae98a31b4f21d529596cf442cbf18207ee2f843b930c2225` |
 | `scripts/tests/test_generate_contracts_ticket_plan.py` | `9832f4e378264281e8394ac948d137b924f7c811470425fd39ad712ae7a93269` |
@@ -977,6 +979,7 @@ The machine manifest excludes itself and this human-readable file to avoid recur
 | `scripts/tests/test_qualify_upgrade_r1.py` | `bae57f2874ef72d39848505eaf5d3e4268ac3ad5de61f85787976c090710e014` |
 | `scripts/tests/test_qualify_upgrade_r2.py` | `f1b154531349b270b89669a9af301b4985acdcbfe4f2e8730038b550867b0972` |
 | `scripts/tests/test_release_hygiene.py` | `758d2bf6303658ac5de3652b9d14df93d42c1cb6383835bd1f9311ae21ed4c49` |
+| `scripts/tests/test_release_pool_ownership.py` | `d396cbae6fae55e667b72e0bdae47b429b053bfb4c3ae2a985d9530c7941a180` |
 | `scripts/tests/test_release_review.py` | `83e200b350b22ec835a2386215ec2586ee0a671da3fc822a786021c943d09b26` |
 | `scripts/tests/test_release_self_test.py` | `f40c2212c9512d126a269dc88f6d3d79203bb067ab0f6ca9281330c9c8e364f9` |
 | `scripts/tests/test_required_ci_aggregates.py` | `109467e18f5e50ad32b1debda1780aab5af4018ee07e5c8fa7f65fa82bb7b329` |
@@ -990,7 +993,7 @@ The machine manifest excludes itself and this human-readable file to avoid recur
 | `scripts/tests/test_validate_git_checkout.py` | `8bbee15f75e133da5703667679db073614a060eab2dd50fe4b43485d42e2d900` |
 | `scripts/tests/test_windows_unittest_shards.py` | `33035a47794ff73b296ec5c4466131b2396429e83a6c008f4f98362b322adaf3` |
 | `scripts/upgrade_release.py` | `97cb3cc237328faa2b1c39fda7e82f7036d58f125fb516dfcc9c30ffb3af1cc8` |
-| `scripts/validate_archive.py` | `595e82a69ba16b3b9a60649f7b4ee7a6d467f119cec177925ba3e410c6281ed2` |
+| `scripts/validate_archive.py` | `8e25e460102466e0f62004bbeb5f22bc62bca55d02a168235d7a90007320c46d` |
 | `scripts/validate_git_checkout.py` | `d8d9a2e85a611d16bfea7e5f67bc9666885a2b5c112aa6ea3ddad189b38c29bf` |
 | `tools/windows/Invoke-AC42.ps1` | `e3ff5069784a18400910674c430ab828c41cc0a0f14c18d297ea795464a5ba57` |
 | `tools/windows/pre-push-gate.ps1` | `57aa332dc71ba1921d5b293f1246b640dfedb43612f540f3832da6adfe584e47` |

@@ -1,4 +1,4 @@
-"""Sequential, fail-closed release self-tests; hosted CI evidence is unchanged."""
+"""Fail-closed release self-tests; hosted CI evidence is unchanged."""
 from __future__ import annotations
 
 from collections import Counter
@@ -18,6 +18,7 @@ from agentic.child_process import child_env
 from agentic.safeio import run_bounded, Tree
 from agentic.installer import verify_release
 from agentic import ValidationError
+from release_shard_pool import ChildFailure, prepare_child, shard_jobs, shard_results
 
 
 class ShardFailure(RuntimeError):
@@ -28,14 +29,15 @@ class ShardFailure(RuntimeError):
         self.shard_log = shard_log
 
 
-def run_child(command, *, cwd, env, timeout, log_path):
+def run_child(command, *, cwd, env, timeout, log_path, cancel_event=None):
     """Bound output and kill the owned POSIX group / Windows Job on failure."""
     try:
         with Path(log_path).open('xb') as log:
             def retain(channel, data):
                 log.write(channel.encode('ascii') + b': ' + data)
                 log.flush()
-            return run_bounded(command, cwd=cwd, env=env, timeout=timeout, stream_sink=retain)
+            return run_bounded(command, cwd=cwd, env=env, timeout=timeout, stream_sink=retain,
+                               cancel_event=cancel_event)
     except ValidationError as exc:
         if str(exc).startswith('SUBPROCESS_TIMEOUT:'):
             raise subprocess.TimeoutExpired(command, timeout, output=Path(log_path).read_bytes()) from exc
@@ -114,14 +116,19 @@ def validate_report(plan, report, shard, digest, partitions):
 
 
 def run_self_test(root, report_path, *, timeout, installed_root=None, interpreter=None,
-                  review_args=(), env=None, runner=None):
-    """Run N children in-process, with a fresh deadline for every child.
+                  review_args=(), env=None, runner=None, jobs=1, component_only=False):
+    """Run N owned children, with a fresh deadline for every child.
 
     Report/selection paths are exclusive-create evidence. No prior shard is read
     unless it was created by a child of this attempt. No unsharded fallback exists.
     """
+    jobs = shard_jobs(jobs)
+    if jobs != 1 and runner is not None:
+        raise ValueError('concurrent shards require the cancellable owned child runner')
     root, report_path = Path(root).resolve(), Path(report_path).resolve()
     target = Path(installed_root).resolve() if installed_root is not None else root
+    if jobs != 1 and (report_path.is_relative_to(root) or report_path.is_relative_to(target)):
+        raise ValueError('concurrent shard evidence must be outside the source and installed trees')
     evidence = report_path.with_name(report_path.name + '.shards')
     if report_path.exists():
         raise FileExistsError('aggregate already exists')
@@ -171,7 +178,7 @@ def run_self_test(root, report_path, *, timeout, installed_root=None, interprete
         current_review = ({'status': 'NOT_APPLICABLE', 'reason': 'Installed component check; source release review is established separately by archive acceptance'}
                           if installed_root is not None else {'status': 'NOT_PROVIDED'})
         def review():
-            if not arguments:
+            if not arguments and not component_only:
                 return current_review
             from release_review import review_source
             def value(flag):
@@ -185,38 +192,74 @@ def run_self_test(root, report_path, *, timeout, installed_root=None, interprete
         # Discovery imports only the split module, never the whole test inventory.
         partitions = expected_partitions(root, plan)
         records = []
-        for index in range(plan['shard_count']):
-            recheck()
-            shard, phase = index, 'shard'
-            path = evidence / f'shard-{shard}.json'
-            log_path = evidence / f'shard-{shard}.log'
-            command = [str(interpreter or sys.executable), '-B', *(['-I'] if installed_root is not None else []),
-                       str(target / '.agentic/scripts/self_test.py'), '--report', str(path),
-                       '--shard', str(shard), '--selection-file', str(selection),
-                       '--expected-selection-sha256', digest, *arguments]
-            if arguments:
-                command.append('--release')
-            kwargs = dict(cwd=target, env=child_env(env), timeout=timeout, capture_output=True)
-            started = time.monotonic()
+        def execute(index, cancelled):
+            path = evidence / f'shard-{index}.json'
+            child_log = evidence / f'shard-{index}.log'
+            child_target, child_selection = target, selection
+            child_arguments, child_env_value = arguments[:], child_env(env)
+            child_interpreter = interpreter or sys.executable
+            started = None
             try:
+                recheck()
+                if jobs != 1:
+                    home, child_source, child_target, child_env_value, child_interpreter = prepare_child(
+                        root, target, evidence, index, env, cancelled, child_interpreter)
+                    child_evidence = home / 'evidence'
+                    child_selection = child_evidence / 'selection.json'
+                    with child_selection.open('xb') as stream:
+                        stream.write(raw)
+                    path = child_evidence / f'shard-{index}.json'
+                    child_log = child_evidence / f'shard-{index}.log'
+                    for flag in ('--reviews', '--review-required-paths'):
+                        if flag in child_arguments:
+                            position = child_arguments.index(flag) + 1
+                            original = Path(child_arguments[position])
+                            copied = child_evidence / (flag[2:] + '.json')
+                            with copied.open('xb') as stream:
+                                stream.write(pins[original])
+                            child_arguments[position] = str(copied)
+                    with Tree(child_source) as tree:
+                        verify_release(tree, plan['source_manifest_sha256'],
+                                       allow_source_checkout=(child_source / '.git').exists())
+                command = [str(child_interpreter), '-B', *(['-I'] if installed_root is not None else []),
+                           str(child_target / '.agentic/scripts/self_test.py'), '--report', str(path),
+                           '--shard', str(index), '--selection-file', str(child_selection),
+                           '--expected-selection-sha256', digest, *child_arguments]
+                if arguments:
+                    command.append('--release')
+                started = time.monotonic()
                 if runner is None:
-                    done = run_child(command, cwd=target, env=kwargs['env'], timeout=timeout,
-                                     log_path=log_path)
+                    options = {'cancel_event': cancelled} if jobs != 1 else {}
+                    done = run_child(command, cwd=child_target, env=child_env_value, timeout=timeout,
+                                     log_path=child_log, **options)
                 else:
-                    done = runner(command, **kwargs)
-            finally:
-                child_timing = {'shard': shard, 'wall_seconds': time.monotonic() - started,
-                                'timeout_seconds': timeout}
-            recheck()
-            if done.returncode:
-                raise ValueError(f'child exited {done.returncode}')
-            data = path.read_bytes()
-            report = strict_report(data)
-            validate_report(plan, report, shard, digest, partitions)
-            records.append(report)
-            aggregate['shard_reports'].append({**child_timing, 'report': path.name,
-                                               'sha256': hashlib.sha256(data).hexdigest()})
-            shard, phase, log_path, child_timing = None, 'pins', None, None
+                    done = runner(command, cwd=child_target, env=child_env_value,
+                                  timeout=timeout, capture_output=True)
+                timing = {'shard': index, 'wall_seconds': time.monotonic() - started,
+                          'timeout_seconds': timeout}
+                recheck()
+                if done.returncode:
+                    raise ValueError(f'child exited {done.returncode}')
+                data = path.read_bytes()
+                report = strict_report(data)
+                validate_report(plan, report, index, digest, partitions)
+                if jobs != 1:
+                    # Exclusive exports preserve the established aggregate format.
+                    with (evidence / path.name).open('xb') as stream:
+                        stream.write(data)
+                    with (evidence / child_log.name).open('xb') as stream:
+                        stream.write(child_log.read_bytes())
+                return report, timing, data
+            except Exception as exc:
+                timing = {'shard': index, 'wall_seconds': 0 if started is None else time.monotonic() - started,
+                          'timeout_seconds': timeout}
+                raise ChildFailure(index, exc, child_log, timing) from exc
+
+        with shard_results(plan['shard_count'], jobs, execute) as children:
+            for report, timing, data in children:
+                records.append(report)
+                aggregate['shard_reports'].append({**timing, 'report': f"shard-{timing['shard']}.json",
+                                                   'sha256': hashlib.sha256(data).hexdigest()})
         phase = 'aggregate'
         recheck()
         if review() != current_review:
@@ -239,7 +282,7 @@ def run_self_test(root, report_path, *, timeout, installed_root=None, interprete
                          'status': 'PENDING_INSTALLED_ACCEPTANCE' if deferred else 'PASS',
                          'modules': len(plan['inventory']), 'split_cases': partitions,
                          'deferred_coverage': deferred},
-                         release_qualified=not deferred and plan['scope'] == 'source'
+                         release_qualified=not component_only and not deferred and plan['scope'] == 'source'
                          and current_review.get('release_qualified') is True)
         aggregate['tests']['successful'] = True
         recheck()
@@ -247,6 +290,9 @@ def run_self_test(root, report_path, *, timeout, installed_root=None, interprete
             raise ValueError('review changed after aggregation')
         recheck()
     except Exception as exc:
+        if isinstance(exc, ChildFailure):
+            shard, phase, log_path, child_timing = exc.shard, 'shard', exc.log_path, exc.timing
+            exc = exc.cause
         shard_log = None
         if log_path is not None and log_path.is_file():
             shard_log = {'path': str(log_path), 'sha256': hashlib.sha256(log_path.read_bytes()).hexdigest()}

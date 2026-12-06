@@ -254,6 +254,8 @@ def main(argv=None):
     parser.add_argument('--shard', type=int)
     parser.add_argument('--selection-file', type=Path)
     parser.add_argument('--expected-selection-sha256')
+    parser.add_argument('--self-test-jobs', type=int, choices=(1, 2, 3),
+                        help='Explicit source --release shard pool; requires an external --report')
     args = parser.parse_args(argv)
     sharded = args.shard is not None
     release_selection = False
@@ -272,6 +274,14 @@ def main(argv=None):
             parser.error('Use --shard, --selection-file and --expected-selection-sha256 together')
         if not release_selection and (args.release or any(value is not None for value in review_arguments)):
             parser.error('Installed shards cannot use release-qualification arguments')
+    if args.self_test_jobs is not None:
+        if not SOURCE_REPOSITORY or not args.release or sharded or selection_arguments or not args.report:
+            parser.error('--self-test-jobs requires source --release, --report and no shard selection')
+        if args.report.resolve().is_relative_to(ROOT):
+            parser.error('Write pooled evidence outside the source root')
+        sys.path.insert(0, str(ROOT / 'scripts'))
+        from release_shard_pool import component_pool
+        return component_pool(ROOT, args)
     report_in_temp = False
     if args.report:
         try:

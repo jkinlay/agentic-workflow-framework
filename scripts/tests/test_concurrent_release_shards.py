@@ -1,0 +1,189 @@
+"""Real fixture processes for the optional release shard pool (AWF-271)."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+import uuid
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / 'scripts'))
+sys.path.insert(0, str(ROOT / '.agentic/lib'))
+import release_self_test as release
+import plan_installed_self_test as planner
+from agentic import VERSION
+from agentic.self_test_shards import COMPONENT_CHECKS, UPGRADE_MATRIX
+
+# This fixture emits deterministic, fully validated shard records. Each actual
+# subprocess checks that no preceding shard's sentinel leaked into its roots.
+CHILD = r'''
+import hashlib, json, os, sys, time
+from pathlib import Path
+def arg(name): return sys.argv[sys.argv.index(name) + 1]
+plan = json.loads(Path(arg('--selection-file')).read_bytes())
+shard = int(arg('--shard'))
+if os.environ.get('AWF_POOL_PROBE'):
+    roots = [Path(os.environ[k]) for k in ('TEMP', 'TMP', 'TMPDIR', 'AWF_STATE_HOME', 'AWF_EVIDENCE_DIR')]
+    for root in set(roots):
+        assert not (root / 'sentinel').exists(), 'foreign sentinel'
+        (root / 'sentinel').write_text(str(shard))
+    (Path(os.environ['AWF_EVIDENCE_DIR']) / 'roots.json').write_text(json.dumps(dict(cwd=str(Path.cwd()), prefix=sys.prefix, executable=sys.executable)))
+    assert Path.cwd() != Path(os.environ['TEMP'])
+    assert Path.cwd().is_relative_to(Path(os.environ['AWF_EVIDENCE_DIR']).parent)
+selected = plan['shards'][str(shard)]
+split, all_cases = {}, {}
+for path, spec in plan['split'].items():
+    names = sorted(spec['first_half']) + ['test_second']
+    prefix = Path(path).stem + '.Case.'
+    if shard in spec['shards']:
+        split[path] = sorted(prefix+n for n in names if (n in spec['first_half']) == (shard == spec['shards'][0]))
+        all_cases[path] = sorted(prefix+n for n in names)
+checks = json.loads(COMPONENTS)
+record = dict(scope=plan['scope']+'-shard', status='SHARD_PASS', suite_complete=False,
+ release_qualified=False, shard=shard, shard_count=plan['shard_count'],
+ source_manifest_sha256=plan['source_manifest_sha256'], selection_sha256=arg('--expected-selection-sha256'),
+ selected_modules=selected, discovered_modules=selected, completed_modules=selected,
+ component_phases={p:dict(count=1, results=[dict(status='PASS', checks={k:dict(status='PASS', result='PASS') for k in keys})]) for p,keys in checks.items()} if shard == 0 else {},
+ checks=dict(integrity='PASS'), isolation='PASS', tests=dict(run=1, failures=0, errors=0, successful=True, skipped=[]),
+ split_cases=split, split_all_cases=all_cases, zero_test_modules={})
+if os.environ.get('AWF_POOL_BAD_SHARD') == str(shard):
+    record['completed_modules'] = ['foreign']
+with Path(arg('--report')).open('x', encoding='utf-8') as stream:
+    stream.write(json.dumps(record, sort_keys=True))
+'''.replace('COMPONENTS', repr(json.dumps(COMPONENT_CHECKS)))
+
+
+class ConcurrentReleaseTests(unittest.TestCase):
+    def setUp(self):
+        # Inherit the user's permissions; retain evidence for inspection.
+        self.work = Path(tempfile.gettempdir()) / ('awf271-fixture-' + uuid.uuid4().hex[:8])
+        self.work.mkdir()
+        self.source = self.work / 'source'
+        files = {UPGRADE_MATRIX: 'import unittest\nclass Case(unittest.TestCase):\n' + ''.join(
+            '    def '+n+'(self): pass\n' for n in sorted(planner.source.UPGRADE_MATRIX_FIRST_HALF) + ['test_second']),
+            '.agentic/tests/test_adoption_status.py': 'import unittest\nclass Case(unittest.TestCase):\n    def test_ok(self): pass\n',
+            '.agentic/scripts/self_test.py': CHILD}
+        for name, body in files.items():
+            path = self.source / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(body, encoding='utf-8', newline='\n')
+        (self.source / 'MANIFEST.json').write_text(json.dumps(dict(format='awf-manifest-1', template_version=VERSION,
+            files={p:hashlib.sha256((self.source/p).read_bytes()).hexdigest() for p in files})), encoding='utf-8')
+        self.addCleanup(lambda: sys.modules.pop('test_upgrade_matrix', None))
+
+    def run_mode(self, jobs, **kwargs):
+        path = self.work / ('aggregate-' + uuid.uuid4().hex + '.json')
+        result = release.run_self_test(self.source, path, timeout=60, jobs=jobs, **kwargs)
+        return result, path
+
+    def test_same_fixture_aggregate_bytes_except_child_wall_seconds(self):
+        sequential, _ = self.run_mode(1)
+        for jobs in (2, 3):
+            with self.subTest(jobs=jobs):
+                concurrent, path = self.run_mode(jobs)
+                for record in (sequential, concurrent):
+                    for shard in record['shard_reports']:
+                        shard.pop('wall_seconds', None)
+                self.assertEqual(planner.encode(sequential), planner.encode(concurrent))
+                self.assertEqual(list(range(9)), [r['shard'] for r in concurrent['shard_reports']])
+                self.assertEqual(9, len(list(path.with_name(path.name+'.shards').glob('shard-*.json'))))
+
+    def test_sentinels_do_not_cross_temp_state_evidence_or_source_roots(self):
+        result, path = self.run_mode(2, env={**os.environ, 'AWF_POOL_PROBE':'1'})
+        self.assertEqual('PASS', result['status'])
+        roots = sorted(path.with_name(path.name+'.shards').glob('isolated/shard-*'))
+        self.assertEqual(9, len(roots))
+        for index, root in enumerate(roots):
+            for name in ('temp', 'state', 'evidence'):
+                self.assertEqual(str(index), (root / name / 'sentinel').read_text())
+            self.assertTrue((root / 'source/.agentic/scripts/self_test.py').is_file())
+
+    def test_invalid_report_fails_closed_and_cannot_reuse_evidence(self):
+        path = self.work / 'failed.json'
+        with self.assertRaises(release.ShardFailure):
+            release.run_self_test(self.source, path, timeout=60, jobs=2,
+                env={**os.environ, 'AWF_POOL_BAD_SHARD':'1'})
+        failed = json.loads(path.read_bytes())
+        self.assertEqual(('FAILED', False, False), (failed['status'], failed['suite_complete'], failed['release_qualified']))
+        before = path.read_bytes()
+        with self.assertRaises(FileExistsError):
+            release.run_self_test(self.source, path, timeout=60, jobs=2)
+        self.assertEqual(before, path.read_bytes())
+
+    def test_installed_children_have_private_projects_and_runtimes(self):
+        import shutil
+        import venv
+        target = self.work / 'installed'
+        shutil.copytree(self.source / '.agentic', target / '.agentic')
+        paths = [p for p in planner.build_release_plan(self.source)['inventory'] if p.startswith('.agentic/tests/')]
+        (target / '.agentic/installed-manifest.json').write_text(json.dumps(dict(immutable_files=dict.fromkeys(paths))), encoding='utf-8')
+        venv.EnvBuilder(with_pip=False, symlinks=False).create(target / '.agentic/.venv')
+        interpreter = target / ('.agentic/.venv/Scripts/python.exe' if os.name == 'nt' else '.agentic/.venv/bin/python')
+        result, path = self.run_mode(2, installed_root=target, interpreter=interpreter,
+                                     env={**os.environ, 'AWF_POOL_PROBE':'1'})
+        self.assertEqual('PASS', result['status'])
+        self.assertEqual('installed-suite', result['scope'])
+        for root in path.with_name(path.name+'.shards').glob('isolated/shard-*'):
+            observed = json.loads((root/'evidence/roots.json').read_bytes())
+            self.assertEqual((root/'project').resolve(), Path(observed['cwd']).resolve())
+            self.assertEqual((root/'project/.agentic/.venv').resolve(), Path(observed['prefix']).resolve())
+            self.assertTrue(Path(observed['executable']).resolve().is_relative_to((root/'project/.agentic/.venv').resolve()))
+            self.assertFalse((target/'sentinel').exists())
+
+    def test_component_pool_keeps_review_pins_and_never_qualifies(self):
+        from types import SimpleNamespace
+        from release_shard_pool import component_pool
+        report = self.work / 'component.json'
+        args = SimpleNamespace(report=report, self_test_jobs=2, expected_manifest_sha256='a'*64,
+                               reviews=self.work/'review.json', expected_reviews_sha256='b'*64,
+                               review_required_paths=None, expected_review_required_paths_sha256=None)
+        with mock.patch.object(release, 'run_self_test', return_value={'status':'PASS'}) as run:
+            self.assertEqual(0, component_pool(self.source, args))
+        self.assertTrue(run.call_args.kwargs['component_only'])
+        self.assertEqual(['--expected-manifest-sha256', 'a'*64, '--reviews', str(args.reviews),
+                          '--expected-reviews-sha256', 'b'*64], run.call_args.kwargs['review_args'])
+        args.expected_manifest_sha256 = None
+        args.reviews = None
+        args.expected_reviews_sha256 = None
+        self.assertEqual(1, component_pool(self.source, args))
+        failed = json.loads(report.read_bytes())
+        self.assertEqual(('FAILED', False), (failed['status'], failed['release_qualified']))
+        self.assertEqual([], failed['shard_reports'])
+
+    def test_private_git_metadata_and_index_cannot_use_an_inherited_index(self):
+        import threading
+        from release_shard_pool import prepare_child
+        from agentic.safeio import run_bounded
+        evidence = self.work / 'git-evidence'
+        evidence.mkdir()
+        external_index = self.work / 'must-not-exist.index'
+        _, source, target, environment, _ = prepare_child(ROOT, ROOT, evidence, 0,
+            {**os.environ, 'GIT_INDEX_FILE': str(external_index)}, threading.Event(), sys.executable)
+        self.assertFalse(external_index.exists())
+        self.assertNotIn('GIT_INDEX_FILE', environment)
+        self.assertEqual(source, target)
+        done = run_bounded(['git', '-C', str(source), 'rev-parse', '--absolute-git-dir'],
+                           cwd=source, env=environment, timeout=60)
+        self.assertEqual(0, done.returncode)
+        self.assertEqual((source/'.git').resolve(), Path(done.stdout.decode().strip()).resolve())
+        self.assertTrue((source/'.git/index').is_file())
+        self.assertFalse((source/'.git/objects/info/alternates').exists())
+        objects = [p for p in (source/'.git/objects').rglob('*') if p.is_file()]
+        self.assertTrue(objects)
+        self.assertTrue(all(p.stat().st_nlink == 1 for p in objects))
+        self.assertEqual((ROOT/'.agentic/scripts/self_test.py').read_bytes(),
+                         (source/'.agentic/scripts/self_test.py').read_bytes())
+
+    def test_invalid_bounds_and_uncancellable_runner_refused(self):
+        for jobs in (0, 4, True, 1.5):
+            with self.subTest(jobs=jobs), self.assertRaises(ValueError):
+                self.run_mode(jobs)
+        with self.assertRaises(ValueError):
+            self.run_mode(2, runner=mock.Mock())
+
+
+if __name__ == '__main__':
+    unittest.main()

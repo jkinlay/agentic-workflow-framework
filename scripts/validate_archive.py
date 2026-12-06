@@ -340,6 +340,9 @@ def validate(argv=None):
     add_review_arguments(parser)
     parser.add_argument('--self-test-timeout-seconds', type=self_test_timeout, default=600,
                         help='Deadline for each sequential source/installed self-test shard: 60..3600 seconds (default: 600). Other acceptance-stage deadlines remain unchanged; timed-out runs retain a FAILED partial report and fixture directory.')
+    from release_shard_pool import shard_jobs
+    parser.add_argument('--self-test-jobs', type=shard_jobs, default=1,
+                        help='Optional isolated release shard pool: 1 (sequential), 2 or 3')
     args = parser.parse_args(argv)
     args.reviews = args.reviews.resolve()
     if args.review_required_paths is not None:
@@ -445,7 +448,8 @@ def validate(argv=None):
     args_archive_pin = args.expected_zip_sha256
     def sequential_self_test(path, label, **kwargs):
         try:
-            result = run_self_test(SOURCE, path, timeout=selected_self_test_timeout, env=env, **kwargs)
+            result = run_self_test(SOURCE, path, timeout=selected_self_test_timeout, env=env,
+                                   **({'jobs': args.self_test_jobs} if args.self_test_jobs != 1 else {}), **kwargs)
         except (ShardFailure, subprocess.TimeoutExpired) as exc:
             timeout = isinstance(exc, subprocess.TimeoutExpired) or isinstance(exc.__cause__, subprocess.TimeoutExpired)
             cause = exc.__cause__ or exc

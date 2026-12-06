@@ -594,11 +594,13 @@ def build_assets(source, output, epoch, mode_manifest):
     return assets, json.loads(source_result.stdout)
 
 
-def default_validations(source, output, env):
+def default_validations(source, output, env, *, jobs=1):
     from release_self_test import run_self_test, reconcile_installed_acceptance
     from installed_self_test_fixture import prepare_project, assert_unborn_head
+    from release_shard_pool import shard_jobs
+    pool_options = {'jobs': shard_jobs(jobs)} if jobs != 1 else {}
     report = output / "self-test.json"
-    aggregate = run_self_test(source, report, timeout=3600, env=env)
+    aggregate = run_self_test(source, report, timeout=3600, env=env, **pool_options)
     # The source plan defers the installed harness to this manifest-only run.
     # Installation/setup keep their existing fixture budgets; each self-test
     # child gets the same 3600 seconds as a source child, never a whole-suite cap.
@@ -608,7 +610,7 @@ def default_validations(source, output, env):
         interpreter = prepare_project(source, project, run=subprocess.run, env=child_env(env))
         assert_unborn_head(project, run=subprocess.run, env=child_env(env))
         installed = run_self_test(source, installed_report, timeout=3600, env=env,
-                                  installed_root=project, interpreter=interpreter)
+                                  installed_root=project, interpreter=interpreter, **pool_options)
     coverage = reconcile_installed_acceptance(aggregate, installed)
     hygiene = run([sys.executable, "-B", str(source / "scripts/release_hygiene.py")], cwd=source, env=env)
     suites = {}
@@ -1019,16 +1021,21 @@ def main(argv=None):
     parser.add_argument("--expected-clean-windows-check-sha256")
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--gh", default="gh")
+    from release_shard_pool import shard_jobs
+    parser.add_argument('--self-test-jobs', type=shard_jobs, default=1)
     args = parser.parse_args(argv)
     try:
         if args.command == "verify-release":
             result = verify_tag(args.repository, args.tag, args.output_dir, gh=args.gh)
         else:
+            from functools import partial
+            validations = default_validations if args.self_test_jobs == 1 else partial(default_validations, jobs=args.self_test_jobs)
             if not all((args.commit, args.output_dir, args.clean_windows_check,
                         args.expected_clean_windows_check_sha256)):
                 parser.error("publication requires --commit, --output-dir, --clean-windows-check and its SHA-256 pin")
             result = publish(args.repository, args.commit, args.output_dir, args.clean_windows_check,
-                             args.expected_clean_windows_check_sha256, dry_run=args.dry_run, gh=args.gh)
+                             args.expected_clean_windows_check_sha256, dry_run=args.dry_run, gh=args.gh,
+                             validation_runner=validations)
         print(json.dumps(result, indent=2, sort_keys=True))
         return 0
     except (ReleaseError, ShardFailure, OSError, ValueError, KeyError, zipfile.BadZipFile) as exc:
