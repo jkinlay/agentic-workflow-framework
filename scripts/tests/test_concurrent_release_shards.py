@@ -17,25 +17,35 @@ import plan_installed_self_test as planner
 from agentic import VERSION
 from agentic.self_test_shards import COMPONENT_CHECKS, UPGRADE_MATRIX
 
-# Probe only paths supplied to a child and their ancestors below the host TEMP.
-# Enumerating the general host TEMP/disk is deliberately outside this contract:
-# processes under one OS account are not a hostile-process security boundary.
+# Walk upward from every supplied path, including the shared parent.
+# Deliberately changing ACLs or scanning the whole disk is outside containment.
 SIBLING_PROBE = r'''
 import json, os, sys
 from pathlib import Path
 keys = ('TEMP', 'TMP', 'TMPDIR', 'AWF_STATE_HOME', 'AWF_EVIDENCE_DIR',
         'HOME', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'XDG_CONFIG_HOME',
         'XDG_CACHE_HOME', 'XDG_DATA_HOME', 'XDG_STATE_HOME', 'XDG_RUNTIME_DIR',
-        'XDG_CONFIG_DIRS', 'XDG_DATA_DIRS')
+        'XDG_CONFIG_DIRS', 'XDG_DATA_DIRS', 'CODEX_HOME', 'AWF_TEST_TMP',
+        'AWF_ARTIFACT_DIR', 'AWF_WORK_DIR', 'PIP_CACHE_DIR', 'PYTHONPYCACHEPREFIX')
 roots = {Path(os.environ[k]).resolve() for k in keys if k in os.environ}
+roots.add(Path(os.environ['COVERAGE_FILE']).resolve().parent)
 roots.add(Path.cwd().resolve())
 shard, mode, boundary = sys.argv[1], sys.argv[2], Path(sys.argv[3]).resolve()
+owned = Path(os.environ['AWF_EVIDENCE_DIR']).resolve().parent
+parent = owned.parent
 if mode == 'plant':
     owned = Path(os.environ['AWF_EVIDENCE_DIR']).resolve().parent
     for root in roots:
         if root.is_relative_to(owned):
+            root.mkdir(parents=True, exist_ok=True)
             (root / 'sentinel').write_text(shard)
 else:
+    try:
+        list(parent.iterdir())
+    except PermissionError:
+        pass
+    else:
+        raise AssertionError('child enumerated shared pool parent')
     candidates = set()
     # Include every path-valued environment entry (also PATH lists), then walk
     # up from each supplied path. Do not scan the general host TEMP or disk.
@@ -48,12 +58,20 @@ else:
     searched, foreign, read, overwritten = set(), set(), set(), set()
     for given in candidates:
         for ancestor in (given, *given.parents):
-            if ancestor == boundary or not ancestor.is_relative_to(boundary):
-                break
-            if ancestor in searched or not ancestor.is_dir():
+            if ancestor in searched:
                 continue
             searched.add(ancestor)
-            for sentinel in ancestor.rglob('sentinel'):
+            try:
+                if not ancestor.is_dir():
+                    continue
+                entries = list(ancestor.iterdir())
+            except OSError:
+                continue
+            # Do not recursively scan the host disk. Search every reachable
+            # entry inside the shared parent; its names must remain hidden.
+            sentinels = [p for entry in entries if entry.is_relative_to(parent)
+                         for p in entry.rglob('sentinel')]
+            for sentinel in sentinels:
                 if sentinel.parent.resolve() in roots:
                     continue
                 foreign.add(str(sentinel))
@@ -159,7 +177,7 @@ class ConcurrentReleaseTests(unittest.TestCase):
         roots = self.child_roots
         self.assertEqual(9, len(roots))
         for index, root in enumerate(roots):
-            for name in ('temp', 'state', 'evidence'):
+            for name in ('t', 'state', 'evidence'):
                 self.assertEqual(str(index), (root / name / 'sentinel').read_text())
             self.assertTrue((root / 'source/.agentic/scripts/self_test.py').is_file())
 
@@ -170,7 +188,10 @@ class ConcurrentReleaseTests(unittest.TestCase):
         evidence = self.work / 'probe-evidence'
         evidence.mkdir()
         prepared = [prepare_child(self.source, self.source, evidence, index,
-                    os.environ, threading.Event(), sys.executable) for index in range(3)]
+                    {**os.environ, 'COVERAGE_FILE': str(evidence/'shared.coverage'),
+                     'PIP_CACHE_DIR': str(evidence/'shared-pip'),
+                     'PYTHONPYCACHEPREFIX': str(evidence/'shared-pycache')},
+                    threading.Event(), sys.executable) for index in range(3)]
         for mode in ('plant', 'probe'):
             for index, (_, _, target, environment, interpreter) in enumerate(prepared):
                 done = run_bounded([str(interpreter), '-B', '-c', SIBLING_PROBE,
@@ -182,10 +203,21 @@ class ConcurrentReleaseTests(unittest.TestCase):
                         'HOME', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA',
                         'XDG_CONFIG_HOME', 'XDG_CACHE_HOME', 'XDG_DATA_HOME',
                         'XDG_STATE_HOME', 'XDG_RUNTIME_DIR',
-                        'XDG_CONFIG_DIRS', 'XDG_DATA_DIRS'):
+                        'XDG_CONFIG_DIRS', 'XDG_DATA_DIRS', 'CODEX_HOME', 'AWF_TEST_TMP',
+                        'AWF_ARTIFACT_DIR', 'AWF_WORK_DIR', 'PIP_CACHE_DIR',
+                        'PYTHONPYCACHEPREFIX'):
                 root = Path(environment[key]).resolve()
                 self.assertTrue(root.is_relative_to(home.resolve()), key)
                 self.assertEqual(str(index), (root / 'sentinel').read_text())
+            from release_shard_pool import WRITABLE_LOCATIONS
+            writable = set(WRITABLE_LOCATIONS) | {'PYTHONPYCACHEPREFIX'}
+            for key in writable:
+                self.assertTrue(Path(environment[key]).is_relative_to(home), key)
+                for other in prepared:
+                    if other[0] != home:
+                        self.assertNotEqual(environment[key], other[3][key], key)
+            self.assertTrue(Path(environment['COVERAGE_FILE']).parent.is_dir())
+            self.assertLessEqual(len(environment['TEMP']) - len(tempfile.gettempdir()), 17)
             self.assertEqual(str(index), (target / 'sentinel').read_text())
             for sibling, *_ in prepared:
                 if sibling != home:
@@ -199,15 +231,18 @@ class ConcurrentReleaseTests(unittest.TestCase):
         from release_shard_pool import _private_parent
         first, second = _private_parent(), _private_parent()
         self.assertNotEqual(first, second)
-        self.assertRegex(first.name, r'^[0-9a-f]{32}$')
-        self.assertRegex(second.name, r'^[0-9a-f]{32}$')
-        self.assertEqual(Path(tempfile.gettempdir()).resolve(), first.parent.resolve())
+        self.assertRegex(first.name, r'^[0-9a-f]{8}$')
+        self.assertRegex(second.name, r'^[0-9a-f]{8}$')
+        self.assertEqual(Path(tempfile.gettempdir()).resolve(), first.parent.parent.resolve())
         self.assertFalse(first.is_symlink())
+        self.assertEqual(first.parent, second.parent)
+        self.assertRegex(first.parent.name, r'^[0-9a-f]{4}$')
         with mock.patch('release_shard_pool.secrets.token_hex', return_value=first.name):
             with self.assertRaises(OSError):
                 _private_parent()
         if os.name != 'nt':
             self.assertEqual(0o700, stat.S_IMODE(first.stat().st_mode))
+            self.assertEqual(0o311, stat.S_IMODE(first.parent.stat().st_mode))
         else:
             from agentic import safeio
             ctypes, wintypes = safeio.ctypes, safeio.wintypes

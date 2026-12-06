@@ -111,17 +111,10 @@ def _copy_tree(source, destination, *, merge=False, include_git=False):
                     ignore=shutil.ignore_patterns(*excluded))
 
 
-def _private_parent():
-    """Create one unguessable owner-only parent outside pool evidence.
-
-    Reuse safeio's native ACL bindings/owner-rights descriptor on Windows;
-    creation supplies the ACL atomically, never tightening an inherited ACL.
-    Same-account children are not a security boundary against deliberate scans
-    of the general host TEMP or disk. No pool directory or sibling map is given.
-    """
-    home = Path(tempfile.gettempdir()) / secrets.token_hex(16)
+def _make_directory(home, *, traverse_only=False):
+    """Set a new directory's permissions atomically, without changing host ACLs."""
     if os.name != 'nt':
-        home.mkdir(mode=0o700)
+        home.mkdir(mode=0o311 if traverse_only else 0o700)
     else:
         from agentic import safeio
         ctypes, wintypes = safeio.ctypes, safeio.wintypes
@@ -130,7 +123,8 @@ def _private_parent():
                         ('inherit', wintypes.BOOL)]
         descriptor = ctypes.c_void_p()
         if not safeio.advapi.ConvertStringSecurityDescriptorToSecurityDescriptorW(
-                'D:P(A;OICI;FA;;;OW)', 1, ctypes.byref(descriptor), None):
+                ('D:P(D;;0x1;;;WD)(A;;FA;;;OW)' if traverse_only else
+                 'D:P(A;OICI;FA;;;OW)'), 1, ctypes.byref(descriptor), None):
             raise ctypes.WinError(ctypes.get_last_error())
         try:
             attributes = SecurityAttributes(ctypes.sizeof(SecurityAttributes), descriptor, False)
@@ -141,7 +135,70 @@ def _private_parent():
                 raise ctypes.WinError(ctypes.get_last_error())
         finally:
             safeio.kernel.LocalFree(descriptor)
+
+
+_parent_lock = threading.Lock()
+_parents = {}
+
+
+def _private_parent():
+    """A short owner-only root below a non-listable shared pool parent.
+
+    The parent grants traverse/create but explicitly denies listing, including
+    to the owner's normal Windows token. Child roots are independently private.
+    A same-account child deliberately changing ACLs or scanning the whole disk
+    is not contained; this is accidental cross-shard interference protection.
+    """
+    host = Path(tempfile.gettempdir())
+    with _parent_lock:
+        parent = _parents.get(host)
+        if parent is None:
+            parent = host / secrets.token_hex(2)
+            _make_directory(parent, traverse_only=True)
+            _parents[host] = parent
+    home = parent / secrets.token_hex(4)
+    _make_directory(home)
     return home
+
+
+def check_path_budget(root, host_temp=None, *, windows=None):
+    """Refuse before allocation/launch if known publication fixtures exceed MAX_PATH.
+
+    The retained publication fixture's deepest suffix is 173 characters with
+    the current 103-character source member. Recompute for longer source members
+    rather than assuming today's inventory; the 70 characters cover fixture
+    temporary names and nested materialization. No automatic fallback occurs.
+    """
+    host = Path(tempfile.gettempdir() if host_temp is None else host_temp)
+    longest = max((len(str(p.relative_to(root))) for p in Path(root).rglob('*')
+                   if p.is_file() and '.git' not in p.relative_to(root).parts), default=103)
+    private_temp = host / '0000' / '00000000' / 't'
+    deepest = len(str(private_temp)) + max(173, 70 + longest)
+    if (os.name == 'nt' if windows is None else windows) and deepest > 259:
+        raise ValueError(f'concurrent release self-test Windows path budget exceeded '
+                         f'({deepest} > 259); choose a shorter host TEMP or explicit sequential mode')
+    return deepest
+
+
+# Scanned self-test/tool consumers: tempfile, Path.home, budgeting, release_trust,
+# installed harness/diagnostics, coverage and pip. Aliases are private per child.
+WRITABLE_LOCATIONS = {
+    'TEMP': 't', 'TMP': 't', 'TMPDIR': 't',
+    'AWF_STATE_HOME': 'state', 'AWF_EVIDENCE_DIR': 'evidence',
+    'HOME': 'profile', 'USERPROFILE': 'profile',
+    'APPDATA': 'roaming', 'LOCALAPPDATA': 'local',
+    'XDG_CONFIG_HOME': 'config', 'XDG_CONFIG_DIRS': 'config',
+    'XDG_CACHE_HOME': 'cache', 'XDG_DATA_HOME': 'data', 'XDG_DATA_DIRS': 'data',
+    'XDG_STATE_HOME': 'state', 'XDG_RUNTIME_DIR': 'runtime',
+    'CODEX_HOME': 'codex', 'AWF_TEST_TMP': 't',
+    'AWF_ARTIFACT_DIR': 'evidence', 'AWF_WORK_DIR': 'scratch',
+    'COVERAGE_FILE': 'coverage/.coverage', 'PIP_CACHE_DIR': 'cache',
+}
+OPTIONAL_WRITABLE_LOCATIONS = {
+    'PYTHONPYCACHEPREFIX': 'cache/pycache', 'PIP_LOG': 'evidence/pip.log',
+    'PIP_BUILD_TRACKER': 'scratch/tracker', 'PIP_TARGET': 'scratch/target',
+    'PIP_PREFIX': 'scratch/prefix', 'PIP_SRC': 'scratch/src',
+}
 
 
 def prepare_child(root, target, evidence, shard, env, cancelled, interpreter):
@@ -151,23 +208,21 @@ def prepare_child(root, target, evidence, shard, env, cancelled, interpreter):
     projection without Git remains an extraction. Evidence and state are never
     placed inside either test tree. Retain all roots for failure inspection.
     """
+    check_path_budget(root)
     home = _private_parent()
-    for name in ('temp', 'state', 'evidence', 'scratch', 'profile', 'roaming',
-                 'local', 'config', 'cache', 'data', 'runtime'):
+    for name in ('t', 'state', 'evidence', 'scratch', 'profile', 'roaming',
+                 'local', 'config', 'cache', 'data', 'runtime', 'codex', 'coverage'):
         (home / name).mkdir(mode=0o700)
-    environment = child_env(env, extra={
-        'TEMP': str(home / 'temp'), 'TMP': str(home / 'temp'),
-        'TMPDIR': str(home / 'temp'), 'AWF_STATE_HOME': str(home / 'state'),
-        'AWF_EVIDENCE_DIR': str(home / 'evidence'),
-        'HOME': str(home / 'profile'), 'USERPROFILE': str(home / 'profile'),
-        'HOMEDRIVE': home.drive, 'HOMEPATH': str(home / 'profile')[len(home.drive):],
-        'APPDATA': str(home / 'roaming'), 'LOCALAPPDATA': str(home / 'local'),
-        'XDG_CONFIG_HOME': str(home / 'config'), 'XDG_CONFIG_DIRS': str(home / 'config'),
-        'XDG_CACHE_HOME': str(home / 'cache'), 'XDG_DATA_HOME': str(home / 'data'),
-        'XDG_DATA_DIRS': str(home / 'data'), 'XDG_STATE_HOME': str(home / 'state'),
-        'XDG_RUNTIME_DIR': str(home / 'runtime'),
-        'PYTHONDONTWRITEBYTECODE': '1',
-    })
+    environment = child_env(env)
+    locations = {**WRITABLE_LOCATIONS, **{key: value for key, value in
+        OPTIONAL_WRITABLE_LOCATIONS.items() if key in environment}}
+    for key in tuple(environment):
+        if key.upper() in locations:
+            environment.pop(key)
+    environment.update({key: str(home / value) for key, value in locations.items()})
+    environment.update(HOMEDRIVE=home.drive,
+                       HOMEPATH=str(home / 'profile')[len(home.drive):],
+                       PYTHONDONTWRITEBYTECODE='1')
     # Path-based Python controls must not redirect a source copy's imports.
     for key in tuple(environment):
         if (key.upper() in {'PYTHONPATH', 'PYTHONHOME', 'PYTHONUSERBASE'}
