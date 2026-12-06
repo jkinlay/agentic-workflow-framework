@@ -102,18 +102,25 @@ class TestIntegrityScopingTests(unittest.TestCase):
         self.assertGreater(sum(row["count"] for row in result["unchanged"]["limitations"]), 0)
         self.assertIsNone(result["collection"]["delta"])
 
-    def test_large_changed_report_is_bounded_deterministic_and_still_partial(self):
+    def test_large_changed_report_is_bounded_deterministic_and_complete_or_refused(self):
         before = {"test_%04d.py" % i: OPAQUE for i in range(450)}
         after = {path: source.replace("    assert True\n", "    pass\n") for path, source in before.items()}
         result = self.report(before, after)
         encoded = (json.dumps(result, ensure_ascii=True, sort_keys=True, indent=2) + "\n").encode()
         self.assertLessEqual(len(encoded), 65536)
-        self.assertEqual("PARTIAL", result["status"])
-        self.assertFalse(result["empty"])
-        self.assertIn("truncat", result["truncation"]["note"].lower())
-        self.assertGreater(result["truncation"]["omitted"]["limitations"], 0)
-        self.assertEqual(450, len(result["entries"]) + result["truncation"]["omitted"]["entries"])
-        self.assertEqual(4500, len(result["limitations"]) + result["truncation"]["omitted"]["limitations"])
+        if result["status"] == "REFUSED_REPORT_TOO_LARGE":
+            self.assertEqual(450, result["entry_count"])
+            self.assertIn("450", result["reason"])
+            self.assertNotIn("entries", result)
+            self.assertNotIn("empty", result)
+        else:
+            self.assertEqual("PARTIAL", result["status"])
+            self.assertFalse(result["empty"])
+            self.assertIn("truncat", result["truncation"]["note"].lower())
+            self.assertGreater(result["truncation"]["omitted"]["limitations"], 0)
+            self.assertEqual(0, result["truncation"]["omitted"]["entries"])
+            self.assertEqual(450, len(result["entries"]))
+            self.assertEqual(4500, len(result["limitations"]) + result["truncation"]["omitted"]["limitations"])
         self.assertEqual(result, self.report(dict(reversed(list(before.items()))), after))
         self.validate(result)
 
@@ -130,13 +137,19 @@ class TestIntegrityScopingTests(unittest.TestCase):
         self.assertEqual(0, result["truncation"]["omitted"]["unchanged_limitations"])
         self.validate(result)
 
-    def test_truncated_entries_keep_detection_totals_and_nonempty(self):
+    def test_deletion_entries_are_complete_or_refused_with_detection_total(self):
         before = {"test_%04d.py" % i: PLAIN for i in range(500)}
         result = self.report(before, {})
-        self.assertEqual("COMPLETED", result["status"])
-        self.assertFalse(result["empty"])
-        self.assertGreater(result["truncation"]["omitted"]["entries"], 0)
-        self.assertEqual(1000, len(result["entries"]) + result["truncation"]["omitted"]["entries"])
+        if result["status"] == "REFUSED_REPORT_TOO_LARGE":
+            self.assertEqual(1000, result["entry_count"])
+            self.assertIn("1000", result["reason"])
+            self.assertNotIn("entries", result)
+            self.assertNotIn("empty", result)
+        else:
+            self.assertEqual("COMPLETED", result["status"])
+            self.assertFalse(result["empty"])
+            self.assertEqual(0, result["truncation"]["omitted"]["entries"])
+            self.assertEqual(1000, len(result["entries"]))
         self.assertLessEqual(len((json.dumps(result, sort_keys=True, indent=2) + "\n").encode()), 65536)
         self.validate(result)
 

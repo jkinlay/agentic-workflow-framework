@@ -737,7 +737,7 @@ The machine manifest excludes itself and this human-readable file to avoid recur
 | `.agentic/tests/test_test_integrity.py` | `d660df03be86693f1f39ee6fb7caf23bded7a8c716a022f8ccf5179d6f9076c3` |
 | `.agentic/tests/test_test_integrity_completeness.py` | `89170b83f0596025c5bbad07cfe1a58092b1b3ce07405ac1f49e80b9d515b630` |
 | `.agentic/tests/test_test_integrity_partial_aliases.py` | `8770710fd317b4ef5cf9b7ef396d18b73bc4eb3c49cda787f5d857618c2314e3` |
-| `.agentic/tests/test_test_integrity_scoping.py` | `7293ea7811dd66bcf5b168aa5f49eab0ee2ee4f6cacc7b3b51a5bd6a9c5ccd34` |
+| `.agentic/tests/test_test_integrity_scoping.py` | `6fd4837f53f0abcfae92114a9d069b4f142423a4d7ef0e40c043ef4b56dd2d70` |
 | `.agentic/tests/test_test_integrity_second_look.py` | `8c2749a5c200c58f15c6a9d237672a968e759dfb27b707d2236e49371f0f0993` |
 | `.agentic/tests/test_twelve_streams.py` | `82fdf151b4e23514377eb4f7e6079467f6660028d34a35d35e2c448674e8442e` |
 | `.agentic/tests/test_upgrade_194.py` | `9ed7a20ce999c7253c4c1f3db1121e7b4888b332afafcce452f0d01e6c4c7b7c` |
