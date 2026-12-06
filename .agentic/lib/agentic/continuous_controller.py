@@ -2225,10 +2225,14 @@ def _batch_closure_contract(store, config, binding, supplied=None, *, legacy_sof
 	if closure and retained_delivery:
 		_require(isinstance(current, dict) and 'delivery' in current and
 			isinstance(current.get('jira'), dict) and current['jira'].get('read_back_status') == 'VERIFIED', reason)
-		# save_jira_assignment appends new IDs and replaces receipts in place.
-		# Only the retained sequence can establish supersession, not wall time.
+		# List position alone is not ordering evidence. New retention seals a
+		# monotonic sequence into each record; legacy/malformed histories cannot
+		# supersede an abandoned binding merely by rearranging sealed records.
 		_require(isinstance(history, list) and history and history[-1] == current, reason)
 		seen = set()
+		ordered = _assignment_history_ordered(history)
+		_require(ordered or not any(isinstance(record.get('jira'), dict) and
+			'retained_sequence' in record['jira'] for record in history), reason)
 		for record in history:
 			_require(record['assignment_id'] not in seen, reason)
 			previous = record.get('previous_assignment_id')
@@ -2238,15 +2242,12 @@ def _batch_closure_contract(store, config, binding, supplied=None, *, legacy_sof
 			_require(isinstance(receipt, dict) and receipt.get('writes_stopped') is not True, reason)
 			if receipt.get('read_back_status') == 'NOT_ATTEMPTED':
 				# Recovery may abandon a failed first read, never a partial write.
-				# The verified current copy must occur strictly later in history.
+				# The verified current copy must have a sealed later sequence.
 				prior_receipts = record.get('jira_receipts', [])
-				_require(record['assignment_id'] != current['assignment_id'] and
-					receipt.get('mutation_attempted', False) is False and
-					receipt.get('write_stage', 'read_before') == 'read_before' and
-					isinstance(prior_receipts, list) and all(isinstance(prior, dict) and
-						(prior.get('read_back_status') in {'DISABLED', 'NOT_ATTEMPTED'} or
-						 prior.get('mutation_attempted') is False and prior.get('write_stage') == 'read_before')
-						for prior in prior_receipts), reason)
+				_require(ordered and receipt['retained_sequence'] < current['jira']['retained_sequence'] and
+					record['assignment_id'] != current['assignment_id'] and
+					isinstance(prior_receipts, list) and
+					all(_assignment_receipt_unattempted(prior) for prior in [receipt, *prior_receipts]), reason)
 				continue
 			_require(receipt.get('read_back_status') == 'VERIFIED' and
 				('delivery' not in record or record['delivery'] == current['delivery']), reason)
@@ -2877,6 +2878,37 @@ def jira_assignment_state(store):
 	return loads(row['value']) if row else {}
 
 
+def _assignment_history_ordered(history):
+	"""Recognize sealed retained ordering, never reconstruct it from clocks."""
+	from .intake_assignment import verify_assignment_record
+	previous = 0
+	for record in history:
+		verify_assignment_record(record)
+		receipt = record.get('jira')
+		sequence = receipt.get('retained_sequence') if isinstance(receipt, dict) else None
+		if type(sequence) is not int or sequence <= previous:
+			return False
+		previous = sequence
+	return True
+
+
+def _assignment_receipt_unattempted(receipt):
+	"""Only the schema's no-write outcomes can omit a mutation flag."""
+	if not isinstance(receipt, dict) or receipt.get('mutation_attempted', False) is not False:
+		return False
+	if (receipt.get('label') is not None or receipt.get('comment_id') is not None or
+			'after' in receipt):
+		return False
+	statuses = [receipt[key] for key in ('read_back_status', 'status') if key in receipt]
+	if 'write_stage' in receipt:
+		# The schema's read-before failure explicitly affirms no mutation.
+		return (receipt['write_stage'] == 'read_before' and
+			receipt.get('mutation_attempted') is False and bool(statuses) and
+			all(status == 'UNKNOWN' for status in statuses))
+	return bool(statuses) and all(isinstance(status, str) and
+		status in {'DISABLED', 'NOT_ATTEMPTED'} for status in statuses)
+
+
 def save_jira_assignment(store, config, assignment, receipt, expected=None):
 	"""Retain existing intake records/receipts in controller storage, not a second journal."""
 	from .intake_assignment import _seal
@@ -2893,11 +2925,29 @@ def save_jira_assignment(store, config, assignment, receipt, expected=None):
 		history = state.setdefault('tier_assignment_history', {}).setdefault(assignment['ticket_key'], [])
 		prior = next((item for item in history if item['assignment_id'] == assignment['assignment_id']), None)
 		record = deepcopy(prior or assignment)
+		retained_receipt = deepcopy(receipt)
+		retained_receipt.pop('retained_sequence', None)
+		incoming_receipt = deepcopy(retained_receipt)
+		previous_receipt = deepcopy(record.get('jira'))
+		if isinstance(previous_receipt, dict):
+			previous_receipt.pop('retained_sequence', None)
+		if prior is None:
+			# Allocate while holding the retention transaction and include the
+			# receipt metadata in the assignment seal below. Do not backfill
+			# legacy evidence or accept a caller-supplied retention sequence.
+			if _assignment_history_ordered(history):
+				retained_receipt['retained_sequence'] = max(
+					(item['jira']['retained_sequence'] for item in history), default=0) + 1
+		elif 'retained_sequence' in prior.get('jira', {}):
+			retained_receipt['retained_sequence'] = prior['jira']['retained_sequence']
 		if prior is not None:
 			_require(prior['jira_identity'] == identity, 'Assignment identity changed during mutation')
-		if record.get('jira') is not None and record['jira'] != receipt:
-			record.setdefault('jira_receipts', []).append(deepcopy(record['jira']))
-		record.update(jira_identity=identity, jira=deepcopy(receipt))
+			_require(prior.get('assignment_sha256') == _seal(prior)['assignment_sha256'],
+				'Review assignment record digest is missing or stale')
+		# Controller retention metadata is not a Jira receipt change.
+		if previous_receipt is not None and previous_receipt != incoming_receipt:
+			record.setdefault('jira_receipts', []).append(previous_receipt)
+		record.update(jira_identity=identity, jira=retained_receipt)
 		if expected is not None:
 			record['jira_expected'] = deepcopy(expected)
 		record = _seal(record)

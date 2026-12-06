@@ -1945,6 +1945,114 @@
       "regression_id": "AWF322-S7-DELIVERY-SHAPE",
       "source_finding_id": null,
       "test_id": "DeliveryFindingTests.test_sealed_malformed_abandoned_delivery_cannot_be_superseded"
+    },
+    {
+      "category": "receipt-replay",
+      "evidence_path": ".agentic/tests/test_delivery_path_findings.py",
+      "name": "Reordering same sealed records cannot invent supersession",
+      "permanent": true,
+      "regression_id": "AWF322-S8-01",
+      "source_finding_id": "AWF322-PR331-S7-SECOND-LOOK-ORDER",
+      "test_id": "DeliveryFindingTests.test_reordering_same_sealed_records_cannot_invent_supersession"
+    },
+    {
+      "category": "receipt-replay",
+      "evidence_path": ".agentic/tests/test_delivery_path_findings.py",
+      "name": "Equal retained sequences cannot supersede",
+      "permanent": true,
+      "regression_id": "AWF322-S8-02",
+      "source_finding_id": null,
+      "test_id": "DeliveryFindingTests.test_equal_retained_sequences_cannot_supersede"
+    },
+    {
+      "category": "receipt-replay",
+      "evidence_path": ".agentic/tests/test_delivery_path_findings.py",
+      "name": "Descending retained sequences cannot supersede",
+      "permanent": true,
+      "regression_id": "AWF322-S8-03",
+      "source_finding_id": null,
+      "test_id": "DeliveryFindingTests.test_descending_retained_sequences_cannot_supersede"
+    },
+    {
+      "category": "receipt-replay",
+      "evidence_path": ".agentic/tests/test_delivery_path_findings.py",
+      "name": "Malformed retained sequences cannot supersede",
+      "permanent": true,
+      "regression_id": "AWF322-S8-04",
+      "source_finding_id": null,
+      "test_id": "DeliveryFindingTests.test_malformed_retained_sequences_cannot_supersede"
+    },
+    {
+      "category": "receipt-replay",
+      "evidence_path": ".agentic/tests/test_delivery_path_findings.py",
+      "name": "Missing retained sequences cannot supersede",
+      "permanent": true,
+      "regression_id": "AWF322-S8-05",
+      "source_finding_id": null,
+      "test_id": "DeliveryFindingTests.test_missing_retained_sequences_cannot_supersede"
+    },
+    {
+      "category": "receipt-replay",
+      "evidence_path": ".agentic/tests/test_delivery_path_findings.py",
+      "name": "Not attempted history with mutation remains binding",
+      "permanent": true,
+      "regression_id": "AWF322-S8-06",
+      "source_finding_id": "AWF322-PR331-S7-SECOND-LOOK-MUTATION",
+      "test_id": "DeliveryFindingTests.test_not_attempted_history_with_mutation_remains_binding"
+    },
+    {
+      "category": "receipt-replay",
+      "evidence_path": ".agentic/tests/test_delivery_path_findings.py",
+      "name": "Disabled history with mutation remains binding",
+      "permanent": true,
+      "regression_id": "AWF322-S8-07",
+      "source_finding_id": null,
+      "test_id": "DeliveryFindingTests.test_disabled_history_with_mutation_remains_binding"
+    },
+    {
+      "category": "receipt-replay",
+      "evidence_path": ".agentic/tests/test_delivery_path_findings.py",
+      "name": "No attempt status cannot hide any write stage in current or historical receipts",
+      "permanent": true,
+      "regression_id": "AWF322-S8-08",
+      "source_finding_id": null,
+      "test_id": "DeliveryFindingTests.test_no_attempt_status_cannot_hide_write_stage"
+    },
+    {
+      "category": "receipt-replay",
+      "evidence_path": ".agentic/tests/test_delivery_path_findings.py",
+      "name": "No attempt status cannot hide malformed mutation flag",
+      "permanent": true,
+      "regression_id": "AWF322-S8-09",
+      "source_finding_id": null,
+      "test_id": "DeliveryFindingTests.test_no_attempt_status_cannot_hide_malformed_mutation_flag"
+    },
+    {
+      "category": "receipt-replay",
+      "evidence_path": ".agentic/tests/test_delivery_path_findings.py",
+      "name": "Sealed ordering is checked even without abandoned bindings",
+      "permanent": true,
+      "regression_id": "AWF322-S8-10",
+      "source_finding_id": null,
+      "test_id": "DeliveryFindingTests.test_sealed_ordering_is_checked_even_without_abandoned_bindings"
+    },
+    {
+      "category": "receipt-replay",
+      "evidence_path": ".agentic/tests/test_delivery_path_findings.py",
+      "name": "Equivalent mutation evidence keeps no-attempt history binding",
+      "permanent": true,
+      "regression_id": "AWF322-S8-11",
+      "source_finding_id": null,
+      "test_id": "DeliveryFindingTests.test_receipt_equivalent_mutation_evidence_remains_binding"
+    },
+    {
+      "category": "receipt-replay",
+      "evidence_path": ".agentic/tests/test_delivery_path_findings.py",
+      "name": "Receipt updates cannot reseal unverifiable retention ordering",
+      "permanent": true,
+      "regression_id": "AWF322-S8-12",
+      "source_finding_id": null,
+      "test_id": "DeliveryFindingTests.test_receipt_update_cannot_reseal_unverifiable_retention_order"
     }
   ]
 }

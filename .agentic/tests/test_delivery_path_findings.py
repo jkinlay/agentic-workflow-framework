@@ -20,6 +20,137 @@ from agentic.cli import local_semantics
 
 class DeliveryFindingTests(T.DeliveryTests):
     # Reuse fixtures, without running the inherited test inventory a second time.
+    def assert_history_refuses(self, change):
+        from agentic.canonical import canonical
+        from agentic.continuous_controller import _batch_closure_contract, jira_assignment_state
+        for path in ('design_procedure', 'operational_acceptance'):
+            self.setUp()
+            store, config = self.replacement_delivery_assignment(path)
+            issue = self.contract['ticket']
+            state = jira_assignment_state(store)
+            change(state, issue)
+            with store.transaction() as db:
+                db.execute('INSERT OR REPLACE INTO controller_meta VALUES(?,?)',
+                    ('intake_assignment_state', canonical(state).decode()))
+            with self.subTest(path=path), self.assertRaisesRegex(ValidationError, 'UNVERIFIED'):
+                _batch_closure_contract(store, config, {'issue_id': issue})
+
+    def ordering_change(self, values):
+        from agentic.intake_assignment import _seal
+        def change(state, issue):
+            history = state['tier_assignment_history'][issue]
+            for record, value in zip(history, values):
+                record['jira'].pop('retained_sequence', None)
+                if value is not None:
+                    record['jira']['retained_sequence'] = value
+            history[:] = [_seal(record) for record in history]
+            state['tier_assignments'][issue] = deepcopy(history[-1])
+        return change
+
+    def test_reordering_same_sealed_records_cannot_invent_supersession(self):
+        # Sequence 1 was VERIFIED before sequence 2 was abandoned. The same
+        # sealed records must refuse in both physical list arrangements.
+        self.assert_history_refuses(self.ordering_change((2, 1)))
+        def reverse(state, issue):
+            self.ordering_change((2, 1))(state, issue)
+            state['tier_assignment_history'][issue].reverse()
+        self.assert_history_refuses(reverse)
+
+    def test_equal_retained_sequences_cannot_supersede(self):
+        self.assert_history_refuses(self.ordering_change((1, 1)))
+
+    def test_descending_retained_sequences_cannot_supersede(self):
+        self.assert_history_refuses(self.ordering_change((7, 6)))
+
+    def test_malformed_retained_sequences_cannot_supersede(self):
+        for value in ('2', True, 0, -1, {}, []):
+            with self.subTest(value=value):
+                self.assert_history_refuses(self.ordering_change((1, value)))
+
+    def test_missing_retained_sequences_cannot_supersede(self):
+        for values in ((None, None), (None, 2), (1, None)):
+            with self.subTest(values=values):
+                self.assert_history_refuses(self.ordering_change(values))
+
+    def test_sealed_ordering_is_checked_even_without_abandoned_bindings(self):
+        from agentic.intake_assignment import _seal
+        for values in ((2, 1), (1, 1), (1, '2'), (1, None)):
+            def change(state, issue):
+                self.ordering_change(values)(state, issue)
+                history = state['tier_assignment_history'][issue]
+                history[0]['jira']['read_back_status'] = 'VERIFIED'
+                history[0]['delivery'] = deepcopy(history[1]['delivery'])
+                history[0] = _seal(history[0])
+            with self.subTest(values=values):
+                self.assert_history_refuses(change)
+
+    def contradictory_receipt(self, receipt, *, current=False):
+        from agentic.intake_assignment import _seal
+        def change(state, issue):
+            history = state['tier_assignment_history'][issue]
+            if current:
+                history[0]['jira'].update(receipt)
+            else:
+                history[0].setdefault('jira_receipts', []).append(deepcopy(receipt))
+            history[0] = _seal(history[0])
+        return change
+
+    def test_not_attempted_history_with_mutation_remains_binding(self):
+        self.assert_history_refuses(self.contradictory_receipt({
+            'read_back_status': 'NOT_ATTEMPTED', 'mutation_attempted': True,
+            'write_stage': 'comment'}))
+
+    def test_disabled_history_with_mutation_remains_binding(self):
+        self.assert_history_refuses(self.contradictory_receipt({
+            'read_back_status': 'DISABLED', 'mutation_attempted': True,
+            'write_stage': 'labels'}))
+
+    def test_no_attempt_status_cannot_hide_write_stage(self):
+        for status in ('NOT_ATTEMPTED', 'DISABLED'):
+            for stage in ('comment', 'read_before', None, ''):
+                for current in (False, True):
+                    with self.subTest(status=status, stage=stage, current=current):
+                        self.assert_history_refuses(self.contradictory_receipt({
+                            'read_back_status': status, 'mutation_attempted': False,
+                            'write_stage': stage}, current=current))
+
+    def test_no_attempt_status_cannot_hide_malformed_mutation_flag(self):
+        for status in ('NOT_ATTEMPTED', 'DISABLED'):
+            for flag in (None, 0, 'false'):
+                with self.subTest(status=status, flag=flag):
+                    self.assert_history_refuses(self.contradictory_receipt({
+                        'read_back_status': status, 'mutation_attempted': flag}))
+
+    def test_receipt_equivalent_mutation_evidence_remains_binding(self):
+        for status in ('NOT_ATTEMPTED', 'DISABLED'):
+            for evidence in ({'label': 'tier-2'}, {'comment_id': '17'},
+                             {'after': {'labels': ['tier-2']}}, {'status': 'VERIFIED'}):
+                with self.subTest(status=status, evidence=evidence):
+                    self.assert_history_refuses(self.contradictory_receipt({
+                        'read_back_status': status, 'mutation_attempted': False, **evidence}))
+
+    def test_receipt_update_cannot_reseal_unverifiable_retention_order(self):
+        from agentic.canonical import canonical
+        from agentic.continuous_controller import jira_assignment_state, save_jira_assignment
+        for path in ('design_procedure', 'operational_acceptance'):
+            self.setUp()
+            store, config = self.replacement_delivery_assignment(path)
+            issue = self.contract['ticket']
+            state = jira_assignment_state(store)
+            self.ordering_change((2, 1))(state, issue)
+            current = state['tier_assignment_history'][issue][-1]
+            # Corruption would make the older verified assignment appear later.
+            # A genuine receipt update must not confer a fresh seal on that lie.
+            current['jira']['retained_sequence'] = 3
+            state['tier_assignments'][issue] = deepcopy(current)
+            with store.transaction() as db:
+                db.execute('INSERT OR REPLACE INTO controller_meta VALUES(?,?)',
+                    ('intake_assignment_state', canonical(state).decode()))
+            with self.subTest(path=path):
+                with self.assertRaisesRegex(ValidationError, 'digest'):
+                    save_jira_assignment(store, config, current, {'read_back_status': 'VERIFIED'})
+                self.assertEqual(state, jira_assignment_state(store))
+
     def replacement_delivery_assignment(self, path, mode='recovered'):
         from datetime import timedelta
         from agentic.canonical import timestamp
@@ -34,7 +165,7 @@ class DeliveryFindingTests(T.DeliveryTests):
         intake = deepcopy(config)
         intake['jira']['enabled'] = False
         # The later retained assignment deliberately has an earlier wall clock.
-        # Ordering must come from the protected list, never created_at.
+        # Ordering must come from the sealed retained sequence, never created_at.
         earlier = (timestamp(NOW) - timedelta(seconds=1)).isoformat().replace('+00:00', 'Z')
         assignment = assign_intake(intake, {'key': issue, 'contract': self.contract,
             'summary': 'Routine procedure', 'description': '', 'risk_flags': [],
