@@ -49,3 +49,12 @@ quiescence, exclusive custody, retained recovery evidence and no recursive
 runtime deletion. AWF-258 object-bound closeout remains a 1.9.8 successor.
 The 1.9.6 migration and reporting guides already name 1.9.8 for their deferred
 work; historical release evidence remains unchanged.
+
+In 1.9.7, each no-change `provision-runtime` run reports `REUSED` and leaves
+`.agentic/.venv.unused-stage-<uuid>`, its fresh verification stage; repeated runs
+leave one each. After moving a project, the first run reports `REPLACED` and
+leaves `.agentic/.venv.backup-<uuid>`, the previous runtime. Neither retained
+directory is used. Both warn and print PowerShell/POSIX removal commands.
+Once satisfied with the selected runtime, either is safe to remove using its
+printed command; never commit either. Pathname recursive deletion is refused
+until AWF-258 supplies handle-bound recursive deletion in a later release.

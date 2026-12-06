@@ -1134,6 +1134,9 @@ def catalog(*, include_ticket_plan=True):
     # Runtime diagnostics are optional for older producers, but draft forms
     # expose every property, including the healthy runtime's empty values.
     schemas["doctor-output"]["properties"] = {
+        "runtime_provision": arr(obj({"status": enum("REUSED", "REPLACED", "REFUSED"),
+            "path": text(), "trusted": FALSE,
+            "basis": text()})),
         "warnings": {"type": "array", "items": text()},
         "next_action": {"type": ["string", "null"], "minLength": 1},
         **schemas["doctor-output"]["properties"],

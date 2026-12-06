@@ -1,14 +1,20 @@
 # Activation status and capabilities
 
-Version 1.9.6. `workflow.py status` is a read-only observation. It creates no directory or lock and evaluates independent stages into `checks`. Each row has a stable `code`, `stage`, `state`, `evidence`, `remedy` and `observed_at`.
+Version 1.9.6. Read-only `workflow.py status` creates no directories/locks. `checks`: `code`, `stage`, `state`, `evidence`, `remedy`, `observed_at`.
 
-Host-Python `workflow.py --root PROJECT provision-runtime --wheelhouse ABS_PATH` preserves receipts; each run rebuilds from the verified wheels. Replacement retains backups; stderr, doctor/status warn with PowerShell/POSIX cleanup commands. Once satisfied, clean the printed path: Git doesn't ignore it; never commit it.
+`provision-runtime --wheelhouse ABS_PATH` preserves receipts: REUSED/REPLACED(reason)/REFUSED without executing existing bytes. Only activation-path/prompt lines normalize. `RUNTIME_ACTIVATION_*` refuses missing/unexpected staging text; safe writes install final paths. Stale paths require replacement.
 
-Check states are `PASS`, `INVALID`, `MISMATCH`, `UNAVAILABLE`, `UNOBSERVED` and `NOT_APPLICABLE`. An unavailable later observation never lowers a state already established by earlier stages. Text output lists every blocker before one `Next command`; JSON uses the [activation-status schema](../schemas/activation-status.schema.json).
+1.9.7 retains `.agentic/.venv.unused-stage-<uuid>` (fresh verification stage) per no-change REUSED run, including repeats; the first run after moving a project reports REPLACED and retains `.agentic/.venv.backup-<uuid>` (previous runtime). Neither is used; both warn. Pathname recursive deletion is refused pending AWF-258. Once satisfied that the selected runtime works, safely remove either with its printed PowerShell/POSIX command; never commit either.
 
-Every GitHub REST request uses the centrally defined API version `2022-11-28`, which GitHub documents as supported through March 2028 in its [REST API version documentation](https://docs.github.com/en/rest/about-the-rest-api/api-versions). The trusted `gh` child projects each adoption-PR file page through a controller-owned expression to exactly `filename`, `status` and immutable blob `sha` before stdout enters verifier byte accounting; patch text and other provider fields are neither accepted nor recorded. Pagination remains complete within five 100-entry requests: every filename is unique, every row is typed, and the fifth page must be partial (at most 499 files). A missing page, a full fifth page, malformed output, or a missing exact added/modified receipt fails closed.
+POSIX reuse permits matching top-level `lib64 -> lib` aliases without following.
+File/directory modes must match; group/world-writable existing entries prevent reuse.
+Windows skips modes. Outside activation, bare staging names refuse relocation regardless of separators.
 
-Merge identity requires REST and GraphQL to agree on the numeric and immutable repository IDs, PR number and immutable ID, base ref, head ref/SHA/repository, merged state and merge time. Missing corresponding facts are `UNOBSERVED`; conflicts are `MISMATCH`. A null or absent REST merge SHA may fall back to a complete GraphQL merge commit, but both absent remain `UNOBSERVED`. The observation records whether GraphQL or REST+GraphQL supplied the accepted identity and records the REST API version.
+Check states: `PASS`, `INVALID`, `MISMATCH`, `UNAVAILABLE`, `UNOBSERVED`, `NOT_APPLICABLE`. Later unavailability never lowers established states. Text lists every blocker before one `Next command`; JSON follows [activation-status](../schemas/activation-status.schema.json).
+
+Every GitHub REST request uses centrally defined API version `2022-11-28`, supported through March 2028 per [REST API version documentation](https://docs.github.com/en/rest/about-the-rest-api/api-versions). The trusted `gh` child projects each adoption-PR file page through a controller-owned expression to exactly `filename`, `status`, immutable blob `sha` before stdout verifier byte accounting; other fields, including patches, are neither accepted nor recorded. Complete pagination permits five 100-entry requests: unique filenames, typed rows, partial fifth page (maximum 499 files). Missing pages, full fifth pages, malformed output or missing exact added/modified receipt fail closed.
+
+Merge identity requires REST/GraphQL agreement on numeric/immutable repository IDs, PR number/immutable ID, base ref, head ref/SHA/repository, merged state/time. Missing corresponding facts: `UNOBSERVED`; conflicts: `MISMATCH`. Null/absent REST merge SHA permits complete GraphQL merge-commit fallback; both absent: `UNOBSERVED`. Observations record GraphQL or REST+GraphQL identity source and REST API version.
 
 Status exit codes are:
 

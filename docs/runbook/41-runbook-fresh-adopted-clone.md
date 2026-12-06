@@ -29,17 +29,34 @@ python3.12 -B -I .agentic/scripts/workflow.py --root '/absolute/project' provisi
 ```
 
 Success exits 0 and prints `Interpreter:` and `Entry point:` absolute paths,
-as doctor does. Invalid input exits 2 with the refusal text. Provisioning builds
-and validates offline, then atomically replaces the runtime on every run.
-Each repeat provision exits 0 after rebuilding through a fresh stage and swapping
-it into place, retaining the previous runtime as a backup; use the printed cleanup command. It writes
-only `.agentic/.venv`, its staging/backup siblings and the Git-ignored installer
+as doctor does. Invalid input exits 2 with `REFUSED`. Provisioning builds
+and validates a fresh offline stage, then compares every existing file and the
+complete file set without executing the existing interpreter or importing it.
+Identical runtimes report `REUSED` and keep their filesystem identity and bytes;
+differences report `REPLACED` with a reason. POSIX permits matching top-level
+`lib64 -> lib` symlinks on both sides, never followed. Every other link, junction
+or special file prevents reuse. POSIX file and directory permission bits must
+match, including the runtime root; group/world-writable existing entries prevent
+reuse even if the fresh stage matches. Windows does not compare POSIX modes.
+Decisions appear on stdout and stderr.
+In 1.9.7, each no-change `REUSED` run retains its fresh verification stage as
+`.agentic/.venv.unused-stage-<uuid>`; repeated runs leave one each. After moving
+a project, the first run reports `REPLACED` and retains the previous runtime as
+`.agentic/.venv.backup-<uuid>`. Neither retained directory is used. No runtime is
+recursively deleted: pathname recursive deletion is refused pending AWF-258's
+handle-bound recursive deletion in a later release.
+It writes only `.agentic/.venv`, its staging/backup/unused-stage siblings and the Git-ignored installer
 lock `.agentic-install/lock`. Replacement retains the
 previous runtime in a named backup sibling. Provisioning prints a stderr
 WARNING naming that exact path; doctor and status repeat this advisory warning
-without changing CONFIGURED/ACTIVE decisions. The backup is not ignored by Git
-and must not be committed. Once satisfied with the replacement, run the printed
-cleanup command yourself; substitute the exact reported path below:
+without changing CONFIGURED/ACTIVE decisions. Doctor/status classify sibling
+names as REUSED, REPLACED or REFUSED residue, explicitly untrusted; these are
+neither authenticated execution history nor proof of current runtime integrity.
+Unused stages receive the same warning and exact cleanup commands as backups.
+Neither is ignored by Git
+and must not be committed. Once satisfied that the selected runtime works, either
+retained directory is safe to remove with its printed PowerShell or POSIX cleanup
+command; substitute the exact reported path below:
 
 ```powershell
 Remove-Item -LiteralPath 'ABS_PROJECT/.agentic/.venv.backup-ID' -Recurse -Force
@@ -60,3 +77,23 @@ are `verify-installation`, `validate-config`, `doctor` and `git status --porcela
 `ACTIVE` still requires independent release trust and observed accepted default
 branch bytes; unrelated missing provider evidence is not repaired by provisioning.
 Supply trust through `--release-source` with `--expected-manifest-sha256`, or an installed host skill receipt.
+
+Windows study: four AWF builds, 804 files each. Same-path builds matched exactly;
+different-path and staging/final builds differed only in `Scripts/activate`,
+`activate.bat` and `activate.fish`. Comparison regenerates only these whole lines:
+activate's cygpath assignment, exported VIRTUAL_ENV, VIRTUAL_ENV_PROMPT and PS1;
+bat's VIRTUAL_ENV, PROMPT and VIRTUAL_ENV_PROMPT assignments; fish's VIRTUAL_ENV,
+VIRTUAL_ENV_PROMPT and prompt printf. Quoting and line endings remain exact.
+POSIX comparison likewise normalizes only `bin/activate`, `activate.csh` and
+`activate.fish`: their VIRTUAL_ENV, VIRTUAL_ENV_PROMPT and shell prompt lines,
+including bash's cygpath branch where present in Python 3.12+.
+Before replacement, safe writes regenerate these exact lines in the stage for
+the final `.venv` path and prompt. Missing expected staging text or staging text
+in an unexpected file or line refuses with `RUNTIME_ACTIVATION_*`, including
+the bare staging directory name outside activation scripts in any separator form; other files
+are never rewritten. Existing scripts must name the final path to be reusable;
+stale activation paths cause replacement. All other bytes remain exact, including
+both Windows launcher executables (no embedded path differences observed),
+`pyvenv.cfg`, shebangs and RECORD. No executable normalization is allowed.
+POSIX interpreter bytes and the full file/directory set still compare exactly;
+the sole alias exception is the matching top-level `lib64 -> lib` pair.
