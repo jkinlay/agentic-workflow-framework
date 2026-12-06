@@ -18,6 +18,7 @@ import tempfile
 from . import ValidationError
 from .canonical import fingerprint, fresh, now_text, timestamp
 from .child_process import child_env, isolated_git_env
+from .git_runtime import require_git_version, unsupported_merge_option
 
 SHA = re.compile(r"^[0-9a-f]{40}$")
 MAX_BOUND_FILES = 10000
@@ -37,10 +38,16 @@ def git_command(repository, *args):
 
 
 def run_git(repository, *args):
+    command = git_command(repository, *args)
+    environment = git_environment()
     try:
-        return subprocess.run(git_command(repository, *args), capture_output=True, timeout=120,
-                              env=child_env(git_environment()), stdin=subprocess.DEVNULL)
-    except subprocess.SubprocessError as exc:
+        if args[0] == "merge-tree":
+            require_git_version(lambda: subprocess.run(
+                command[:-len(args)] + ["--version"], capture_output=True, timeout=120,
+                env=child_env(environment), stdin=subprocess.DEVNULL), executable=command[0])
+        return subprocess.run(command, capture_output=True, timeout=120,
+                              env=child_env(environment), stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError) as exc:
         raise ValidationError(f"git {args[0]} did not complete: {type(exc).__name__}") from exc
 
 
@@ -112,9 +119,16 @@ class MergeProbe:
     def merge_tree(self, onto, head, merge_base=None):
         extra = [f"--merge-base={merge_base}"] if merge_base else []
         result = run_git(self.probe, "merge-tree", "--write-tree", "--no-messages", *extra, onto, head)
+        if result.returncode != 0 and unsupported_merge_option(result):
+            raise ValidationError(f"git merge-tree unsupported option (exit {result.returncode}); upgrade the trusted Git executable to 2.40.0 or later; reviewed-tree equality is unverified")
+        tree = result.stdout.split(b"\n", 1)[0].strip().decode("ascii", "replace")
+        if result.returncode == 1 and SHA.fullmatch(tree):
+            raise ValidationError(f"reviewed commit {head} does not apply cleanly onto {onto}; merge conflict; reviewed-tree equality is unverified")
         if result.returncode != 0:
-            raise ValidationError(f"reviewed commit {head} does not apply cleanly onto {onto}; the merged tree is not the reviewed code")
-        return result.stdout.decode("utf-8").split("\n", 1)[0].strip()
+            raise ValidationError(f"git merge-tree execution failed with exit {result.returncode}; reviewed-tree equality is unverified")
+        if not SHA.fullmatch(tree):
+            raise ValidationError("git merge-tree returned an invalid tree object ID; reviewed-tree equality is unverified")
+        return tree
 
 
 def integration_tree(repository, onto, head):
