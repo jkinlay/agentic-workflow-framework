@@ -523,7 +523,7 @@
     ".agentic/tests/test_awf266_sites.py": "5317d18d0c5a9827a34833e0bb33577f906c4c5a485b3c56a98f5b5d2322cba2",
     ".agentic/tests/test_awf266_xattr.py": "7ed8d4a9466a82eeb87705bf2b4d6de46700320a9fc00e437ad1a4585fb6c479",
     ".agentic/tests/test_awf275_reftable_gate.py": "967a0ca1317bdde3077acbb442e076e179130b7feac80a4e604f1bc1a40adb40",
-    ".agentic/tests/test_awf282_linked_root.py": "c6d729d76a6f0b1f82a8df10aa844393b68c03b0987625ddf93a8874bf600bd9",
+    ".agentic/tests/test_awf282_linked_root.py": "3e1a1422feee66b88ad91c99287356bf310ee23fd4bcde091fc05323bca38a6c",
     ".agentic/tests/test_awf282_received_root.py": "c2a3b072ed5d8c9ff343969f117431f39a4900305650175fb801c08b10741dbc",
     ".agentic/tests/test_awf307_authorization_owner_policy.py": "caf440a5a1af7189b621b53b214b3d606d505afa610dd6a2527ee5cfc9bd7153",
     ".agentic/tests/test_awf307_combined_visibility.py": "d572b7f387b427849aa4ead5a7a042d32065542d9e16b9e5b7659517186fba8b",

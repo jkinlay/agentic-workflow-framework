@@ -3,8 +3,8 @@
 Keep main's user-supplied Path.absolute() spelling in existing root fields,
 including genuine Windows 8.3 aliases. Resolve only the trusted root for I/O
 and identity; record canonical_root / canonical_path in additional fields,
-never in place of that spelling. Pin the I/O root before dispatch so an alias
-cannot be resolved again after installation verification.
+never in place of that spelling. Each callee derives its I/O root once from
+the root it receives; callers cannot supply a second root to redirect I/O.
 Descendant links remain refused. Acceptance 3 permits recording both paths.
 """
 from contextlib import redirect_stdout
@@ -46,21 +46,27 @@ class RootBoundaryTests(unittest.TestCase):
         self.assertEqual(str(canonical), json.loads(out.getvalue())['root'])
 
 
-    def test_evaluator_uses_pinned_root_for_policy_io(self):
+    def test_evaluator_derives_pinned_policy_io_from_received_root(self):
         from agentic import gates
         selected = (Path('selected-parent') / '..' / 'project').absolute()
         canonical = selected.resolve()
-        with patch.object(Path, 'resolve', side_effect=AssertionError(
-                'Do not re-resolve the displayed alias')), patch(
+        original = Path.resolve
+        resolved = []
+
+        def resolve(path, *args, **kwargs):
+            resolved.append(path)
+            return original(path, *args, **kwargs)
+
+        with patch.object(Path, 'resolve', resolve), patch(
                 'agentic.gates.validate_config'), patch(
                 'agentic.shared_owner_policy._refuse_hidden_opt_out',
                 side_effect=cli.ValidationError('observed canonical policy root')) as policy:
             with self.assertRaisesRegex(cli.ValidationError, 'observed canonical policy root'):
-                gates.evaluate({}, {}, {}, None, '', repository=selected,
-                               canonical_repository=canonical)
+                gates.evaluate({}, {}, {}, None, '', repository=selected)
+        self.assertEqual([selected], resolved)
         self.assertEqual(canonical, policy.call_args.args[1])
 
-    def test_evaluator_cli_carries_selected_and_pinned_roots(self):
+    def test_evaluator_cli_carries_received_root_with_canonical_identity(self):
         import tempfile
         import test_cli_intake_assignment as intake
         with tempfile.TemporaryDirectory() as folder:
@@ -74,7 +80,8 @@ class RootBoundaryTests(unittest.TestCase):
             self.assertEqual(0, code)
             self.assertEqual({'status': 'captured'}, json.loads(out.getvalue()))
             self.assertEqual(runtime.absolute(), gate.call_args.kwargs['repository'])
-            self.assertEqual(runtime.resolve(), gate.call_args.kwargs.get('canonical_repository'))
+            self.assertNotIn('canonical_repository', gate.call_args.kwargs)
+            self.assertEqual(runtime.resolve(), gate.call_args.kwargs['repository'].resolve())
 
     def test_doctor_default_api_preserves_installed_paths_spelling(self):
         from agentic.runtime_commands import command_catalog, powershell_quote
@@ -87,11 +94,15 @@ class RootBoundaryTests(unittest.TestCase):
             self.assertIn('--root ' + powershell_quote(literal), command['command'])
 
     def test_doctor_retains_selected_spelling_and_canonical_identity(self):
-        from agentic.runtime_commands import command_catalog, powershell_quote
+        from agentic.runtime_commands import command_catalog, installed_paths, powershell_quote
         selected = Path('selected-parent') / '..' / 'project'
         absolute = selected.absolute()
         canonical = selected.resolve()
-        report = command_catalog(canonical, display_root=absolute)
+        with patch('agentic.runtime_commands.installed_paths', wraps=installed_paths) as paths, patch(
+                'agentic.runtime_commands.runtime_backup_warnings', return_value=[]) as warnings:
+            report = command_catalog(absolute)
+        self.assertEqual(absolute, paths.call_args.args[0])
+        self.assertEqual(canonical, warnings.call_args.args[0])
         self.assertEqual(str(absolute), report['root'])
         self.assertEqual(str(canonical), report['canonical_root'])
         for command in report['commands']:
@@ -104,17 +115,18 @@ class RootBoundaryTests(unittest.TestCase):
         selected = Path('selected-parent') / '..' / 'project'
         absolute = selected.absolute()
         canonical = selected.resolve()
-        with patch('agentic.handoff._accepted_config', return_value=None), patch(
-                'agentic.handoff._git', return_value=None):
-            snapshot = build_snapshot(canonical, display_root=absolute,
-                                      status={'project_state': 'CONFIGURED'})
+        with patch('agentic.handoff._accepted_config', return_value=None) as config, patch(
+                'agentic.handoff._git', return_value=None) as git:
+            snapshot = build_snapshot(absolute, status={'project_state': 'CONFIGURED'})
+        self.assertEqual(canonical, config.call_args.args[0])
+        self.assertTrue(git.call_args_list)
+        self.assertTrue(all(call.args[0] == canonical for call in git.call_args_list))
         self.assertEqual(str(absolute), snapshot['repository']['path']['value'])
         self.assertEqual(str(canonical), snapshot['repository']['canonical_path']['value'])
         self.assertEqual('MATCH', compare_snapshot(snapshot, snapshot)['status'])
         with patch('agentic.handoff._accepted_config', return_value=None), patch(
                 'agentic.handoff._git', return_value=None):
-            other = build_snapshot(canonical, display_root=canonical,
-                                   status={'project_state': 'CONFIGURED'},
+            other = build_snapshot(canonical, status={'project_state': 'CONFIGURED'},
                                    now=snapshot['generated_at'])
         self.assertEqual('MATCH', compare_snapshot(snapshot, other)['status'])
         self.assertEqual(snapshot['repository']['canonical_path'],
