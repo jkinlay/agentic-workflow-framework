@@ -276,7 +276,11 @@ def main(argv=None, default_root=None):
     diagnostic_warnings = []
     visibility = []
     try:
-        root = args.root.absolute()
+        # The user names the trusted root, including any symlink/junction
+        # ancestors (for example /tmp on macOS). Resolve that boundary once;
+        # never resolve descendants: safeio still refuses links below it.
+        # Pass this canonical spelling to reports/records to avoid alias identities.
+        root = args.root.resolve()
         if args.command in {'verify-installation', 'verify-authorization', 'validate-config', 'doctor'}:
             from .shared_owner_policy import shared_owner_warnings
             try:
