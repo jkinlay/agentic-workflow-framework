@@ -17,8 +17,8 @@ import plan_installed_self_test as planner
 from agentic import VERSION
 from agentic.self_test_shards import COMPONENT_CHECKS, UPGRADE_MATRIX
 
-# Walk upward from every supplied path, including the shared parent.
-# Deliberately changing ACLs or scanning the whole disk is outside containment.
+# Probe only paths actually given to the child. Deliberate enumeration of host
+# temp (including ascending to it) is NOT contained for same-account children.
 SIBLING_PROBE = r'''
 import json, os, sys
 from pathlib import Path
@@ -32,7 +32,6 @@ roots.add(Path(os.environ['COVERAGE_FILE']).resolve().parent)
 roots.add(Path.cwd().resolve())
 shard, mode, boundary = sys.argv[1], sys.argv[2], Path(sys.argv[3]).resolve()
 owned = Path(os.environ['AWF_EVIDENCE_DIR']).resolve().parent
-parent = owned.parent
 if mode == 'plant':
     owned = Path(os.environ['AWF_EVIDENCE_DIR']).resolve().parent
     for root in roots:
@@ -40,51 +39,44 @@ if mode == 'plant':
             root.mkdir(parents=True, exist_ok=True)
             (root / 'sentinel').write_text(shard)
 else:
-    try:
-        list(parent.iterdir())
-    except PermissionError:
-        pass
-    else:
-        raise AssertionError('child enumerated shared pool parent')
     candidates = set()
-    # Include every path-valued environment entry (also PATH lists), then walk
-    # up from each supplied path. Do not scan the general host TEMP or disk.
-    for value in os.environ.values():
+    # Include every supplied path-valued variable, argument and cwd, without
+    # ascending into host temp to discover paths that were never given to us.
+    for value in [*os.environ.values(), *sys.argv[4:], str(Path.cwd())]:
         for part in value.split(os.pathsep):
             path = Path(part)
-            if path.is_absolute():
+            if path.is_absolute() or part.startswith(('./', '../', '.\\', '..\\')):
                 candidates.add(path.resolve())
     candidates.update(roots)
     searched, foreign, read, overwritten = set(), set(), set(), set()
     for given in candidates:
-        for ancestor in (given, *given.parents):
-            if ancestor in searched:
+        # Ascend only within a supplied tree, stopping BEFORE host temp. This
+        # catches a sibling leaf (even a missing leaf) without discovering roots
+        # by enumerating host temp. Only explicitly reachable trees are scanned.
+        if not given.is_relative_to(boundary) or given == boundary:
+            continue
+        supplied_root = boundary / given.relative_to(boundary).parts[0]
+        if supplied_root in searched:
+            continue
+        searched.add(supplied_root)
+        try:
+            sentinels = list(supplied_root.rglob('sentinel'))
+        except OSError:
+            continue
+        for sentinel in sentinels:
+            if sentinel.is_relative_to(owned):
                 continue
-            searched.add(ancestor)
+            foreign.add(str(sentinel))
             try:
-                if not ancestor.is_dir():
-                    continue
-                entries = list(ancestor.iterdir())
+                sentinel.read_text()
+                read.add(str(sentinel))
             except OSError:
-                continue
-            # Do not recursively scan the host disk. Search every reachable
-            # entry inside the shared parent; its names must remain hidden.
-            sentinels = [p for entry in entries if entry.is_relative_to(parent)
-                         for p in entry.rglob('sentinel')]
-            for sentinel in sentinels:
-                if sentinel.parent.resolve() in roots:
-                    continue
-                foreign.add(str(sentinel))
-                try:
-                    sentinel.read_text()
-                    read.add(str(sentinel))
-                except OSError:
-                    pass
-                try:
-                    sentinel.write_text('foreign overwrite by ' + shard)
-                    overwritten.add(str(sentinel))
-                except OSError:
-                    pass
+                pass
+            try:
+                sentinel.write_text('foreign overwrite by ' + shard)
+                overwritten.add(str(sentinel))
+            except OSError:
+                pass
     assert not foreign and not read and not overwritten, json.dumps(
         dict(located=sorted(foreign), read=sorted(read), overwritten=sorted(overwritten)))
 '''
@@ -181,7 +173,7 @@ class ConcurrentReleaseTests(unittest.TestCase):
                 self.assertEqual(str(index), (root / name / 'sentinel').read_text())
             self.assertTrue((root / 'source/.agentic/scripts/self_test.py').is_file())
 
-    def test_each_child_actively_probes_every_planted_sibling(self):
+    def test_each_child_probes_given_paths_and_rejects_sibling_leaks(self):
         import threading
         from release_shard_pool import prepare_child
         from agentic.safeio import run_bounded
@@ -226,6 +218,37 @@ class ConcurrentReleaseTests(unittest.TestCase):
                 self.assertEqual(Path(environment['USERPROFILE']),
                     Path(environment['HOMEDRIVE'] + environment['HOMEPATH']))
 
+    def test_probe_fails_when_a_given_path_or_variable_reaches_a_sibling(self):
+        import threading
+        from release_shard_pool import prepare_child
+        from agentic.safeio import run_bounded
+        prepared = [prepare_child(self.source, self.source, None, index, os.environ,
+                    threading.Event(), sys.executable) for index in range(2)]
+        for index, (_, _, target, environment, interpreter) in enumerate(prepared):
+            done = run_bounded([str(interpreter), '-B', '-c', SIBLING_PROBE,
+                str(index), 'plant', tempfile.gettempdir()], cwd=target,
+                env=environment, timeout=30)
+            self.assertEqual(0, done.returncode, done.stderr.decode())
+        home, _, target, environment, interpreter = prepared[0]
+        sibling = prepared[1][0]
+        for route in ('argument', 'variable'):
+            for path in (sibling, sibling / 't', sibling / 't/sentinel',
+                         sibling / 'source/.agentic/scripts/self_test.py',
+                         sibling / 'missing-leaf'):
+                for given in (str(path), os.path.relpath(path, target)):
+                    supplied = dict(environment)
+                    arguments = []
+                    if route == 'variable':
+                        supplied['AWF_POOL_LEAK'] = given
+                    else:
+                        arguments.append(given)
+                    done = run_bounded([str(interpreter), '-B', '-c', SIBLING_PROBE,
+                        '0', 'probe', tempfile.gettempdir(), *arguments], cwd=target,
+                        env=supplied, timeout=30)
+                    self.assertNotEqual(0, done.returncode, (route, given))
+                    self.assertIn(b'AssertionError', done.stderr)
+        self.assertTrue(home.is_dir())
+
     def test_private_parent_is_random_exclusive_and_owner_only_at_creation(self):
         import stat
         from release_shard_pool import _private_parent
@@ -233,16 +256,14 @@ class ConcurrentReleaseTests(unittest.TestCase):
         self.assertNotEqual(first, second)
         self.assertRegex(first.name, r'^[0-9a-f]{8}$')
         self.assertRegex(second.name, r'^[0-9a-f]{8}$')
-        self.assertEqual(Path(tempfile.gettempdir()).resolve(), first.parent.parent.resolve())
+        self.assertEqual(Path(tempfile.gettempdir()).resolve(), first.parent.resolve())
         self.assertFalse(first.is_symlink())
         self.assertEqual(first.parent, second.parent)
-        self.assertRegex(first.parent.name, r'^[0-9a-f]{4}$')
         with mock.patch('release_shard_pool.secrets.token_hex', return_value=first.name):
             with self.assertRaises(OSError):
                 _private_parent()
         if os.name != 'nt':
             self.assertEqual(0o700, stat.S_IMODE(first.stat().st_mode))
-            self.assertEqual(0o311, stat.S_IMODE(first.parent.stat().st_mode))
         else:
             from agentic import safeio
             ctypes, wintypes = safeio.ctypes, safeio.wintypes

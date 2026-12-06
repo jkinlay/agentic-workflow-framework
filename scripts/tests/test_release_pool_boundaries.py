@@ -13,16 +13,16 @@ import release_shard_pool as pool
 
 
 class PoolBoundaryTests(unittest.TestCase):
-    def test_parent_cannot_be_enumerated_by_normal_child(self):
+    def test_same_account_host_temp_enumeration_is_not_contained(self):
+        # Roots prevent accidental sharing, not deliberate same-account discovery.
         from agentic.safeio import run_bounded
         home = pool._private_parent()
         done = run_bounded([sys.executable, '-B', '-c',
-            'import os,sys; os.listdir(sys.argv[1])', str(home.parent)],
-            cwd=home, timeout=30)
-        self.assertNotEqual(0, done.returncode)
-        self.assertIn(b'PermissionError', done.stderr)
+            'import os,sys; assert sys.argv[1] in os.listdir(sys.argv[2])',
+            home.name, str(home.parent)], cwd=home, timeout=30)
+        self.assertEqual(0, done.returncode, done.stderr.decode())
 
-    def test_nonlistable_parent_keeps_identity_and_delete_sharing_pins(self):
+    def test_private_root_keeps_identity_and_delete_sharing_pins(self):
         import ctypes
         from agentic import safeio
         home = pool._private_parent()
@@ -37,8 +37,41 @@ class PoolBoundaryTests(unittest.TestCase):
                     safeio.kernel.CloseHandle(handle)
                 self.assertEqual(safeio.INVALID_HANDLE, handle)
                 self.assertEqual(32, error)
-            with self.assertRaises(PermissionError):
-                list(home.parent.iterdir())
+
+    def test_pooled_roots_support_installer_and_verifier_ancestor_pinning(self):
+        # M140b: installer and published 1.9.5 use readable ancestor pins.
+        from agentic.safeio import run_bounded
+        source = Path(tempfile.gettempdir()) / ('awf271-pin-' + uuid.uuid4().hex[:8])
+        source.mkdir()
+        (source / 'sentinel').write_text('pinned', encoding='utf-8')
+        code = """
+import importlib.util, sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+from agentic.safeio import Tree
+spec = importlib.util.spec_from_file_location('portable_installer', sys.argv[2])
+installer = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(installer)
+root = Path.cwd()
+publication = installer.Publication()
+with publication.stack:
+    publication.pin(root)
+    with Tree(root) as tree:
+        tree.check_parents()
+        assert tree.read('sentinel') == b'pinned'
+"""
+        for jobs in (2, 3):
+            def execute(index, cancelled):
+                home, _, target, environment, interpreter = pool.prepare_child(
+                    source, source, None, index, os.environ, cancelled, sys.executable)
+                done = run_bounded([str(interpreter), '-B', '-c', code,
+                    str(ROOT / '.agentic/lib'),
+                    str(ROOT / 'global/awf-portable/scripts/install_skill.py')],
+                    cwd=target, env=environment, timeout=30, cancel_event=cancelled)
+                self.assertEqual(0, done.returncode, done.stderr.decode())
+                return home
+            with self.subTest(jobs=jobs), pool.shard_results(jobs, jobs, execute) as results:
+                self.assertEqual(jobs, len(set(results)))
 
     def test_windows_budget_checks_actual_host_and_refuses_before_allocation(self):
         host = Path('C' + ':/' + 'x' * 47)

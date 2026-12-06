@@ -2,6 +2,10 @@
 
 Threads supervise owned subprocess trees; Python test code runs only in children.
 No process is discovered by PID. Cancellation uses safeio's held Job/group.
+Each child has a random owner-only root. No child is given a path, variable,
+descriptor or argument pointing into a sibling's roots; writable locations do
+not collide. This prevents accidental interference, not same-account attacks:
+a child deliberately enumerating the host temp folder is NOT contained.
 """
 from __future__ import annotations
 
@@ -111,10 +115,10 @@ def _copy_tree(source, destination, *, merge=False, include_git=False):
                     ignore=shutil.ignore_patterns(*excluded))
 
 
-def _make_directory(home, *, traverse_only=False):
+def _make_directory(home):
     """Set a new directory's permissions atomically, without changing host ACLs."""
     if os.name != 'nt':
-        home.mkdir(mode=0o311 if traverse_only else 0o700)
+        home.mkdir(mode=0o700)
     else:
         from agentic import safeio
         ctypes, wintypes = safeio.ctypes, safeio.wintypes
@@ -123,8 +127,7 @@ def _make_directory(home, *, traverse_only=False):
                         ('inherit', wintypes.BOOL)]
         descriptor = ctypes.c_void_p()
         if not safeio.advapi.ConvertStringSecurityDescriptorToSecurityDescriptorW(
-                ('D:P(D;;0x1;;;WD)(A;;FA;;;OW)' if traverse_only else
-                 'D:P(A;OICI;FA;;;OW)'), 1, ctypes.byref(descriptor), None):
+                'D:P(A;OICI;FA;;;OW)', 1, ctypes.byref(descriptor), None):
             raise ctypes.WinError(ctypes.get_last_error())
         try:
             attributes = SecurityAttributes(ctypes.sizeof(SecurityAttributes), descriptor, False)
@@ -137,26 +140,9 @@ def _make_directory(home, *, traverse_only=False):
             safeio.kernel.LocalFree(descriptor)
 
 
-_parent_lock = threading.Lock()
-_parents = {}
-
-
 def _private_parent():
-    """A short owner-only root below a non-listable shared pool parent.
-
-    The parent grants traverse/create but explicitly denies listing, including
-    to the owner's normal Windows token. Child roots are independently private.
-    A same-account child deliberately changing ACLs or scanning the whole disk
-    is not contained; this is accidental cross-shard interference protection.
-    """
-    host = Path(tempfile.gettempdir())
-    with _parent_lock:
-        parent = _parents.get(host)
-        if parent is None:
-            parent = host / secrets.token_hex(2)
-            _make_directory(parent, traverse_only=True)
-            _parents[host] = parent
-    home = parent / secrets.token_hex(4)
+    """Allocate one random owner-only root with readable, pinnable ancestors."""
+    home = Path(tempfile.gettempdir()) / secrets.token_hex(4)
     _make_directory(home)
     return home
 
@@ -172,7 +158,7 @@ def check_path_budget(root, host_temp=None, *, windows=None):
     host = Path(tempfile.gettempdir() if host_temp is None else host_temp)
     longest = max((len(str(p.relative_to(root))) for p in Path(root).rglob('*')
                    if p.is_file() and '.git' not in p.relative_to(root).parts), default=103)
-    private_temp = host / '0000' / '00000000' / 't'
+    private_temp = host / '00000000' / 't'
     deepest = len(str(private_temp)) + max(173, 70 + longest)
     if (os.name == 'nt' if windows is None else windows) and deepest > 259:
         raise ValueError(f'concurrent release self-test Windows path budget exceeded '

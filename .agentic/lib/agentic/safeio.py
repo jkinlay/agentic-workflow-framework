@@ -16,7 +16,6 @@ from pathlib import Path, PurePosixPath
 import signal
 import stat
 import subprocess
-import sys
 import tempfile
 import threading
 import time
@@ -591,10 +590,9 @@ if os.name == "nt":
 
     def win_open(path, directory=False, lock=False, allow_hardlinks=False,
                  shared_write=False):
-        # FILE_TRAVERSE participates in sharing checks while permitting parents
-        # whose ACL denies listing. Metadata-only handles do not deny delete
-        # sharing; retain traversal access and the existing share mask together.
-        access = 0xA0 if directory else (0xC0000000 if lock else 0x80000000)
+        # FILE_LIST_DIRECTORY makes the directory handle participate in sharing
+        # checks. A metadata-only handle does not enforce denied delete sharing.
+        access = 0x81 if directory else (0xC0000000 if lock else 0x80000000)
         share = 7 if shared_write else (3 if directory or lock else 1)
         flags = 0x00200000 | (0x02000000 if directory else 0)
         handle = kernel.CreateFileW(str(path), access, share, None, 4 if lock else 3, flags, None)
@@ -1109,17 +1107,7 @@ class Tree:
                         os.mkdir(path.name, dir_fd=parent_handle)
                     except FileExistsError:
                         pass
-                try:
-                    handle = os.open(path.name, flags, dir_fd=parent_handle)
-                except PermissionError:
-                    # A traverse-only ancestor still needs a no-follow identity
-                    # pin. Linux O_PATH supports openat/stat relative to the pin;
-                    # readable roots/leaves keep ordinary directory descriptors.
-                    if path == self.root or not sys.platform.startswith('linux'):
-                        raise
-                    # Linux ABI: O_PATH | O_DIRECTORY | O_NOFOLLOW. Literal
-                    # read-only flags remain auditable on non-Linux guard hosts.
-                    handle = os.open(path.name, 0x230000, dir_fd=parent_handle)
+                handle = os.open(path.name, flags, dir_fd=parent_handle)
         self._dirs[path] = handle
         return handle
 
