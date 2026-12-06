@@ -6,6 +6,7 @@ import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
 from runtime_fixture_modes import set_runtime_fixture_modes
 import venv
@@ -35,12 +36,66 @@ FORMS = {
 }
 
 
+# Literal batch template lines: legacy prompt decoration and 3.13 indirection.
+BATCH_FORMS = (
+    (11, 'set VIRTUAL_ENV=__VENV_DIR__\n'
+         'set PROMPT=__VENV_PROMPT__%PROMPT%\n'
+         'set VIRTUAL_ENV_PROMPT=__VENV_PROMPT__\n'),
+    (12, 'set "VIRTUAL_ENV=__VENV_DIR__"\n'
+         'set PROMPT=__VENV_PROMPT__%PROMPT%\n'
+         'set "VIRTUAL_ENV_PROMPT=__VENV_PROMPT__"\n'),
+    (13, 'set "VIRTUAL_ENV=__VENV_DIR__"\n'
+         'set "PROMPT=(__VENV_PROMPT__) %PROMPT%"\n'
+         'set "VIRTUAL_ENV_PROMPT=__VENV_PROMPT__"\n'),
+    (13, 'set "VIRTUAL_ENV=__VENV_DIR__"\n'
+         'set "VIRTUAL_ENV_PROMPT=__VENV_PROMPT__"\n'
+         'set "PROMPT=(%VIRTUAL_ENV_PROMPT%) %PROMPT%"\n'),
+)
+
+
 def literal(version, name, root):
     return ('# retained\n' + FORMS[version][name].replace('<P>', str(root)).replace(
         '<Q>', shlex.quote(str(root))).replace('<N>', root.name) + '# tail\n').encode()
 
 
 class ActivationTemplateTests(unittest.TestCase):
+    def test_literal_batch_templates_relocate_every_prompt_line(self):
+        from test_runtime_activation_paths import assert_batch_prompt_lines
+        stage = Path('/fixture with spaces/.venv.staging-' + 'a' * 32)
+        final = stage.with_name('.venv')
+        for version, template in BATCH_FORMS:
+            for ending in ('\n', '\r\n'):
+                with self.subTest(version=version, template=template, ending=ending), tempfile.TemporaryDirectory() as raw:
+                    source = Path(raw) / 'scripts/nt/activate.bat'
+                    source.parent.mkdir(parents=True)
+                    source.write_text('@echo off\n' + template + 'rem retained\n', encoding='utf-8', newline='\n')
+                    def render(root):
+                        prompt = root.name if version >= 13 else '(' + root.name + ') '
+                        return ('@echo off\n' + template + 'rem retained\n').replace(
+                            '__VENV_DIR__', str(root)).replace('__VENV_PROMPT__', prompt).replace('\n', ending).encode()
+                    with patch('agentic.runtime_reuse.venv.__file__', str(Path(raw) / '__init__.py')), \
+                            patch('agentic.runtime_reuse.sys.version_info', (3, version)):
+                        observed = _activation_expected(render(stage), 'Scripts/activate.bat', stage, final)
+                    self.assertEqual(render(final), observed)
+                    self.assertNotIn(stage.name.encode(), observed)
+                    prompt = final.name if version >= 13 else '(' + final.name + ') '
+                    assert_batch_prompt_lines(self, observed.decode(), template, prompt)
+
+    def test_batch_prompt_assertion_rejects_each_missing_or_wrong_assignment(self):
+        from test_runtime_activation_paths import assert_batch_prompt_lines
+        for version, template in BATCH_FORMS:
+            prompt = '.venv' if version >= 13 else '(.venv) '
+            expected = template.replace('__VENV_PROMPT__', prompt)
+            prompt_lines = [line for line in expected.splitlines()
+                            if line.startswith(('set PROMPT=', 'set "PROMPT=',
+                                                'set VIRTUAL_ENV_PROMPT=', 'set "VIRTUAL_ENV_PROMPT='))]
+            self.assertEqual(2, len(prompt_lines))
+            for line in prompt_lines:
+                for replacement in ('', line + '-wrong'):
+                    with self.subTest(version=version, line=line, replacement=replacement):
+                        with self.assertRaises(AssertionError):
+                            assert_batch_prompt_lines(self, expected.replace(line, replacement), template, prompt)
+
     def test_literal_cpython_311_312_313_forms_on_every_platform(self):
         stage = Path('/fixture with spaces/.venv.staging-' + 'a' * 32)
         final = stage.with_name('.venv')

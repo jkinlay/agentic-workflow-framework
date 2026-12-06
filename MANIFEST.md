@@ -715,8 +715,8 @@ The machine manifest excludes itself and this human-readable file to avoid recur
 | `.agentic/tests/test_routing_cli.py` | `b35ef80596be581f491856bda3fbd018cd2198c03ff083a8d11df380df2b2bae` |
 | `.agentic/tests/test_routing_integration.py` | `1a4da8c5c10c9208181562518f8659b6d50b61f057c6e97c99c886506a05e4d6` |
 | `.agentic/tests/test_rules_activation.py` | `faa7faebc82aacf103aff9a6171b656b3f471263931cc562eb1a1987457ef28f` |
-| `.agentic/tests/test_runtime_activation_paths.py` | `b284dde5b959e23b7713fcd1e29f1289bb2af90bb5ca78a3a5c6221043b9160d` |
-| `.agentic/tests/test_runtime_activation_templates.py` | `faec0e74dd119acf6160d6f846ac70877decff4b89f62eeb2f0bdb37f416d4a7` |
+| `.agentic/tests/test_runtime_activation_paths.py` | `fa0f77ed1307d74389197be7696002ee03ec8c467166b90c878b57c4ab9b4330` |
+| `.agentic/tests/test_runtime_activation_templates.py` | `5838477f7c64c47dc63753699be8ad90faea8ac23f835840930dafeb5c918fce` |
 | `.agentic/tests/test_runtime_commands_quoting.py` | `981ce53034a290f64c81407e400ba349fd04dfcac558f8cd373f20b92113cffb` |
 | `.agentic/tests/test_runtime_stage_permissions.py` | `4949c4f50314bc25b7b0ead2704ef3a06b7d56a5b5e3f529cb990be031e35ec3` |
 | `.agentic/tests/test_runtime_static_reuse.py` | `bc2c234a6f6aace40130f54128080ee8aa95154892c69d29bfaecef2631a2635` |

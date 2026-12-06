@@ -14,6 +14,17 @@ from agentic import ValidationError
 from agentic.runtime_reuse import compare_runtime
 
 
+def assert_batch_prompt_lines(case, raw, template, prompt):
+    """Require every exact prompt assignment rendered from the builder template."""
+    prompt_lines = [line for line in template.splitlines()
+                    if line.lstrip().startswith(('set PROMPT=', 'set "PROMPT=',
+                                                 'set VIRTUAL_ENV_PROMPT=', 'set "VIRTUAL_ENV_PROMPT='))]
+    case.assertTrue(any(line.lstrip().startswith(('set PROMPT=', 'set "PROMPT='))
+                        for line in prompt_lines))
+    for line in prompt_lines:
+        case.assertIn(line.replace('__VENV_PROMPT__', prompt), raw.splitlines())
+
+
 def posix_scripts(root, version=13):
     """Path-bearing lines from CPython 3.11-3.13, independent of host layout."""
     path, name = shlex.quote(str(root)), shlex.quote(root.name)
@@ -286,8 +297,8 @@ class FinalActivationTests(unittest.TestCase):
                     assignment = next(line for line in template.read_text(encoding='utf-8').splitlines()
                                       if line.startswith(('set VIRTUAL_ENV=', 'set "VIRTUAL_ENV=')))
                     self.assertIn(assignment.replace('__VENV_DIR__', str(final)), raw.splitlines())
-                    self.assertTrue(any(line in raw.splitlines() for line in
-                                        ('set "PROMPT=(.venv) %PROMPT%"', 'set PROMPT=(.venv) %PROMPT%')))
+                    prompt = final.name if os.sys.version_info >= (3, 13) else '(' + final.name + ') '
+                    assert_batch_prompt_lines(self, raw, template.read_text(encoding='utf-8'), prompt)
                 else:
                     assignment = next(line.strip() for line in raw.splitlines()
                                       if line.strip().startswith(('export VIRTUAL_ENV=', 'VIRTUAL_ENV=',
