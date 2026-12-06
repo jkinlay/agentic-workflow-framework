@@ -21,6 +21,9 @@ def count_words(body):
 
 HISTORY = {'CHANGELOG.md', 'MANIFEST.md', 'MANIFEST.json',
            '17-RED-TEAM-DISPOSITION.md', '19-RELEASE-VALIDATION.md'}
+# Exact repository-relative paths: archives retain ordinary documentation caps
+# and mojibake scanning, with the same operational-version treatment as history.
+CHANGELOG_ARCHIVES = {'CHANGELOG-ARCHIVE-2026-10-08.md'}
 HISTORICAL_PILOT_DOCUMENTS = {
     '.agentic/benchmarks/native/EVALUATION-v1.8.2.md',
     '.agentic/benchmarks/native/EVALUATION-v1.8.3.md',
@@ -184,6 +187,7 @@ def check_release(root=ROOT, version=None):
             problems.append(rel.as_posix() + ': suspected mojibake or replacement character; inspect original text')
         historical_validation = rel.parts[:3] == ('.agentic', 'validation', 'history') and path.suffix == '.json'
         if showcase_material(rel) or ('tests' in rel.parts or historical_validation or path.name in HISTORY
+                or rel.as_posix() in CHANGELOG_ARCHIVES
                 or rel.as_posix() in HISTORICAL_PILOT_DOCUMENTS
                 or rel.as_posix() in HISTORICAL_RELEASE_ARTIFACTS
                 or path.name.startswith(('MIGRATION-', 'RED-TEAM-DISPOSITION-'))):

@@ -770,7 +770,8 @@ The machine manifest excludes itself and this human-readable file to avoid recur
 | `ADR-TIER3-CAP-EXTENSION.md` | `1e730fa828682a456e7f7768f2db8d002c2b9b227dbe8521dd6c96565275763b` |
 | `AGENTS.md` | `9d5e737f154abccf475ab8dbe2fb678fef18b1884e9ce741be8e4db01d9c5486` |
 | `ARCHITECTURE.md` | `761781e0581d5d2a75013bf5f131ff06f18180805f485c1e50dfbc0a9680042c` |
-| `CHANGELOG.md` | `042346f04239eec8b53771e96886aaa51da16d3761523b1a7449f2df59d0c253` |
+| `CHANGELOG-ARCHIVE-2026-10-08.md` | `c2cbb90faa17add727c7c8c5bbf36b69550f7bba66b92caef1e5ab6780ba3ddf` |
+| `CHANGELOG.md` | `bbc1b0e994f7836bd9e0d9f7e7f61b12a9c49bdcbdc046f7aed09149c72c1c45` |
 | `Claude outputs/AWF-1.9.1-Showcase-Presentation.html` | `5dbf524af67adee2327b33ac12064f63b5fc2314645e0a6cf306abccc8124386` |
 | `Claude outputs/AWF-1.9.2-Speaker-Script.md` | `335b8ff56c006166f155973bac8be8f52614fa78f6454230a3efa73576e35327` |
 | `Claude outputs/awf192-critic-prompt.md` | `77a12deaefd9029554b8ac718efed2da370fd3dc91b80c225bca80cbbaa8877c` |
@@ -923,7 +924,7 @@ The machine manifest excludes itself and this human-readable file to avoid recur
 | `scripts/publish_catalog.py` | `08ac16f70f87960dc3a90f7532788d40eef28becb9283687c7591c8d50908dd9` |
 | `scripts/publish_release.py` | `1536f82082e2d6c218b8cd7070a29e867b8eddf70f68f86c9c1feda89bc59765` |
 | `scripts/qualify_upgrade.py` | `3bc8dfd1f1e582f3cc09338097360438c1dc64a64abe6335a7c4c9209761ce83` |
-| `scripts/release_hygiene.py` | `7ec0b1985008de272d82a3ee4da089a158d825679c659187887617c628d18877` |
+| `scripts/release_hygiene.py` | `751c18236ad012e5ca4a1228d43c4540f46ef3aabab80f55c757a508ea49c98d` |
 | `scripts/release_modes.py` | `826010f26b85c40e4e63668b872263e829daf63357ac6a2538ad2628b2921c50` |
 | `scripts/release_review.py` | `e2b452f19c52a4f61671bd6b47342d3385f98e109e5663a1d4162f577d95e089` |
 | `scripts/release_self_test.py` | `818561228860328189506a488f0af1bb9ccf524a6ba95c16ba4aeccdf4c85c38` |
@@ -948,6 +949,7 @@ The machine manifest excludes itself and this human-readable file to avoid recur
 | `scripts/tests/test_awf36_controller_config_generation.py` | `88eb3278e8ea5fad54ef58dadf6fc4821c0f2efb78e64d772bb8fda8bf6f345f` |
 | `scripts/tests/test_awf88_resource_ceilings.py` | `593dbb5275cc7f5291836fce74b43a53dd7d0048d5e1e5de616128c28a9616e7` |
 | `scripts/tests/test_build_release_adoptable_source.py` | `c86bd0de0e061de0fe8e9801e4dd5bf1ab1cd6a01c73e78a577ce6dc0ca602ae` |
+| `scripts/tests/test_changelog_archive.py` | `9b3510f872af7e20fadf5fda8de5da60d54f40f54915809be6501459149cb319` |
 | `scripts/tests/test_ci_suite_coverage.py` | `23d90897946a0bb4a64ab351eeffda4fbc82ef8ece43fe59e2e105a6d77b76f6` |
 | `scripts/tests/test_ci_windows_final_candidate.py` | `bd0f50e1ca432f8ba910db61c680d4b7259dd17dddb1e151379b836fea47203f` |
 | `scripts/tests/test_cli_failure_paths.py` | `60fa00c32750cc958885bbfc26f4b53b3e18bda8fa61752b5498a4ee8c1d1da8` |
