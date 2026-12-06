@@ -39,8 +39,9 @@ def powershell_command(interpreter, entry_point, root, arguments):
     return " ".join(fields)
 
 
-def provision_command(root):
+def provision_command(root, *, display_root=None):
     root, _, entry_point = installed_paths(root)
+    selected_root = root if display_root is None else Path(display_root).absolute()
     runtime = root / '.agentic' / '.venv'
     executable = Path(sys.executable).resolve()
     base = getattr(sys, '_base_executable', None)
@@ -56,8 +57,8 @@ def provision_command(root):
                     (sys.prefix == sys.base_prefix or not candidate.is_relative_to(Path(sys.prefix).resolve()))):
                 host = str(candidate)
     arguments = ['provision-runtime', '--wheelhouse', 'ABS_WHEELHOUSE']
-    posix = [str(host), '-B', '-I', str(entry_point), '--root', str(root), *arguments]
-    return ('PowerShell: ' + powershell_command(host, entry_point, root, arguments) +
+    posix = [str(host), '-B', '-I', str(entry_point), '--root', str(selected_root), *arguments]
+    return ('PowerShell: ' + powershell_command(host, entry_point, selected_root, arguments) +
             '\nPOSIX sh: ' + shlex.join(posix))
 
 
@@ -106,8 +107,9 @@ def runtime_backup_warnings(root):
     return warnings
 
 
-def command_catalog(root, *, platform=None):
+def command_catalog(root, *, platform=None, display_root=None):
     root, interpreter, entry_point = installed_paths(root, platform=platform)
+    selected_root = root if display_root is None else Path(display_root).absolute()
     from . import ValidationError
     from .canonical import load
     from .shared_owner_policy import shared_owner_warnings
@@ -143,7 +145,8 @@ def command_catalog(root, *, platform=None):
     return {
         "format": "awf-doctor-1",
         "template_version": VERSION,
-        "root": str(root),
+        "root": str(selected_root),
+        "canonical_root": str(root),
         "runtime": {
             "interpreter": str(interpreter),
             "entry_point": str(entry_point),
@@ -154,7 +157,7 @@ def command_catalog(root, *, platform=None):
         "warnings": warnings,
         "commands": [
             {"purpose": purpose,
-             "command": powershell_command(interpreter, entry_point, root, arguments),
+             "command": powershell_command(interpreter, entry_point, selected_root, arguments),
              "expected_exit_codes": [expected]}
             for purpose, arguments, expected in commands
         ],
@@ -168,7 +171,7 @@ def command_catalog(root, *, platform=None):
             "detail": "Activation-blocker aggregation is supplied by status, not this command.",
         },
         "execution_authority": False,
-        "next_action": provision_command(root) if not interpreter.is_file() else None,
+        "next_action": provision_command(root, display_root=display_root) if not interpreter.is_file() else None,
     }
 
 

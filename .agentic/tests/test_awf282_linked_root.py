@@ -1,4 +1,12 @@
-"""AWF-282: canonical CLI roots retain no-follow checks inside the project."""
+"""AWF-282: linked roots retain no-follow checks inside the project.
+
+Keep main's user-supplied Path.absolute() spelling in existing root fields,
+including genuine Windows 8.3 aliases. Resolve only the trusted root for I/O
+and identity; record canonical_root / canonical_path in additional fields,
+never in place of that spelling. Pin the I/O root before dispatch so an alias
+cannot be resolved again after installation verification.
+Descendant links remain refused. Acceptance 3 permits recording both paths.
+"""
 from contextlib import redirect_stdout
 import io
 import json
@@ -36,6 +44,81 @@ class RootBoundaryTests(unittest.TestCase):
         self.assertEqual([selected], resolved)
         self.assertEqual(canonical, status.call_args.args[0])
         self.assertEqual(str(canonical), json.loads(out.getvalue())['root'])
+
+
+    def test_evaluator_uses_pinned_root_for_policy_io(self):
+        from agentic import gates
+        selected = (Path('selected-parent') / '..' / 'project').absolute()
+        canonical = selected.resolve()
+        with patch.object(Path, 'resolve', side_effect=AssertionError(
+                'Do not re-resolve the displayed alias')), patch(
+                'agentic.gates.validate_config'), patch(
+                'agentic.shared_owner_policy._refuse_hidden_opt_out',
+                side_effect=cli.ValidationError('observed canonical policy root')) as policy:
+            with self.assertRaisesRegex(cli.ValidationError, 'observed canonical policy root'):
+                gates.evaluate({}, {}, {}, None, '', repository=selected,
+                               canonical_repository=canonical)
+        self.assertEqual(canonical, policy.call_args.args[1])
+
+    def test_evaluator_cli_carries_selected_and_pinned_roots(self):
+        import tempfile
+        import test_cli_intake_assignment as intake
+        with tempfile.TemporaryDirectory() as folder:
+            runtime, config, bundle, state, *_ = intake.CliIntakeAssignmentTests()._fixture(folder)
+            out = io.StringIO()
+            with patch('agentic.cli.evaluate', return_value={'status': 'captured'}) as gate, \
+                    redirect_stdout(out):
+                code = cli.main(['--root', str(runtime), 'evaluate', str(bundle),
+                                 '--config', str(config), '--assignment-state', str(state),
+                                 '--now', intake.NOW])
+            self.assertEqual(0, code)
+            self.assertEqual({'status': 'captured'}, json.loads(out.getvalue()))
+            self.assertEqual(runtime.absolute(), gate.call_args.kwargs['repository'])
+            self.assertEqual(runtime.resolve(), gate.call_args.kwargs.get('canonical_repository'))
+
+    def test_doctor_default_api_preserves_installed_paths_spelling(self):
+        from agentic.runtime_commands import command_catalog, powershell_quote
+        literal = Path('literal-project')
+        with patch('agentic.runtime_commands.installed_paths', return_value=(
+                literal, literal / 'python', literal / 'workflow.py')):
+            report = command_catalog(literal)
+        self.assertEqual(str(literal), report['root'])
+        for command in report['commands']:
+            self.assertIn('--root ' + powershell_quote(literal), command['command'])
+
+    def test_doctor_retains_selected_spelling_and_canonical_identity(self):
+        from agentic.runtime_commands import command_catalog, powershell_quote
+        selected = Path('selected-parent') / '..' / 'project'
+        absolute = selected.absolute()
+        canonical = selected.resolve()
+        report = command_catalog(canonical, display_root=absolute)
+        self.assertEqual(str(absolute), report['root'])
+        self.assertEqual(str(canonical), report['canonical_root'])
+        for command in report['commands']:
+            self.assertIn('--root ' + powershell_quote(absolute), command['command'])
+        cli.Contracts(Path(cli.__file__).resolve().parents[2] / 'schemas').validate(
+            'doctor-output', report)
+
+    def test_handoff_records_both_paths_without_comparing_host_local_paths(self):
+        from agentic.handoff import build_snapshot, compare_snapshot
+        selected = Path('selected-parent') / '..' / 'project'
+        absolute = selected.absolute()
+        canonical = selected.resolve()
+        with patch('agentic.handoff._accepted_config', return_value=None), patch(
+                'agentic.handoff._git', return_value=None):
+            snapshot = build_snapshot(canonical, display_root=absolute,
+                                      status={'project_state': 'CONFIGURED'})
+        self.assertEqual(str(absolute), snapshot['repository']['path']['value'])
+        self.assertEqual(str(canonical), snapshot['repository']['canonical_path']['value'])
+        self.assertEqual('MATCH', compare_snapshot(snapshot, snapshot)['status'])
+        with patch('agentic.handoff._accepted_config', return_value=None), patch(
+                'agentic.handoff._git', return_value=None):
+            other = build_snapshot(canonical, display_root=canonical,
+                                   status={'project_state': 'CONFIGURED'},
+                                   now=snapshot['generated_at'])
+        self.assertEqual('MATCH', compare_snapshot(snapshot, other)['status'])
+        self.assertEqual(snapshot['repository']['canonical_path'],
+                         other['repository']['canonical_path'])
 
 
 class InstalledLinkedRootTests(unittest.TestCase):
@@ -94,7 +177,9 @@ class InstalledLinkedRootTests(unittest.TestCase):
                         self.assertEqual('CONFIGURED', value['project_state'])
             report = invoke(root, 'doctor', '--json')
             self.assertEqual(0, report.returncode, report.stdout + report.stderr)
-            self.assertEqual(str(fixture.dest), json.loads(report.stdout)['root'])
+            self.assertEqual(str(fixture.dest), json.loads(report.stdout)['canonical_root'])
+            expected_root = Path(os.path.abspath(fixture.dest / root))
+            self.assertEqual(str(expected_root), json.loads(report.stdout)['root'])
 
         # This link is BELOW the chosen root and points outside the project.
         # Resolving --root must never resolve or authorize this config path.

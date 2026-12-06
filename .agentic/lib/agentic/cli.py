@@ -279,7 +279,9 @@ def main(argv=None, default_root=None):
         # The user names the trusted root, including any symlink/junction
         # ancestors (for example /tmp on macOS). Resolve that boundary once;
         # never resolve descendants: safeio still refuses links below it.
-        # Pass this canonical spelling to reports/records to avoid alias identities.
+        # Keep the user spelling for public records and the evaluator API;
+        # canonical paths are for I/O and additional identity fields only.
+        selected_root = args.root.absolute()
         root = args.root.resolve()
         if args.command in {'verify-installation', 'verify-authorization', 'validate-config', 'doctor'}:
             from .shared_owner_policy import shared_owner_warnings
@@ -305,7 +307,7 @@ def main(argv=None, default_root=None):
             return 0
         if args.command == "handoff" or (args.command == "doctor" and args.handoff is not None):
             from .handoff import build_snapshot, compare_snapshot, render_markdown
-            snapshot = build_snapshot(root)
+            snapshot = build_snapshot(root, display_root=selected_root)
             if args.command == "doctor":
                 output = compare_snapshot(load(args.handoff), snapshot)
                 output = with_jira_owner_warnings(output, diagnostic_warnings + visibility)
@@ -379,7 +381,7 @@ def main(argv=None, default_root=None):
                           "native_host_delegation_required": True,"automatic_jira_mutations": False}}
         elif args.command == "doctor":
             from .runtime_commands import command_catalog, render_doctor
-            output = command_catalog(root)
+            output = command_catalog(root, display_root=selected_root)
             Contracts(root / ".agentic/schemas").validate("doctor-output", output)
             if args.json:
                 emit_json(output)
@@ -662,7 +664,7 @@ def main(argv=None, default_root=None):
                     gate = evaluate(
                         config, workflow, bundle, contracts, args.now or now_text(),
                         posting_collector_registry=posting_collector_registry,
-                        repository=root,
+                        repository=selected_root, canonical_repository=root,
                     )
                     if posting_collector_reason is not None:
                         gate["residual_risks"].append(

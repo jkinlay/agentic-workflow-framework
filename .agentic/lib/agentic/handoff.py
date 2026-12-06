@@ -284,14 +284,16 @@ def _field_at(snapshot, dotted):
     return item
 
 
-def build_snapshot(root, *, status=None, now=None, state_path=None):
+def build_snapshot(root, *, status=None, now=None, state_path=None, display_root=None):
     """Build K15 observations, optionally reading protected coordinator state.
 
     ``completed_tickets`` is verified only from ``state_path`` after its AWF
     project binding and event hash chain validate. Without that authoritative
     source the field is unavailable, regardless of commit messages.
     """
+    selected_root = Path(root if display_root is None else display_root).absolute()
     root = Path(root).absolute()
+    canonical_root = root if display_root is not None else root.resolve()
     now = now or now_text()
     if status is None:
         from .providers.github_status import project_status
@@ -336,7 +338,8 @@ def build_snapshot(root, *, status=None, now=None, state_path=None):
         "merge_authority": False,
         "jira_authority": False,
         "repository": {
-            "path": _field(str(root), "verified", now),
+            "path": _field(str(selected_root), "verified", now),
+            "canonical_path": _field(str(canonical_root), "verified", now),
             "origin": _field(safe_origin(_git(root, "remote", "get-url", "origin")), "verified", now),
             "id": _field(repository_id, repository_basis, now),
             "branch": _field(branch, "verified", now),
