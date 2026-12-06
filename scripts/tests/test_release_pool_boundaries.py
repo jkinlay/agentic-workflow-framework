@@ -160,5 +160,98 @@ class PoolEnvironmentCaseTests(unittest.TestCase):
                     self.assertNotIn(key[:4] + key[4:].lower(), environment)
 
 
+
+
+class PoolToolConfigurationTests(unittest.TestCase):
+    def work(self):
+        home = Path(tempfile.gettempdir()) / ('awf271-config-' + uuid.uuid4().hex[:8])
+        home.mkdir()
+        return home
+
+    def test_pip_configuration_cannot_route_sibling_logs_or_install_paths(self):
+        from agentic.safeio import run_bounded
+        source = self.work()
+        shared = source / 'shared.log'
+        config = source / 'pip.ini'
+        config.write_text('[global]\nlog = ' + str(shared) + '\n'
+                          'cache-dir = ' + str(source / 'cache') + '\n'
+                          'target = ' + str(source / 'target') + '\n', encoding='utf-8')
+        supplied = {**os.environ, 'PIP_CONFIG_FILE': str(config)}
+        for key in tuple(supplied):
+            if key.upper() == 'PIP_LOG':
+                supplied.pop(key)
+        logs = []
+        for index in range(2):
+            home, _, target, environment, interpreter = pool.prepare_child(
+                source, source, None, index, supplied, None, sys.executable)
+            self.assertEqual(os.devnull, environment['PIP_CONFIG_FILE'])
+            self.assertEqual(str(home / 'evidence/pip.log'), environment['PIP_LOG'])
+            code = """
+import os
+from pathlib import Path
+from pip._internal.commands import create_command
+command = create_command('install')
+options, _ = command.parse_args([])
+assert options.log == os.environ['PIP_LOG'], options.log
+assert options.cache_dir == os.environ['PIP_CACHE_DIR'], options.cache_dir
+assert options.target_dir is None, options.target_dir
+# Exercise pip's actual logging setup, without installing or accessing a network.
+from pip._internal.utils.logging import setup_logging
+setup_logging(verbosity=0, no_color=True, user_log_file=options.log)
+import logging
+logging.getLogger('pip').info('private child log')
+assert Path(options.log).is_file()
+"""
+            done = run_bounded([str(interpreter), '-B', '-c', code], cwd=target,
+                               env=environment, timeout=30)
+            self.assertEqual(0, done.returncode, done.stderr.decode())
+            logs.append(Path(environment['PIP_LOG']))
+        self.assertNotEqual(*logs)
+        self.assertTrue(all('private child log' in log.read_text() for log in logs))
+        self.assertFalse(shared.exists())
+        self.assertFalse((source / 'cache').exists())
+        self.assertFalse((source / 'target').exists())
+        self.assertEqual(str(config), supplied['PIP_CONFIG_FILE'])
+
+    def test_coverage_and_pytest_configuration_and_options_are_private(self):
+        source = self.work()
+        config = source / 'shared.rc'
+        config.write_text('[run]\ndata_file = shared.coverage\n', encoding='utf-8')
+        supplied = {**os.environ, 'COVERAGE_RCFILE': str(config),
+                    'COVERAGE_PROCESS_START': str(config),
+                    'PYTEST_ADDOPTS': '--basetemp=shared -o cache_dir=shared --log-file=shared',
+                    'PYTEST_PLUGINS': 'shared_plugin', 'PYTEST_DEBUG_TEMPROOT': str(source)}
+        home, _, _, environment, _ = pool.prepare_child(
+            source, source, None, 0, supplied, None, sys.executable)
+        self.assertEqual(b'', Path(environment['COVERAGE_RCFILE']).read_bytes())
+        self.assertEqual(os.devnull, environment['COVERAGE_RCFILE'])
+        self.assertEqual(os.devnull, environment['COVERAGE_PROCESS_START'])
+        import shlex
+        self.assertEqual(['-c', os.devnull, '-o',
+                          'cache_dir=' + str(home / 'cache/pytest')],
+                         shlex.split(environment['PYTEST_ADDOPTS']))
+        self.assertEqual(b'', Path(os.devnull).read_bytes())
+        self.assertNotIn('PYTEST_PLUGINS', environment)
+        self.assertEqual(str(home / 't'), environment['PYTEST_DEBUG_TEMPROOT'])
+        self.assertEqual('--basetemp=shared -o cache_dir=shared --log-file=shared',
+                         supplied['PYTEST_ADDOPTS'])
+
+    def test_git_config_writable_routes_are_refused_before_allocation(self):
+        # Probe admission mappings only: never launch with Git overrides.
+        for supplied in ({'GIT_CONFIG_GLOBAL': 'shared.cfg'},
+                         {'GIT_CONFIG_SYSTEM': 'shared.cfg'},
+                         {'GIT_CONFIG_GLOBAL': 'shared.cfg', 'git_config_global': os.devnull},
+                         {'GIT_CONFIG_PARAMETERS': "'include.path=shared.cfg'"},
+                         {'GIT_CONFIG_COUNT': '1', 'GIT_CONFIG_KEY_0': 'include.path',
+                          'GIT_CONFIG_VALUE_0': 'shared.cfg'}):
+            with self.subTest(supplied=supplied), \
+                    mock.patch.object(pool, '_private_parent') as allocate, \
+                    mock.patch.object(pool, 'run_bounded') as launch:
+                with self.assertRaisesRegex(ValueError, 'inherited Git configuration'):
+                    pool.prepare_child(ROOT, ROOT, None, 0, supplied, None, sys.executable)
+                allocate.assert_not_called()
+                launch.assert_not_called()
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -179,12 +179,53 @@ WRITABLE_LOCATIONS = {
     'CODEX_HOME': 'codex', 'AWF_TEST_TMP': 't',
     'AWF_ARTIFACT_DIR': 'evidence', 'AWF_WORK_DIR': 'scratch',
     'COVERAGE_FILE': 'coverage/.coverage', 'PIP_CACHE_DIR': 'cache',
+    'PIP_LOG': 'evidence/pip.log',
 }
 OPTIONAL_WRITABLE_LOCATIONS = {
-    'PYTHONPYCACHEPREFIX': 'cache/pycache', 'PIP_LOG': 'evidence/pip.log',
+    'PYTHONPYCACHEPREFIX': 'cache/pycache',
     'PIP_BUILD_TRACKER': 'scratch/tracker', 'PIP_TARGET': 'scratch/target',
     'PIP_PREFIX': 'scratch/prefix', 'PIP_SRC': 'scratch/src',
+    'PIP_ROOT': 'scratch/root', 'PIP_REPORT': 'evidence/pip-report.json',
+    'COVERAGE_DEBUG_FILE': 'evidence/coverage.log',
+    'PYTEST_DEBUG_TEMPROOT': 't',
 }
+
+
+_NULL_DEVICE = os.devnull
+
+
+def _check_git_configuration(environment):
+    """Refuse writable ambient config without adding any Git overrides.
+
+    Retain only inherited read-only safe.directory bindings and config-disable
+    switches. HOME/XDG are private; trace destinations are removed below.
+    Tests that need Git config create it in their own private repositories.
+    """
+    config = {}
+    for key, value in environment.items():
+        if key.upper().startswith('GIT_CONFIG'):
+            if key.upper() in config:
+                raise ValueError('inherited Git configuration has ambiguous names')
+            config[key.upper()] = value
+    allowed = set()
+    for key in ('GIT_CONFIG_GLOBAL', 'GIT_CONFIG_SYSTEM'):
+        value = config.get(key, '')
+        if (value.lower() if os.name == 'nt' else value) == _NULL_DEVICE:
+            allowed.add(key)
+    if config.get('GIT_CONFIG_NOSYSTEM') == '1':
+        allowed.add('GIT_CONFIG_NOSYSTEM')
+    count = config.get('GIT_CONFIG_COUNT', '0')
+    if count.isascii() and count.isdecimal() and int(count) <= len(config):
+        allowed.add('GIT_CONFIG_COUNT')
+        for index in range(int(count)):
+            key, value = f'GIT_CONFIG_KEY_{index}', f'GIT_CONFIG_VALUE_{index}'
+            if config.get(key, '').lower() != 'safe.directory' or value not in config:
+                raise ValueError('inherited Git configuration may route shared writes; '
+                                 'use config-free release children')
+            allowed.update((key, value))
+    if set(config) - allowed:
+        raise ValueError('inherited Git configuration may route shared writes; '
+                         'use config-free release children')
 
 
 def prepare_child(root, target, evidence, shard, env, cancelled, interpreter):
@@ -194,12 +235,13 @@ def prepare_child(root, target, evidence, shard, env, cancelled, interpreter):
     projection without Git remains an extraction. Evidence and state are never
     placed inside either test tree. Retain all roots for failure inspection.
     """
+    environment = child_env(env)
+    _check_git_configuration(environment)
     check_path_budget(root)
     home = _private_parent()
     for name in ('t', 'state', 'evidence', 'scratch', 'profile', 'roaming',
                  'local', 'config', 'cache', 'data', 'runtime', 'codex', 'coverage'):
         (home / name).mkdir(mode=0o700)
-    environment = child_env(env)
     def writable_name(key):
         # Windows names ignore case. On POSIX pip accepts an exact PIP_ prefix
         # with case-insensitive option suffixes; other consumers use exact names.
@@ -207,10 +249,20 @@ def prepare_child(root, target, evidence, shard, env, cancelled, interpreter):
     supplied_names = {writable_name(key) for key in environment}
     locations = {**WRITABLE_LOCATIONS, **{key: value for key, value in
         OPTIONAL_WRITABLE_LOCATIONS.items() if key in supplied_names}}
+    configs = {'PIP_CONFIG_FILE': _NULL_DEVICE, 'COVERAGE_RCFILE': _NULL_DEVICE}
+    if 'COVERAGE_PROCESS_START' in supplied_names:
+        configs['COVERAGE_PROCESS_START'] = _NULL_DEVICE
     for key in tuple(environment):
-        if writable_name(key) in locations or writable_name(key) in {'HOMEDRIVE', 'HOMEPATH'}:
+        if writable_name(key) in locations or writable_name(key) in configs or writable_name(key) in {
+                'HOMEDRIVE', 'HOMEPATH', 'PYTEST_ADDOPTS', 'PYTEST_PLUGINS'}:
             environment.pop(key)
     environment.update({key: str(home / value) for key, value in locations.items()})
+    # pip's null-device setting disables ALL config files (an empty file still
+    # permits system config). Coverage and pytest also accept empty null config;
+    # no inherited config can redirect their outputs. Always give pip a log.
+    environment.update(configs)
+    environment['PYTEST_ADDOPTS'] = (f'-c "{_NULL_DEVICE}" '
+                                    f'-o "cache_dir={home / "cache/pytest"}"')
     environment.update(HOMEDRIVE=home.drive,
                        HOMEPATH=str(home / 'profile')[len(home.drive):],
                        PYTHONDONTWRITEBYTECODE='1')

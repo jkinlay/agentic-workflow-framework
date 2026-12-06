@@ -923,8 +923,8 @@ The machine manifest excludes itself and this human-readable file to avoid recur
 | `scripts/release_hygiene.py` | `7ec0b1985008de272d82a3ee4da089a158d825679c659187887617c628d18877` |
 | `scripts/release_modes.py` | `826010f26b85c40e4e63668b872263e829daf63357ac6a2538ad2628b2921c50` |
 | `scripts/release_review.py` | `e2b452f19c52a4f61671bd6b47342d3385f98e109e5663a1d4162f577d95e089` |
-| `scripts/release_self_test.py` | `140eef5230f639a9345b17ea1c10c10dbc90f2d6692cd17bdc09bfd30ff88874` |
-| `scripts/release_shard_pool.py` | `739c0b7a1ea7a160e9e790ed50ae87cff7863208b784676f5178ea37560f06ff` |
+| `scripts/release_self_test.py` | `a38e3db50822c1e8f50d76d754f227d3088404fd85efee5b5c6d1f0e266ad3f8` |
+| `scripts/release_shard_pool.py` | `451930851b80fc4557b73c2e0072bfc2d6ed81b7f6b9debded4144a49c04a6db` |
 | `scripts/run_installed_self_test_shard.py` | `afee6d98210a2858e6af8527c605489d0dafc1b3b8c81075ffa210246781467d` |
 | `scripts/run_publication_pre_controller.py` | `592af31aa46c110c24c5439e3e9d702756bad15544ff650aeb37a415801d9d81` |
 | `scripts/run_windows_unittests.py` | `d507dc0d2aa779715d5843b4d636d7496ffbfb9f71d095628332662f4de043da` |
@@ -979,9 +979,9 @@ The machine manifest excludes itself and this human-readable file to avoid recur
 | `scripts/tests/test_qualify_upgrade_r1.py` | `bae57f2874ef72d39848505eaf5d3e4268ac3ad5de61f85787976c090710e014` |
 | `scripts/tests/test_qualify_upgrade_r2.py` | `f1b154531349b270b89669a9af301b4985acdcbfe4f2e8730038b550867b0972` |
 | `scripts/tests/test_release_hygiene.py` | `758d2bf6303658ac5de3652b9d14df93d42c1cb6383835bd1f9311ae21ed4c49` |
-| `scripts/tests/test_release_pool_boundaries.py` | `c9c75e42a9433ab5f4dfebf897189f64ea3c0a4ef372cffb57833820488320bc` |
+| `scripts/tests/test_release_pool_boundaries.py` | `cb94094d0ad6091e76f5f0eb43f15174f58a37035f5d33040d2aa729acb6bc8d` |
 | `scripts/tests/test_release_pool_ownership.py` | `d396cbae6fae55e667b72e0bdae47b429b053bfb4c3ae2a985d9530c7941a180` |
-| `scripts/tests/test_release_pool_review_arguments.py` | `b4eb7df2e897b089a2fa7b28c3c4487d00a08b23ad971fda282cdeb00298ec79` |
+| `scripts/tests/test_release_pool_review_arguments.py` | `e9d9f13b2c2bf78d6a07e9adbda004ea318cbbcf2a823833cb6b0378a810de6d` |
 | `scripts/tests/test_release_review.py` | `83e200b350b22ec835a2386215ec2586ee0a671da3fc822a786021c943d09b26` |
 | `scripts/tests/test_release_self_test.py` | `f40c2212c9512d126a269dc88f6d3d79203bb067ab0f6ca9281330c9c8e364f9` |
 | `scripts/tests/test_required_ci_aggregates.py` | `109467e18f5e50ad32b1debda1780aab5af4018ee07e5c8fa7f65fa82bb7b329` |

@@ -51,7 +51,7 @@ class PoolReviewArgumentTests(unittest.TestCase):
             with self.subTest(jobs=jobs):
                 pooled = self.invoke(home, 'pooled-' + str(jobs),
                                      '--self-test-jobs', str(jobs), *arguments)
-                self.assertEqual('pins: ' + sequential['error'], pooled['error'])
+                self.assertEqual(sequential['error'], pooled['error'])
                 self.assertEqual([], pooled['shard_reports'])
                 self.assertEqual(0, pooled['tests']['run'])
 

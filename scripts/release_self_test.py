@@ -139,6 +139,7 @@ def run_self_test(root, report_path, *, timeout, installed_root=None, interprete
                      coverage_reconciliation={'status': 'INCOMPLETE'},
                      shard_reports=[], deadlines={'per_child_seconds': timeout, 'whole_sequence_seconds': None})
     shard, phase, log_path, child_timing = None, 'plan', None, None
+    review_refusal = None
     try:
         plan = build_release_plan(root, installed_root)
         raw = encode(plan)
@@ -187,7 +188,11 @@ def run_self_test(root, report_path, *, timeout, installed_root=None, interprete
                                  value('--expected-reviews-sha256'), value('--review-required-paths'),
                                  value('--expected-review-required-paths-sha256'),
                                  allow_source_checkout=(root / '.git').exists())
-        current_review = review()
+        try:
+            current_review = review()
+        except ValidationError as exc:
+            review_refusal = exc
+            raise
         recheck()
         # Discovery imports only the split module, never the whole test inventory.
         partitions = expected_partitions(root, plan)
@@ -300,8 +305,9 @@ def run_self_test(root, report_path, *, timeout, installed_root=None, interprete
         if child_timing is not None:
             aggregate['failed_child'] = child_timing
         label = f'shard {shard}' if shard is not None else phase
+        prefix = '' if exc is review_refusal else f'{label}: '
         aggregate.update(status='FAILED', suite_complete=False, release_qualified=False,
-                         failing_shard=shard, failure_phase=phase, error=f'{label}: {type(exc).__name__}: {exc}')
+                         failing_shard=shard, failure_phase=phase, error=f'{prefix}{type(exc).__name__}: {exc}')
         aggregate['tests']['successful'] = False
         aggregate['coverage_reconciliation'] = {'status': 'FAILED', 'failing_shard': shard}
         with report_path.open('xb') as stream:
