@@ -1,7 +1,7 @@
 # AWF-32 Windows smoke procedure
 
-Version 1.9.6. **Operator-run; requires Jonathan.** This procedure is not
-executed by CI or by the AWF-32 writer. Run it only on `CCLi9RTX4090` after
+Version 1.9.6. **Operator-run; requires the owner.** This procedure is not
+executed by CI or by the AWF-32 writer. Run it only on an owner-designated Windows host after
 AWF-36 has landed and the owner has enabled the controller switches.
 
 Use a disposable ticket and PR in the configured repository. Before starting,
@@ -34,7 +34,7 @@ production state database.
    repository-bound publication readiness, one nonce-bound dispatch receipt,
    `status_delivery.status` equal to `DELIVERED`, and
    `execution_authority: false`. Confirm the outbox record can be read back.
-4. Interrupt one disposable Codex launch only if Jonathan explicitly wants
+4. Interrupt one disposable Codex launch only if the owner explicitly wants
    the recovery case. Restart with the same scratch state and observe the
    durable run record, its nonce-bound handoff, and the independent terminal
    proof. Confirm the adapter performs no second launch, returns an
@@ -51,8 +51,8 @@ production state database.
 Record template:
 
 ```text
-operator: Jonathan / __________________
-machine: CCLi9RTX4090
+operator: __________________
+machine: __________________
 started_at_utc: __________________
 scratch_path: __________________
 adapter_sha256: __________________

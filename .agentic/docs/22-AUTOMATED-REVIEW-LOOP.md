@@ -60,13 +60,13 @@ python -B .agentic/scripts/review_loop.py --config ABSOLUTE_STATE_DIR/config.jso
 python -B .agentic/scripts/review_loop.py --config ABSOLUTE_STATE_DIR/config.json status
 ```
 
-For Jonathan's later live check against a disposable AWF PR on the 4090, prepare separate pinned runtime/state/worker/critic directories and run from the trusted runtime (the writer does not run this):
+For the owner's later live check against a disposable AWF PR on an owner-designated Windows host, prepare separate pinned runtime/state/worker/critic directories and run from the trusted runtime (the writer does not run this):
 
 ```text
 ABSOLUTE_RUNTIME/.agentic/.venv/Scripts/python.exe -B ABSOLUTE_RUNTIME/.agentic/scripts/review_loop.py --config ABSOLUTE_STATE_DIR/config.json qualify --confirm-disposable-pr
 ```
 
-After Jonathan inspects `PASS`, pins the reported digest and sets the four flags:
+After the owner inspects `PASS`, pins the reported digest and sets the four flags:
 
 ```text
 ABSOLUTE_RUNTIME/.agentic/.venv/Scripts/python.exe -B ABSOLUTE_RUNTIME/.agentic/scripts/review_loop.py --config ABSOLUTE_STATE_DIR/config.json check
